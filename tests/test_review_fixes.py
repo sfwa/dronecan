@@ -1,5 +1,7 @@
 """Regression tests for review findings: each case failed before its fix.
 
+First review:
+
 - transport: a restarted multi-frame transfer, and a continuation frame with no transfer in
   progress, through the dynamic (shared pool) reassembly path;
 - outgoing transfer ID descriptors are not evicted while in use (4.1);
@@ -7,6 +9,12 @@
 - interpreter: non-negative INT values in a narrow build, value-list API per direction;
 - generator: service parts with nested types; a full TAO structure array followed by a
   partial item (interpreter and fast path); integer literals as DSDL array sizes.
+
+PR #1 review:
+- the file server confines requests to its lookup roots;
+- Node priority 0; the allocator uses both ends of its range;
+- SLCAN standard frames, log playback spacing with speedup, python-can's extended flag;
+- anonymous messages need a data type ID that fits the anonymous CAN ID.
 """
 import os
 import subprocess
@@ -234,6 +242,159 @@ int main(void) {
                          [('static', 16), ('static', 2), ('static', 2), ('dynamic', 7), ('dynamic', 15)])
         with self.assertRaises(dsdl.DsdlError):
             ns.get('ns.Bad')
+
+
+
+class FileServer(unittest.TestCase):
+    def test_confined_to_roots(self):
+        from dronecan.app.file_server import _try_resolve_relative_path as resolve
+        tmp = tempfile.mkdtemp()
+        root = os.path.join(tmp, 'firmware')
+        os.makedirs(os.path.join(root, 'sub'))
+        for path in (os.path.join(tmp, 'secret'), os.path.join(root, 'fw.bin'), os.path.join(root, 'sub', 'a.bin')):
+            with open(path, 'w') as f:
+                f.write('x')
+        os.symlink(os.path.join(tmp, 'secret'), os.path.join(root, 'link'))
+        self.assertEqual(resolve([root], 'fw.bin'), os.path.realpath(os.path.join(root, 'fw.bin')))
+        self.assertEqual(resolve([root], 'sub/../sub/a.bin'), os.path.realpath(os.path.join(root, 'sub', 'a.bin')))
+        for bad in ('../secret', os.path.join(tmp, 'secret'), 'link', '..', 'sub/../../secret'):
+            self.assertIsNone(resolve([root], bad), bad)
+        entry = os.path.join(root, 'fw.bin')            # a lookup entry naming a file
+        self.assertIsNotNone(resolve([entry], 'fw.bin'))
+        self.assertIsNone(resolve([entry], 'w.bin'))
+
+
+class NodeAndApps(unittest.TestCase):
+    def test_priority_zero(self):
+        import dronecan
+        from dronecan.node import Node
+        from sfwa_dronecan.vbus import VirtualBus, VirtualClock
+        clock = VirtualClock()
+        bus = VirtualBus(clock)
+        a = Node(bus.attach(), node_id=10, clock=clock)
+        b = Node(bus.attach(), node_id=20, clock=clock)
+        seen = []
+        b.add_transfer_hook(lambda t: seen.append((t.payload._type.full_name, t.transfer_priority))
+                            if t.direction == 'rx' else None)
+        a.broadcast(dronecan.uavcan.protocol.debug.KeyValue(key='k', value=1), priority=0)
+        a.request(dronecan.uavcan.protocol.GetNodeInfo.Request(), 20, lambda e: None, priority=0)
+        bus.run(0.2, nodes=[a, b])
+        self.assertIn(('uavcan.protocol.debug.KeyValue', 0), seen)
+        self.assertIn(('uavcan.protocol.GetNodeInfo', 0), seen)
+
+    def test_allocator_range_ends(self):
+        import ctypes
+        import dronecan
+        from dronecan.node import Node
+        from sfwa_dronecan.vbus import VirtualBus, VirtualClock, CNodeLibrary
+        from test_python import sim_node_library
+        for low, high in ((5, 5), (1, 1)):
+            tmp = tempfile.mkdtemp()
+            lib = sim_node_library(tmp)
+            clock = VirtualClock()
+            bus = VirtualBus(clock)
+            server = Node(bus.attach(), node_id=127, clock=clock)
+            monitor = dronecan.app.node_monitor.NodeMonitor(server)
+            dronecan.app.dynamic_node_id.CentralizedServer(server, monitor, dynamic_node_id_range=(low, high))
+            c = CNodeLibrary(bus, lib)
+            bus.run(6.0, nodes=[server])
+            c.lib.sim_node_id.restype = ctypes.c_uint8
+            self.assertEqual(c.lib.sim_node_id(), low, (low, high))
+
+
+class Drivers(unittest.TestCase):
+    def test_slcan_standard_frame(self):
+        from dronecan.driver import slcan
+        from dronecan.driver.common import CANFrame
+
+        class Conn:
+            def __init__(self):
+                self.out = b''
+
+            def write(self, b):
+                self.out += b
+
+            def flush(self):
+                pass
+
+        w = slcan.TxWorker.__new__(slcan.TxWorker)
+        w._conn = Conn()
+        w._send_frame(CANFrame(0x123, bytearray([1, 2]), False))
+        w._send_frame(CANFrame(0x1001550A, bytearray([3]), True))
+        self.assertEqual(w._conn.out, b't12320102\rT1001550A103\r')
+
+    def test_file_playback_spacing(self):
+        import importlib
+        import struct
+        filedrv = importlib.import_module('dronecan.driver.file')
+        from dronecan.dsdl import common
+        tmp = tempfile.mkdtemp()
+        path = os.path.join(tmp, 'log.bin')
+        with open(path, 'wb') as f:
+            for t in (0.0, 10.0, 20.0):
+                data = b'\x01'
+                f.write(struct.pack('<HQHHHL', filedrv.FILE_MAGIC, int((100.0 + t) * 1e6),
+                                    common.crc16_from_bytes(data), len(data), 0, 0x1001550A | (1 << 31)) + data)
+
+        class Clock:
+            now = 500.0
+
+        real_time = filedrv.time
+
+        class FakeTime:
+            @staticmethod
+            def monotonic():
+                return Clock.now
+
+            @staticmethod
+            def time():
+                return Clock.now
+
+            @staticmethod
+            def sleep(dt):
+                Clock.now += dt
+
+        filedrv.time = FakeTime
+        try:
+            d = filedrv.file(path, readonly=True, speedup=2)
+            emitted = []
+            while len(emitted) < 3 and Clock.now < 600:
+                if d.receive(0.01) is not None:
+                    emitted.append(round(Clock.now - 500.0, 1))
+                else:
+                    Clock.now += 0.01
+            d.close()
+        finally:
+            filedrv.time = real_time
+        self.assertEqual(emitted, [0.0, 5.0, 10.0])
+
+    def test_python_can_standard_frames(self):
+        from dronecan.driver import python_can
+        if python_can.PythonCAN is None:
+            self.skipTest('python-can not installed')
+
+        class Msg:
+            arbitration_id, data, is_extended_id = 0x123, bytearray([1]), False
+
+        class Bus:
+            @staticmethod
+            def recv(timeout=None):
+                return Msg()
+
+        d = python_can.PythonCAN.__new__(python_can.PythonCAN)
+        d._bus = Bus()
+        d._io_hooks = []
+        d._check_write_feedback = lambda: None
+        self.assertFalse(d.receive(0).extended)
+
+
+class Anonymous(unittest.TestCase):
+    def test_message_id_must_fit(self):
+        from sfwa_dronecan.runtime.transport import Transport as T, MESSAGE, TransportError
+        tx = T(lambda *a: None, node_id=0)
+        self.assertEqual(tx.send(MESSAGE, 1, 0x1234, b'\x01\x02', 0), 1)
+        with self.assertRaises(TransportError):
+            tx.send(MESSAGE, 4, 0x1234, b'\x01\x02', 0)
 
 
 if __name__ == '__main__':

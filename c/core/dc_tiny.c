@@ -134,7 +134,7 @@ void dc_tiny_send(const dc_tiny_t* t, uint8_t transfer, uint16_t dtid, uint16_t 
     dc_frame_t f;
     const uint8_t cap = (uint8_t)(DC_FRAME_MAX - 1U);
     /* An anonymous node sends only single-frame messages (4.1). */
-    if (t->node_id == 0U && (transfer != DC_TRANSFER_MESSAGE || length > cap)) return;
+    if (t->node_id == 0U && (transfer != DC_TRANSFER_MESSAGE || length > cap || dtid > 3U)) return;
     f.iface = 1U;                        /* the one interface */
     f.flags = (uint8_t)((DC_FRAME_FD ? DC_FRAME_FLAG_FD : 0U) | (t->node_id == 0U ? DC_FRAME_FLAG_ANONYMOUS : 0U));
     uint32_t id = ((uint32_t)(priority & 0x1FU) << 24) | t->node_id;

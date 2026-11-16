@@ -350,6 +350,9 @@ static void transmit_queue(void)
     /* Anonymous: single-frame messages only. */
     dc_node_set_id(&a, 0);
     x.length = 7;
+    const uint16_t named_dtid = x.data_type_id;
+    CHECK(named_dtid > 3U && dc_send(&a, &x, now) == DC_ERR_ARGUMENT);   /* does not fit 2 ID bits */
+    x.data_type_id = 1;
     CHECK(dc_send(&a, &x, now) == 1);
     const dc_frame_t* f = dc_tx_peek(&a, 0, now);
     CHECK(f != NULL && (f->id & 0x7FU) == 0U && (f->flags & DC_FRAME_FLAG_ANONYMOUS));

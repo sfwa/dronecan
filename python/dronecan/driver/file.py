@@ -147,7 +147,10 @@ class file(AbstractDriver):
         if self.speedup == -1:
             time_to_next_frame = 0
         else:
-            time_to_next_frame = (self.curr_frame.ts_monotonic - curr_time)/self.speedup
+            # Scale the frame's offset from the start of the log, not the remaining delay, so
+            # playback keeps the log's spacing (divided by speedup) frame after frame.
+            offset = self.curr_frame.ts_monotonic - self.start_monotonic_ts
+            time_to_next_frame = self.start_monotonic_ts + offset / self.speedup - curr_time
         if time_to_next_frame > 0:
             if timeout is not None and time_to_next_frame <= timeout:
                 # sleep until next frame

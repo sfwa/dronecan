@@ -591,6 +591,7 @@ int32_t dc_send(dc_node_t* n, const dc_tx_t* x, uint64_t now)
             id |= (uint32_t)x->data_type_id << 8;
         } else {      /* anonymous: single frame, discriminator from the payload CRC (4.1) */
             if (x->length > cap) return DC_ERR_ANONYMOUS;
+            if (x->data_type_id > 3U) return DC_ERR_ARGUMENT;   /* the ID carries only 2 type bits */
             id |= ((uint32_t)(dc_crc16(0xFFFFU, x->payload, x->length) & 0x3FFFU) << 10) |
                   ((uint32_t)(x->data_type_id & 3U) << 8);
             flags |= DC_FRAME_FLAG_ANONYMOUS;

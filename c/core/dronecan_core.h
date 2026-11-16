@@ -318,7 +318,8 @@ void dc_tiny_init(dc_tiny_t* t, uint8_t node_id, uint8_t* buffer, uint16_t capac
 /* Feed one received frame.  Returns true and fills *out when a transfer completes; a single-frame
  * transfer's payload points into `frame`, so use it before the frame is overwritten. */
 bool dc_tiny_receive(dc_tiny_t* t, const dc_frame_t* frame, uint32_t now_ms, dc_transfer_t* out);
-/* Send a transfer as frames through dc_frame_send.  Anonymous when the node ID is 0. */
+/* Send a transfer as frames through dc_frame_send.  Anonymous when the node ID is 0, and then
+ * only single-frame messages with data type ID 0..3 are sent (4.1); anything else is dropped. */
 void dc_tiny_send(const dc_tiny_t* t, uint8_t transfer, uint16_t data_type_id, uint16_t crc_seed,
                   uint8_t destination, uint8_t priority, uint8_t transfer_id,
                   const uint8_t* payload, uint16_t length);
@@ -493,7 +494,8 @@ typedef struct {
 } dc_tx_t;
 
 /* Queue a transfer with an explicit transfer ID.  Returns frames queued or DC_ERR_*.
- * All frames are queued or none. */
+ * All frames are queued or none.  While anonymous, only single-frame messages with data type
+ * ID 0..3 can be sent (DC_ERR_ANONYMOUS, DC_ERR_ARGUMENT). */
 int32_t dc_send(dc_node_t* node, const dc_tx_t* tx, uint64_t now_us);
 /* Broadcast with the node's own transfer ID for this message type. */
 int32_t dc_publish(dc_node_t* node, uint16_t data_type_id, uint16_t crc_seed, uint8_t priority,

@@ -487,7 +487,7 @@ class Node(Scheduler):
                                       source_node_id=self._node_id,
                                       dest_node_id=dest_node_id,
                                       transfer_id=transfer_id,
-                                      transfer_priority=priority or DEFAULT_TRANSFER_PRIORITY,
+                                      transfer_priority=DEFAULT_TRANSFER_PRIORITY if priority is None else priority,   # 0 is the highest
                                       service_not_message=True,
                                       request_not_response=True,
                                       canfd=canfd)
@@ -560,7 +560,7 @@ class Node(Scheduler):
         transfer = transport.Transfer(payload=payload,
                                       source_node_id=self._node_id,
                                       transfer_id=transfer_id,
-                                      transfer_priority=priority or DEFAULT_TRANSFER_PRIORITY,
+                                      transfer_priority=DEFAULT_TRANSFER_PRIORITY if priority is None else priority,   # 0 is the highest
                                       service_not_message=False,
                                       canfd=canfd)
 

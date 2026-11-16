@@ -143,8 +143,12 @@ IDs and maximum sizes between two DSDL trees.
 ## Python
 
 ```bash
-pip install .            # builds the C core into the wheel; extras: [serial], [python-can], [mavlink]
+python3 conformance/run.py     # once: fetches the standard DSDL (or set SFWA_DRONECAN_DSDL)
+pip install .                  # builds the C core into the wheel; extras: [serial], [python-can], [mavlink]
 ```
+
+A build without the standard DSDL fails rather than produce a package that cannot import. An
+sdist (`python3 setup.py sdist`) carries the C core and the DSDL, so wheels build from it alone.
 
 The package installs `dronecan`, with pydronecan's API, so existing tools and scripts run
 unchanged:

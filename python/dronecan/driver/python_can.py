@@ -151,7 +151,7 @@ else:
                     frame = CANFrame(
                         msg.arbitration_id,
                         msg.data,
-                        True,
+                        bool(msg.is_extended_id),
                         ts_monotonic=ts_mono,
                         ts_real=ts_real,
                     )

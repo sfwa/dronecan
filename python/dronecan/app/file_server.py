@@ -20,14 +20,25 @@ logger = getLogger(__name__)
 
 
 def _try_resolve_relative_path(search_in, rel_path):
-    rel_path = os.path.normcase(os.path.normpath(rel_path))
+    """The file a request names, confined to the lookup paths (sfwa-dronecan: requests are
+    remote input, so absolute paths, '..' and symlinks out of a root are refused)."""
+    rel = os.path.normpath(rel_path)
+    if os.path.isabs(rel) or os.path.splitdrive(rel)[0] or rel == os.pardir or \
+            rel.startswith(os.pardir + os.sep) or rel == os.curdir:
+        return None
+    rel_c = os.path.normcase(rel)
     for p in search_in:
         p = os.path.normcase(os.path.abspath(p))
-        if p.endswith(rel_path) and os.path.isfile(p):
-            return p
-        joined = os.path.join(p, rel_path)
-        if os.path.isfile(joined):
-            return joined
+        if os.path.isfile(p):
+            # A lookup entry naming a file serves it to a request for its trailing path.
+            if p == rel_c or p.endswith(os.sep + rel_c):
+                return p
+            continue
+        root = os.path.realpath(p)
+        candidate = os.path.realpath(os.path.join(p, rel))
+        if os.path.commonpath([root, candidate]) == root and os.path.isfile(candidate):
+            return candidate
+    return None
 
 
 # noinspection PyBroadException

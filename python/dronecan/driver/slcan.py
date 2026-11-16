@@ -411,9 +411,12 @@ class TxWorker:
         self._termination_condition = termination_condition
 
     def _send_frame(self, frame):
-        marker = 'D' if frame.canfd else 'T'
         dlc_len = CANFrame.datalength_to_dlc(len(frame.data))
-        line = '%s%X%s\r' % (('%c%08X' if frame.extended else 't%03X') % (marker, frame.id),
+        if frame.extended:
+            header = '%c%08X' % ('D' if frame.canfd else 'T', frame.id)
+        else:
+            header = '%c%03X' % ('d' if frame.canfd else 't', frame.id)
+        line = '%s%X%s\r' % (header,
                              dlc_len,
                              binascii.b2a_hex(frame.data).decode('ascii'))
 
