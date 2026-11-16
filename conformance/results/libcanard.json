@@ -1,0 +1,2625 @@
+{
+ "serialization": {
+  "cast.bool.true": {
+   "decode": {
+    "id": "cast.bool.true",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": true
+    }
+   },
+   "encode": {
+    "bytes": "80",
+    "id": "cast.bool.true",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.bool.two": {
+   "decode": {
+    "id": "cast.bool.two",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": true
+    }
+   },
+   "encode": {
+    "detail": "C bool cannot hold 2",
+    "id": "cast.bool.two",
+    "op": "encode",
+    "status": "n/a"
+   }
+  },
+  "cast.f64": {
+   "decode": {
+    "id": "cast.f64",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 1.5
+    }
+   },
+   "encode": {
+    "bytes": "000000000000F83F",
+    "id": "cast.f64",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_f16.65519": {
+   "decode": {
+    "id": "cast.sat_f16.65519",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 65504
+    }
+   },
+   "encode": {
+    "bytes": "FF7B",
+    "id": "cast.sat_f16.65519",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_f16.65520": {
+   "decode": {
+    "id": "cast.sat_f16.65520",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 65504
+    }
+   },
+   "encode": {
+    "bytes": "007C",
+    "id": "cast.sat_f16.65520",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_f16.70000": {
+   "decode": {
+    "id": "cast.sat_f16.70000",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 65504
+    }
+   },
+   "encode": {
+    "bytes": "007C",
+    "id": "cast.sat_f16.70000",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_f16.inf": {
+   "decode": {
+    "id": "cast.sat_f16.inf",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": "inf"
+    }
+   },
+   "encode": {
+    "bytes": "007C",
+    "id": "cast.sat_f16.inf",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_f16.max": {
+   "decode": {
+    "id": "cast.sat_f16.max",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 65504
+    }
+   },
+   "encode": {
+    "bytes": "FF7B",
+    "id": "cast.sat_f16.max",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_f16.nan": {
+   "encode": {
+    "bytes": "FF7F",
+    "id": "cast.sat_f16.nan",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_f16.neg70000": {
+   "decode": {
+    "id": "cast.sat_f16.neg70000",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": -65504
+    }
+   },
+   "encode": {
+    "bytes": "00FC",
+    "id": "cast.sat_f16.neg70000",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_f16.neg_inf": {
+   "decode": {
+    "id": "cast.sat_f16.neg_inf",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": "-inf"
+    }
+   },
+   "encode": {
+    "bytes": "00FC",
+    "id": "cast.sat_f16.neg_inf",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_f16.neg_zero": {
+   "decode": {
+    "id": "cast.sat_f16.neg_zero",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": -0.0
+    }
+   },
+   "encode": {
+    "bytes": "0080",
+    "id": "cast.sat_f16.neg_zero",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_f16.one": {
+   "decode": {
+    "id": "cast.sat_f16.one",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 1
+    }
+   },
+   "encode": {
+    "bytes": "003C",
+    "id": "cast.sat_f16.one",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_f16.subnormal_min": {
+   "decode": {
+    "id": "cast.sat_f16.subnormal_min",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 5.960464477539063e-08
+    }
+   },
+   "encode": {
+    "bytes": "0100",
+    "id": "cast.sat_f16.subnormal_min",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_f16.subnormal_tie_two": {
+   "decode": {
+    "id": "cast.sat_f16.subnormal_tie_two",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 1.1920928955078125e-07
+    }
+   },
+   "encode": {
+    "bytes": "0200",
+    "id": "cast.sat_f16.subnormal_tie_two",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_f16.subnormal_tie_zero": {
+   "decode": {
+    "id": "cast.sat_f16.subnormal_tie_zero",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 0
+    }
+   },
+   "encode": {
+    "bytes": "0100",
+    "id": "cast.sat_f16.subnormal_tie_zero",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_f16.tenth": {
+   "decode": {
+    "id": "cast.sat_f16.tenth",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 0.0999755859375
+    }
+   },
+   "encode": {
+    "bytes": "662E",
+    "id": "cast.sat_f16.tenth",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_f16.tie_even_down": {
+   "decode": {
+    "id": "cast.sat_f16.tie_even_down",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 1
+    }
+   },
+   "encode": {
+    "bytes": "013C",
+    "id": "cast.sat_f16.tie_even_down",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_f16.tie_even_up": {
+   "decode": {
+    "id": "cast.sat_f16.tie_even_up",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 1.001953125
+    }
+   },
+   "encode": {
+    "bytes": "023C",
+    "id": "cast.sat_f16.tie_even_up",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_f32.1e39": {
+   "decode": {
+    "id": "cast.sat_f32.1e39",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 3.4028234663852886e+38
+    }
+   },
+   "encode": {
+    "detail": "1e+39 does not fit a C float",
+    "id": "cast.sat_f32.1e39",
+    "op": "encode",
+    "status": "n/a"
+   }
+  },
+  "cast.sat_f32.inf": {
+   "decode": {
+    "id": "cast.sat_f32.inf",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": "inf"
+    }
+   },
+   "encode": {
+    "bytes": "0000807F",
+    "id": "cast.sat_f32.inf",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_f32.neg1e39": {
+   "decode": {
+    "id": "cast.sat_f32.neg1e39",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": -3.4028234663852886e+38
+    }
+   },
+   "encode": {
+    "detail": "-1e+39 does not fit a C float",
+    "id": "cast.sat_f32.neg1e39",
+    "op": "encode",
+    "status": "n/a"
+   }
+  },
+  "cast.sat_f32.one": {
+   "decode": {
+    "id": "cast.sat_f32.one",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 1
+    }
+   },
+   "encode": {
+    "bytes": "0000803F",
+    "id": "cast.sat_f32.one",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_f32.tenth": {
+   "decode": {
+    "id": "cast.sat_f32.tenth",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 0.10000000149011612
+    }
+   },
+   "encode": {
+    "bytes": "CDCCCC3D",
+    "id": "cast.sat_f32.tenth",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_i13.-32768": {
+   "decode": {
+    "id": "cast.sat_i13.-32768",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": -4096
+    }
+   },
+   "encode": {
+    "bytes": "0000",
+    "id": "cast.sat_i13.-32768",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_i13.32767": {
+   "decode": {
+    "id": "cast.sat_i13.32767",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 4095
+    }
+   },
+   "encode": {
+    "bytes": "FFF8",
+    "id": "cast.sat_i13.32767",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_i13.max": {
+   "decode": {
+    "id": "cast.sat_i13.max",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 4095
+    }
+   },
+   "encode": {
+    "bytes": "FF78",
+    "id": "cast.sat_i13.max",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_i13.max_plus_1": {
+   "decode": {
+    "id": "cast.sat_i13.max_plus_1",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 4095
+    }
+   },
+   "encode": {
+    "bytes": "0080",
+    "id": "cast.sat_i13.max_plus_1",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_i13.min": {
+   "decode": {
+    "id": "cast.sat_i13.min",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": -4096
+    }
+   },
+   "encode": {
+    "bytes": "0080",
+    "id": "cast.sat_i13.min",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_i13.min_minus_1": {
+   "decode": {
+    "id": "cast.sat_i13.min_minus_1",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": -4096
+    }
+   },
+   "encode": {
+    "bytes": "FF78",
+    "id": "cast.sat_i13.min_minus_1",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_i5.-128": {
+   "decode": {
+    "id": "cast.sat_i5.-128",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": -16
+    }
+   },
+   "encode": {
+    "bytes": "00",
+    "id": "cast.sat_i5.-128",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_i5.100": {
+   "decode": {
+    "id": "cast.sat_i5.100",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 15
+    }
+   },
+   "encode": {
+    "bytes": "20",
+    "id": "cast.sat_i5.100",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_i5.max": {
+   "decode": {
+    "id": "cast.sat_i5.max",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 15
+    }
+   },
+   "encode": {
+    "bytes": "78",
+    "id": "cast.sat_i5.max",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_i5.max_plus_1": {
+   "decode": {
+    "id": "cast.sat_i5.max_plus_1",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 15
+    }
+   },
+   "encode": {
+    "bytes": "80",
+    "id": "cast.sat_i5.max_plus_1",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_i5.min": {
+   "decode": {
+    "id": "cast.sat_i5.min",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": -16
+    }
+   },
+   "encode": {
+    "bytes": "80",
+    "id": "cast.sat_i5.min",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_i5.min_minus_1": {
+   "decode": {
+    "id": "cast.sat_i5.min_minus_1",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": -16
+    }
+   },
+   "encode": {
+    "bytes": "78",
+    "id": "cast.sat_i5.min_minus_1",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_u12.65535": {
+   "decode": {
+    "id": "cast.sat_u12.65535",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 4095
+    }
+   },
+   "encode": {
+    "bytes": "FFF0",
+    "id": "cast.sat_u12.65535",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_u12.max": {
+   "decode": {
+    "id": "cast.sat_u12.max",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 4095
+    }
+   },
+   "encode": {
+    "bytes": "FFF0",
+    "id": "cast.sat_u12.max",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_u12.max_plus_1": {
+   "decode": {
+    "id": "cast.sat_u12.max_plus_1",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 4095
+    }
+   },
+   "encode": {
+    "bytes": "0000",
+    "id": "cast.sat_u12.max_plus_1",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_u32.max": {
+   "decode": {
+    "id": "cast.sat_u32.max",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 4294967295
+    }
+   },
+   "encode": {
+    "bytes": "FFFFFFFF",
+    "id": "cast.sat_u32.max",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_u32.max_plus_1": {
+   "decode": {
+    "id": "cast.sat_u32.max_plus_1",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 4294967295
+    }
+   },
+   "encode": {
+    "detail": "4294967296 does not fit uint32_t",
+    "id": "cast.sat_u32.max_plus_1",
+    "op": "encode",
+    "status": "n/a"
+   }
+  },
+  "cast.sat_u7.200": {
+   "decode": {
+    "id": "cast.sat_u7.200",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 127
+    }
+   },
+   "encode": {
+    "bytes": "90",
+    "id": "cast.sat_u7.200",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_u7.255": {
+   "decode": {
+    "id": "cast.sat_u7.255",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 127
+    }
+   },
+   "encode": {
+    "bytes": "FE",
+    "id": "cast.sat_u7.255",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_u7.max": {
+   "decode": {
+    "id": "cast.sat_u7.max",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 127
+    }
+   },
+   "encode": {
+    "bytes": "FE",
+    "id": "cast.sat_u7.max",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_u7.max_plus_1": {
+   "decode": {
+    "id": "cast.sat_u7.max_plus_1",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 127
+    }
+   },
+   "encode": {
+    "bytes": "00",
+    "id": "cast.sat_u7.max_plus_1",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_u7.neg": {
+   "decode": {
+    "id": "cast.sat_u7.neg",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 0
+    }
+   },
+   "encode": {
+    "detail": "-1 does not fit uint8_t",
+    "id": "cast.sat_u7.neg",
+    "op": "encode",
+    "status": "n/a"
+   }
+  },
+  "cast.sat_u7.zero": {
+   "decode": {
+    "id": "cast.sat_u7.zero",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 0
+    }
+   },
+   "encode": {
+    "bytes": "00",
+    "id": "cast.sat_u7.zero",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.trunc_f16.65519": {
+   "decode": {
+    "id": "cast.trunc_f16.65519",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 65504
+    }
+   },
+   "encode": {
+    "bytes": "FF7B",
+    "id": "cast.trunc_f16.65519",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.trunc_f16.65520": {
+   "decode": {
+    "id": "cast.trunc_f16.65520",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": "inf"
+    }
+   },
+   "encode": {
+    "bytes": "007C",
+    "id": "cast.trunc_f16.65520",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.trunc_f16.70000": {
+   "decode": {
+    "id": "cast.trunc_f16.70000",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": "inf"
+    }
+   },
+   "encode": {
+    "bytes": "007C",
+    "id": "cast.trunc_f16.70000",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.trunc_f16.inf": {
+   "decode": {
+    "id": "cast.trunc_f16.inf",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": "inf"
+    }
+   },
+   "encode": {
+    "bytes": "007C",
+    "id": "cast.trunc_f16.inf",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.trunc_f16.max": {
+   "decode": {
+    "id": "cast.trunc_f16.max",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 65504
+    }
+   },
+   "encode": {
+    "bytes": "FF7B",
+    "id": "cast.trunc_f16.max",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.trunc_f16.nan": {
+   "encode": {
+    "bytes": "FF7F",
+    "id": "cast.trunc_f16.nan",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.trunc_f16.neg70000": {
+   "decode": {
+    "id": "cast.trunc_f16.neg70000",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": "-inf"
+    }
+   },
+   "encode": {
+    "bytes": "00FC",
+    "id": "cast.trunc_f16.neg70000",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.trunc_f16.neg_inf": {
+   "decode": {
+    "id": "cast.trunc_f16.neg_inf",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": "-inf"
+    }
+   },
+   "encode": {
+    "bytes": "00FC",
+    "id": "cast.trunc_f16.neg_inf",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.trunc_f16.neg_zero": {
+   "decode": {
+    "id": "cast.trunc_f16.neg_zero",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": -0.0
+    }
+   },
+   "encode": {
+    "bytes": "0080",
+    "id": "cast.trunc_f16.neg_zero",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.trunc_f16.one": {
+   "decode": {
+    "id": "cast.trunc_f16.one",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 1
+    }
+   },
+   "encode": {
+    "bytes": "003C",
+    "id": "cast.trunc_f16.one",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.trunc_f16.subnormal_min": {
+   "decode": {
+    "id": "cast.trunc_f16.subnormal_min",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 5.960464477539063e-08
+    }
+   },
+   "encode": {
+    "bytes": "0100",
+    "id": "cast.trunc_f16.subnormal_min",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.trunc_f16.subnormal_tie_two": {
+   "decode": {
+    "id": "cast.trunc_f16.subnormal_tie_two",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 1.1920928955078125e-07
+    }
+   },
+   "encode": {
+    "bytes": "0200",
+    "id": "cast.trunc_f16.subnormal_tie_two",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.trunc_f16.subnormal_tie_zero": {
+   "decode": {
+    "id": "cast.trunc_f16.subnormal_tie_zero",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 0
+    }
+   },
+   "encode": {
+    "bytes": "0100",
+    "id": "cast.trunc_f16.subnormal_tie_zero",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.trunc_f16.tenth": {
+   "decode": {
+    "id": "cast.trunc_f16.tenth",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 0.0999755859375
+    }
+   },
+   "encode": {
+    "bytes": "662E",
+    "id": "cast.trunc_f16.tenth",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.trunc_f16.tie_even_down": {
+   "decode": {
+    "id": "cast.trunc_f16.tie_even_down",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 1
+    }
+   },
+   "encode": {
+    "bytes": "013C",
+    "id": "cast.trunc_f16.tie_even_down",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.trunc_f16.tie_even_up": {
+   "decode": {
+    "id": "cast.trunc_f16.tie_even_up",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 1.001953125
+    }
+   },
+   "encode": {
+    "bytes": "023C",
+    "id": "cast.trunc_f16.tie_even_up",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.trunc_f32.1e39": {
+   "decode": {
+    "id": "cast.trunc_f32.1e39",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": "inf"
+    }
+   },
+   "encode": {
+    "detail": "1e+39 does not fit a C float",
+    "id": "cast.trunc_f32.1e39",
+    "op": "encode",
+    "status": "n/a"
+   }
+  },
+  "cast.trunc_f32.inf": {
+   "decode": {
+    "id": "cast.trunc_f32.inf",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": "inf"
+    }
+   },
+   "encode": {
+    "bytes": "0000807F",
+    "id": "cast.trunc_f32.inf",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.trunc_f32.neg1e39": {
+   "decode": {
+    "id": "cast.trunc_f32.neg1e39",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": "-inf"
+    }
+   },
+   "encode": {
+    "detail": "-1e+39 does not fit a C float",
+    "id": "cast.trunc_f32.neg1e39",
+    "op": "encode",
+    "status": "n/a"
+   }
+  },
+  "cast.trunc_f32.one": {
+   "decode": {
+    "id": "cast.trunc_f32.one",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 1
+    }
+   },
+   "encode": {
+    "bytes": "0000803F",
+    "id": "cast.trunc_f32.one",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.trunc_f32.tenth": {
+   "decode": {
+    "id": "cast.trunc_f32.tenth",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 0.10000000149011612
+    }
+   },
+   "encode": {
+    "bytes": "CDCCCC3D",
+    "id": "cast.trunc_f32.tenth",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.trunc_i5.100": {
+   "decode": {
+    "id": "cast.trunc_i5.100",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 4
+    }
+   },
+   "encode": {
+    "bytes": "20",
+    "id": "cast.trunc_i5.100",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.trunc_i5.max_plus_1": {
+   "decode": {
+    "id": "cast.trunc_i5.max_plus_1",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": -16
+    }
+   },
+   "encode": {
+    "bytes": "80",
+    "id": "cast.trunc_i5.max_plus_1",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.trunc_i5.min_minus_1": {
+   "decode": {
+    "id": "cast.trunc_i5.min_minus_1",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 15
+    }
+   },
+   "encode": {
+    "bytes": "78",
+    "id": "cast.trunc_i5.min_minus_1",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.trunc_u7.200": {
+   "decode": {
+    "id": "cast.trunc_u7.200",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 72
+    }
+   },
+   "encode": {
+    "bytes": "90",
+    "id": "cast.trunc_u7.200",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.trunc_u7.255": {
+   "decode": {
+    "id": "cast.trunc_u7.255",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 127
+    }
+   },
+   "encode": {
+    "bytes": "FE",
+    "id": "cast.trunc_u7.255",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.trunc_u7.max": {
+   "decode": {
+    "id": "cast.trunc_u7.max",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 127
+    }
+   },
+   "encode": {
+    "bytes": "FE",
+    "id": "cast.trunc_u7.max",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.trunc_u7.max_plus_1": {
+   "decode": {
+    "id": "cast.trunc_u7.max_plus_1",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 0
+    }
+   },
+   "encode": {
+    "bytes": "00",
+    "id": "cast.trunc_u7.max_plus_1",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.u64_i64": {
+   "decode": {
+    "id": "cast.u64_i64",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "i": -9223372036854775808,
+     "u": 18446744073709551615
+    }
+   },
+   "encode": {
+    "bytes": "FFFFFFFFFFFFFFFF0000000000000080",
+    "id": "cast.u64_i64",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "dec.array_len": {
+   "decode": {
+    "detail": "decode returned true",
+    "id": "dec.array_len",
+    "op": "decode",
+    "status": "error"
+   }
+  },
+  "dec.fd_padding": {
+   "decode": {
+    "id": "dec.fd_padding",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "a": 3802,
+     "b": -1,
+     "c": -5,
+     "d": -1,
+     "e": 8
+    }
+   }
+  },
+  "dec.fd_tail_array": {
+   "decode": {
+    "id": "dec.fd_tail_array",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "array": [
+      7,
+      8
+     ],
+     "foo": 1
+    }
+   }
+  },
+  "dec.pad_bits": {
+   "decode": {
+    "id": "dec.pad_bits",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "a": 10
+    }
+   }
+  },
+  "dec.short.bit_order": {
+   "decode": {
+    "detail": "decode returned true",
+    "id": "dec.short.bit_order",
+    "op": "decode",
+    "status": "error"
+   }
+  },
+  "dec.short.f64": {
+   "decode": {
+    "detail": "decode returned true",
+    "id": "dec.short.f64",
+    "op": "decode",
+    "status": "error"
+   }
+  },
+  "dec.tao_exact": {
+   "decode": {
+    "id": "dec.tao_exact",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "array": [
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9
+     ],
+     "foo": 1
+    }
+   }
+  },
+  "dec.tao_over_max": {
+   "decode": {
+    "detail": "decode returned true",
+    "id": "dec.tao_over_max",
+    "op": "decode",
+    "status": "error"
+   }
+  },
+  "dec.tao_partial": {
+   "decode": {
+    "detail": "decode returned true",
+    "id": "dec.tao_partial",
+    "op": "decode",
+    "status": "error"
+   }
+  },
+  "dec.trailing.bit_order": {
+   "decode": {
+    "detail": "decode returned true",
+    "id": "dec.trailing.bit_order",
+    "op": "decode",
+    "status": "error"
+   }
+  },
+  "dec.trailing.padded": {
+   "decode": {
+    "detail": "decode returned true",
+    "id": "dec.trailing.padded",
+    "op": "decode",
+    "status": "error"
+   }
+  },
+  "dec.union_tag": {
+   "decode": {
+    "detail": "decode returned true",
+    "id": "dec.union_tag",
+    "op": "decode",
+    "status": "error"
+   }
+  },
+  "dec.void_bits": {
+   "decode": {
+    "id": "dec.void_bits",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "a": 18,
+     "b": 5
+    }
+   }
+  },
+  "spec.A.classic": {
+   "decode": {
+    "id": "spec.A.classic",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "array": [
+      2,
+      3,
+      4
+     ],
+     "foo": 1
+    }
+   },
+   "encode": {
+    "bytes": "01020304",
+    "id": "spec.A.classic",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "spec.A.empty.classic": {
+   "decode": {
+    "id": "spec.A.empty.classic",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "array": [],
+     "foo": 1
+    }
+   },
+   "encode": {
+    "bytes": "01",
+    "id": "spec.A.empty.classic",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "spec.A.empty.fd": {
+   "decode": {
+    "id": "spec.A.empty.fd",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "array": [],
+     "foo": 1
+    }
+   },
+   "encode": {
+    "bytes": "0100",
+    "id": "spec.A.empty.fd",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "spec.A.fd": {
+   "decode": {
+    "id": "spec.A.fd",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "array": [
+      2,
+      3,
+      4
+     ],
+     "foo": 1
+    }
+   },
+   "encode": {
+    "bytes": "0130203040",
+    "id": "spec.A.fd",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "spec.B.classic": {
+   "decode": {
+    "id": "spec.B.classic",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "array": [
+      1,
+      2
+     ],
+     "foo": 1
+    }
+   },
+   "encode": {
+    "bytes": "003C202080",
+    "id": "spec.B.classic",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "spec.B.fd": {
+   "decode": {
+    "id": "spec.B.fd",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "array": [
+      1,
+      2
+     ],
+     "foo": 1
+    }
+   },
+   "encode": {
+    "bytes": "003C202080",
+    "id": "spec.B.fd",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "spec.C.classic": {
+   "decode": {
+    "id": "spec.C.classic",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "array": [
+      5,
+      6
+     ],
+     "bar": -2
+    }
+   },
+   "encode": {
+    "bytes": "2050600C00",
+    "id": "spec.C.classic",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "spec.C.fd": {
+   "decode": {
+    "id": "spec.C.fd",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "array": [
+      5,
+      6
+     ],
+     "bar": -2
+    }
+   },
+   "encode": {
+    "bytes": "2050600C00",
+    "id": "spec.C.fd",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "spec.D.classic": {
+   "decode": {
+    "id": "spec.D.classic",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "array": [
+      true,
+      false,
+      true
+     ]
+    }
+   },
+   "encode": {
+    "bytes": "0E80",
+    "id": "spec.D.classic",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "spec.D.fd": {
+   "decode": {
+    "id": "spec.D.fd",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "array": [
+      true,
+      false,
+      true
+     ]
+    }
+   },
+   "encode": {
+    "bytes": "0E80",
+    "id": "spec.D.fd",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "spec.E.classic": {
+   "decode": {
+    "id": "spec.E.classic",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "array": [
+      {
+       "array": [
+        true
+       ]
+      },
+      {
+       "array": []
+      }
+     ]
+    }
+   },
+   "encode": {
+    "bytes": "081800",
+    "id": "spec.E.classic",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "spec.E.fd": {
+   "decode": {
+    "id": "spec.E.fd",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "array": [
+      {
+       "array": [
+        true
+       ]
+      },
+      {
+       "array": []
+      }
+     ]
+    }
+   },
+   "encode": {
+    "bytes": "081800",
+    "id": "spec.E.fd",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "spec.Q.classic": {
+   "decode": {
+    "id": "spec.Q.classic",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "array": [
+      1.5
+     ],
+     "fooz": -3
+    }
+   },
+   "encode": {
+    "bytes": "D000000000000F83F0",
+    "id": "spec.Q.classic",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "spec.Q.fd": {
+   "decode": {
+    "id": "spec.Q.fd",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "array": [
+      1.5
+     ],
+     "fooz": -3
+    }
+   },
+   "encode": {
+    "bytes": "D02000000000001F07E0",
+    "id": "spec.Q.fd",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "spec.X.classic": {
+   "decode": {
+    "detail": "decode returned true",
+    "id": "spec.X.classic",
+    "op": "decode",
+    "status": "error"
+   },
+   "encode": {
+    "bytes": "2102000000000001C07FE08000000000000010000000000000021000",
+    "id": "spec.X.classic",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "spec.X.fd": {
+   "decode": {
+    "id": "spec.X.fd",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "array": [
+      {
+       "array": [
+        0.5
+       ],
+       "fooz": 1
+      },
+      {
+       "array": [
+        2,
+        3
+       ],
+       "fooz": -1
+      }
+     ]
+    }
+   },
+   "encode": {
+    "bytes": "2102000000000001C07FE08000000000000010000000000000021000",
+    "id": "spec.X.fd",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "spec.Y.classic": {
+   "decode": {
+    "id": "spec.Y.classic",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "array": [
+      {
+       "array": [
+        2
+       ],
+       "foo": 1
+      }
+     ],
+     "baz": 1
+    }
+   },
+   "encode": {
+    "bytes": "40440800F0",
+    "id": "spec.Y.classic",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "spec.Y.fd": {
+   "decode": {
+    "id": "spec.Y.fd",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "array": [
+      {
+       "array": [
+        2
+       ],
+       "foo": 1
+      }
+     ],
+     "baz": 1
+    }
+   },
+   "encode": {
+    "bytes": "40440800F0",
+    "id": "spec.Y.fd",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "spec.Z.classic": {
+   "decode": {
+    "id": "spec.Z.classic",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "array": [
+      {
+       "array": [
+        2
+       ],
+       "foo": 1
+      },
+      {
+       "array": [
+        4,
+        5
+       ],
+       "foo": 3
+      }
+     ]
+    }
+   },
+   "encode": {
+    "bytes": "011020320405",
+    "id": "spec.Z.classic",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "spec.Z.fd": {
+   "decode": {
+    "id": "spec.Z.fd",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "array": [
+      {
+       "array": [
+        2
+       ],
+       "foo": 1
+      },
+      {
+       "array": [
+        4,
+        5
+       ],
+       "foo": 3
+      }
+     ]
+    }
+   },
+   "encode": {
+    "bytes": "8044080C810140",
+    "id": "spec.Z.fd",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "spec.bit_order": {
+   "decode": {
+    "id": "spec.bit_order",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "a": 3802,
+     "b": -1,
+     "c": -5,
+     "d": -1,
+     "e": 8
+    }
+   },
+   "encode": {
+    "bytes": "DAEF7C00",
+    "id": "spec.bit_order",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "spec.union": {
+   "decode": {
+    "id": "spec.union",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "b": 7
+    }
+   },
+   "encode": {
+    "bytes": "41C0",
+    "id": "spec.union",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "spec.union.a": {
+   "decode": {
+    "id": "spec.union.a",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "a": 4660
+    }
+   },
+   "encode": {
+    "bytes": "0D0480",
+    "id": "spec.union.a",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "spec.union.c": {
+   "decode": {
+    "id": "spec.union.c",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "c": 1.5
+    }
+   },
+   "encode": {
+    "bytes": "8000000000003E0FC0",
+    "id": "spec.union.c",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "tao.nested_tail.classic": {
+   "decode": {
+    "id": "tao.nested_tail.classic",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "head": 9,
+     "inner": {
+      "array": [
+       2,
+       3
+      ],
+      "foo": 1
+     }
+    }
+   },
+   "encode": {
+    "bytes": "09010203",
+    "id": "tao.nested_tail.classic",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "tao.nested_tail.fd": {
+   "decode": {
+    "id": "tao.nested_tail.fd",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "head": 9,
+     "inner": {
+      "array": [
+       2,
+       3
+      ],
+      "foo": 1
+     }
+    }
+   },
+   "encode": {
+    "bytes": "0901202030",
+    "id": "tao.nested_tail.fd",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "tao.service_request.classic": {
+   "decode": {
+    "id": "tao.service_request.classic",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "a": 1,
+     "req": [
+      2,
+      3
+     ]
+    }
+   },
+   "encode": {
+    "bytes": "010203",
+    "id": "tao.service_request.classic",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "tao.service_request.fd": {
+   "decode": {
+    "id": "tao.service_request.fd",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "a": 1,
+     "req": [
+      2,
+      3
+     ]
+    }
+   },
+   "encode": {
+    "bytes": "01202030",
+    "id": "tao.service_request.fd",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "tao.service_response.classic": {
+   "decode": {
+    "id": "tao.service_response.classic",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "resp": [
+      4,
+      5
+     ]
+    }
+   },
+   "encode": {
+    "bytes": "820280",
+    "id": "tao.service_response.classic",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "tao.service_response.fd": {
+   "decode": {
+    "id": "tao.service_response.fd",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "resp": [
+      4,
+      5
+     ]
+    }
+   },
+   "encode": {
+    "bytes": "902028",
+    "id": "tao.service_response.fd",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "tao.static_tail.classic": {
+   "decode": {
+    "detail": "decode returned true",
+    "id": "tao.static_tail.classic",
+    "op": "decode",
+    "status": "error"
+   },
+   "encode": {
+    "bytes": "011020320405",
+    "id": "tao.static_tail.classic",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "tao.static_tail.fd": {
+   "decode": {
+    "id": "tao.static_tail.fd",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "items": [
+      {
+       "array": [
+        2
+       ],
+       "foo": 1
+      },
+      {
+       "array": [
+        4,
+        5
+       ],
+       "foo": 3
+      }
+     ]
+    }
+   },
+   "encode": {
+    "bytes": "011020320405",
+    "id": "tao.static_tail.fd",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "tao.u16.classic": {
+   "decode": {
+    "id": "tao.u16.classic",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "items": [
+      4660,
+      43981
+     ]
+    }
+   },
+   "encode": {
+    "bytes": "3412CDAB",
+    "id": "tao.u16.classic",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "tao.u16.fd": {
+   "decode": {
+    "id": "tao.u16.fd",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "items": [
+      4660,
+      43981
+     ]
+    }
+   },
+   "encode": {
+    "bytes": "468259B560",
+    "id": "tao.u16.fd",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "tao.union_scalar.classic": {
+   "decode": {
+    "id": "tao.union_scalar.classic",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "x": 7
+    }
+   },
+   "encode": {
+    "bytes": "0380",
+    "id": "tao.union_scalar.classic",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "tao.union_scalar.fd": {
+   "decode": {
+    "id": "tao.union_scalar.fd",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "x": 7
+    }
+   },
+   "encode": {
+    "bytes": "0380",
+    "id": "tao.union_scalar.fd",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "tao.union_tail.classic": {
+   "decode": {
+    "id": "tao.union_tail.classic",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "bytes": [
+      170,
+      187,
+      204
+     ]
+    }
+   },
+   "encode": {
+    "bytes": "D55DE600",
+    "id": "tao.union_tail.classic",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "tao.union_tail.fd": {
+   "decode": {
+    "id": "tao.union_tail.fd",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "bytes": [
+      170,
+      187,
+      204
+     ]
+    }
+   },
+   "encode": {
+    "bytes": "BAABBCC0",
+    "id": "tao.union_tail.fd",
+    "op": "encode",
+    "status": "ok"
+   }
+  }
+ },
+ "signatures": {
+  "ardupilot.equipment.power.BatteryCells": "5C8B1ABD15890EA4",
+  "ardupilot.equipment.power.BatteryContinuous": "756B561340D5E4AE",
+  "ardupilot.equipment.power.BatteryInfoAux": "7D7F49FC75484882",
+  "ardupilot.equipment.power.BatteryPeriodic": "0F012494E97358D2",
+  "ardupilot.equipment.power.BatteryTag": "4A5A9B42099F73E1",
+  "ardupilot.equipment.proximity_sensor.Proximity": "99DD3985FB3222CE",
+  "ardupilot.equipment.trafficmonitor.TrafficReport": "68E45DB60B6981F8",
+  "ardupilot.gnss.Heading": "315CAE39ECED3412",
+  "ardupilot.gnss.MovingBaselineData": "09F323748C32133A",
+  "ardupilot.gnss.RelPosHeading": "A1727AF295F94478",
+  "ardupilot.gnss.Status": "BA3CB4ABBB007F69",
+  "ardupilot.indication.Button": "0645A46EFBA7466E",
+  "ardupilot.indication.NotifyState": "631F2A9C1651FDEC",
+  "ardupilot.indication.SafetyState": "E965701A95A1A6A1",
+  "com.hex.equipment.flow.Measurement": "6A908866BCB49C18",
+  "com.himark.servo.ServoCmd": "5D09E48551CE9194",
+  "com.himark.servo.ServoInfo": "CA8F4B8F97D23B57",
+  "com.hobbywing.esc.GetEscID": "0000000000004E2D",
+  "com.hobbywing.esc.GetMaintenanceInformation": "B81DBD4EC9A5977D",
+  "com.hobbywing.esc.GetMajorConfig": "1506774DA3930BFD",
+  "com.hobbywing.esc.RawCommand": "BDF086C79F6640AD",
+  "com.hobbywing.esc.SelfTest": "C48D4DE61C5295DF",
+  "com.hobbywing.esc.SetAngle": "81D9B10761C28E0A",
+  "com.hobbywing.esc.SetBaud": "ADA98653B52DE435",
+  "com.hobbywing.esc.SetDirection": "9D793111D262BA68",
+  "com.hobbywing.esc.SetID": "C323CB5E9EC2B6F7",
+  "com.hobbywing.esc.SetLED": "B493BD48C0853EE5",
+  "com.hobbywing.esc.SetReportingFrequency": "1FD0404420983DEB",
+  "com.hobbywing.esc.SetThrottleSource": "0C248FAAEFE5E29A",
+  "com.hobbywing.esc.StatusMsg1": "0813B3E2C4AD670E",
+  "com.hobbywing.esc.StatusMsg2": "1675DA01C3B91297",
+  "com.hobbywing.esc.StatusMsg3": "24919CD1EB34ECE9",
+  "com.tmotor.esc.FocCtrl": "598143612FBC000B",
+  "com.tmotor.esc.PUSHCAN": "AACF9B4B2577BC6E",
+  "com.tmotor.esc.PUSHSCI": "CE2B6D6B6BDC0AE8",
+  "com.tmotor.esc.ParamCfg": "948F5E0B33E0EDEE",
+  "com.tmotor.esc.ParamGet": "462875A0ED874302",
+  "com.volz.servo.ActuatorStatus": "29BF0D53B4060263",
+  "com.xacti.CopterAttStatus": "6C1F30F1893763B1",
+  "com.xacti.GimbalAttitudeStatus": "EB428B6C25832692",
+  "com.xacti.GimbalControlData": "3B058FA5B150C5BE",
+  "com.xacti.GnssStatus": "3413AC5D3E1DCBE3",
+  "com.xacti.GnssStatusReq": "60F5464E1CA03449",
+  "conformance.Echo": "5043685FB400FF10",
+  "conformance.F64": "031D65EBC920495C",
+  "conformance.NestedTail": "ECB32B4F9615F88B",
+  "conformance.Padded": "CDEE7EF129C6C4EA",
+  "conformance.SatBool": "E3B49DAAACA3AF6A",
+  "conformance.SatF16": "BE82FC045E1C85A4",
+  "conformance.SatF32": "664E6A5F676E95C8",
+  "conformance.SatI13": "3866A28451036B26",
+  "conformance.SatI5": "EA85407AF72AF11E",
+  "conformance.SatU12": "0AD3107BE096FE4C",
+  "conformance.SatU32": "F714B91DC1A2CF73",
+  "conformance.SatU7": "5D2F49D1F9F9E643",
+  "conformance.StaticTail": "9FF615C06F332BAF",
+  "conformance.TaoU16": "0CA6DAFD2A0B6C10",
+  "conformance.TruncF16": "E1E75F064A8B4CD2",
+  "conformance.TruncF32": "392BC95D73F95CBE",
+  "conformance.TruncI5": "42BA56313A25426E",
+  "conformance.TruncU7": "CADFDAA9B63E30EE",
+  "conformance.U64": "A5161894D2D8929F",
+  "conformance.UnionTail": "397600CFB64DD63C",
+  "conformance.Voids": "4EC78DB4AEEB9C49",
+  "cuav.equipment.power.CBAT": "B4DACE3A38E09A74",
+  "dronecan.protocol.CanStats": "CE080CAE3CA33C75",
+  "dronecan.protocol.FlexDebug": "ECA60382FF038F39",
+  "dronecan.protocol.GlobalTime": "A55177448A490F33",
+  "dronecan.protocol.Stats": "763AE3B8A986F8D1",
+  "dronecan.remoteid.ArmStatus": "FEDF72CCF06F3BDD",
+  "dronecan.remoteid.BasicID": "5B1C624A8E4FC533",
+  "dronecan.remoteid.Location": "EAA3A2C5BCB14CAA",
+  "dronecan.remoteid.OperatorID": "581E7FC7F03AF935",
+  "dronecan.remoteid.SecureCommand": "126A47C9C17A8BD7",
+  "dronecan.remoteid.SelfID": "59BE81DC4C06A185",
+  "dronecan.remoteid.System": "9AC872F49BF32437",
+  "dronecan.sensors.hygrometer.Hygrometer": "CEB308892BF163E8",
+  "dronecan.sensors.magnetometer.MagneticFieldStrengthHiRes": "3053EBE3D750286F",
+  "dronecan.sensors.rc.RCInput": "771555E596AAB4CF",
+  "dronecan.sensors.rpm.RPM": "140707C09274F6E7",
+  "mppt.OutputEnable": "EA251F2A6DD1D8A5",
+  "mppt.Stream": "DD7096B255FB6358",
+  "root.A": "C5F417A6D2120622",
+  "root.B": "1C44F1E3930F4AB8",
+  "root.BitOrder": "F66364C0CB01B009",
+  "root.C": "4D60EABBB4CE1BD0",
+  "root.D": "92C8BE41D5EA0775",
+  "root.E": "2A5BB6A27BDAE0FA",
+  "root.Q": "188D820CB4E79D1D",
+  "root.U": "D9A9590F58EA22AA",
+  "root.X": "E9338DB38A4F1701",
+  "root.Y": "939C4B5294B3521C",
+  "root.Z": "63AEB10DFF372F52",
+  "uavcan.CoarseOrientation": "271BA10B0DAC9E52",
+  "uavcan.Timestamp": "05BD0B5C81087E0D",
+  "uavcan.equipment.actuator.ArrayCommand": "D8A7486238EC3AF3",
+  "uavcan.equipment.actuator.Command": "8D9A6A920C1D616C",
+  "uavcan.equipment.actuator.Status": "5E9BBA44FAF1EA04",
+  "uavcan.equipment.ahrs.MagneticFieldStrength": "E2A7D4A9460BC2F2",
+  "uavcan.equipment.ahrs.MagneticFieldStrength2": "B6AC0C442430297E",
+  "uavcan.equipment.ahrs.RawIMU": "8280632C40E574B5",
+  "uavcan.equipment.ahrs.Solution": "72A63A3C6F41FA9B",
+  "uavcan.equipment.air_data.AngleOfAttack": "D5513C3F7AFAC74E",
+  "uavcan.equipment.air_data.IndicatedAirspeed": "0A1892D72AB8945F",
+  "uavcan.equipment.air_data.RawAirData": "C77DF38BA122F5DA",
+  "uavcan.equipment.air_data.Sideslip": "7B48E55FCFF42A57",
+  "uavcan.equipment.air_data.StaticPressure": "CDC7C43412BDC89A",
+  "uavcan.equipment.air_data.StaticTemperature": "49272A6477D96271",
+  "uavcan.equipment.air_data.TrueAirspeed": "306F69E0A591AFAA",
+  "uavcan.equipment.camera_gimbal.AngularCommand": "4AF6E57B2B2BE29C",
+  "uavcan.equipment.camera_gimbal.GEOPOICommand": "9371428A92F01FD6",
+  "uavcan.equipment.camera_gimbal.Mode": "9108C7785AEB69C4",
+  "uavcan.equipment.camera_gimbal.Status": "B9F127865BE0D61E",
+  "uavcan.equipment.device.Temperature": "70261C28A94144C6",
+  "uavcan.equipment.esc.RPMCommand": "CE0F9F621CF7E70B",
+  "uavcan.equipment.esc.RawCommand": "217F5C87D7EC951D",
+  "uavcan.equipment.esc.Status": "A9AF28AEA2FBB254",
+  "uavcan.equipment.esc.StatusExtended": "02DC203C50960EDC",
+  "uavcan.equipment.gnss.Auxiliary": "9BE8BDC4C3DBBFD2",
+  "uavcan.equipment.gnss.ECEFPositionVelocity": "24A5DA4ABEE3A248",
+  "uavcan.equipment.gnss.Fix": "54C1572B9E07F297",
+  "uavcan.equipment.gnss.Fix2": "CA41E7000F37435F",
+  "uavcan.equipment.gnss.RTCMStream": "1F56030ECB171501",
+  "uavcan.equipment.hardpoint.Command": "A1A036268B0C3455",
+  "uavcan.equipment.hardpoint.Status": "624A519D42553D82",
+  "uavcan.equipment.ice.FuelTankStatus": "286B4A387BA84BC4",
+  "uavcan.equipment.ice.reciprocating.CylinderStatus": "D68AC83A89D5B36B",
+  "uavcan.equipment.ice.reciprocating.Status": "D38AA3EE75537EC6",
+  "uavcan.equipment.indication.BeepCommand": "BE9EA9FEC2B15D52",
+  "uavcan.equipment.indication.LightsCommand": "2031D93C8BDD1EC4",
+  "uavcan.equipment.indication.RGB565": "58A7CEF41951EC34",
+  "uavcan.equipment.indication.SingleLightCommand": "E894B8B589807007",
+  "uavcan.equipment.power.BatteryInfo": "249C26548A711966",
+  "uavcan.equipment.power.CircuitStatus": "8313D33D0DDDA115",
+  "uavcan.equipment.power.PrimaryPowerSupplyStatus": "BBA05074AD757480",
+  "uavcan.equipment.range_sensor.Measurement": "68FFFE70FC771952",
+  "uavcan.equipment.safety.ArmingStatus": "8700F375556A8003",
+  "uavcan.navigation.GlobalNavigationSolution": "463B10CCCBE51C3D",
+  "uavcan.protocol.AccessCommandShell": "59276B5921C9246E",
+  "uavcan.protocol.CANIfaceStats": "13B106F0C44CA350",
+  "uavcan.protocol.DataTypeKind": "9420A73E008E5930",
+  "uavcan.protocol.GetDataTypeInfo": "1B283338A7BED2D8",
+  "uavcan.protocol.GetNodeInfo": "EE468A8121C46A9E",
+  "uavcan.protocol.GetTransportStats": "BE6F76A7EC312B04",
+  "uavcan.protocol.GlobalTimeSync": "20271116A793C2DB",
+  "uavcan.protocol.HardwareVersion": "0AD5C4C933F4A0C4",
+  "uavcan.protocol.NodeStatus": "0F0868D0C1A7C6F1",
+  "uavcan.protocol.Panic": "8B79B4101811C1D7",
+  "uavcan.protocol.RestartNode": "569E05394A3017F0",
+  "uavcan.protocol.SoftwareVersion": "DD46FD376527FEA1",
+  "uavcan.protocol.debug.KeyValue": "E02F25D6E0C98AE0",
+  "uavcan.protocol.debug.LogLevel": "711BF141AF572346",
+  "uavcan.protocol.debug.LogMessage": "D654A48E0C049D75",
+  "uavcan.protocol.dynamic_node_id.Allocation": "0B2A812620A11D40",
+  "uavcan.protocol.dynamic_node_id.server.AppendEntries": "8032C7097B48A3CC",
+  "uavcan.protocol.dynamic_node_id.server.Discovery": "821AE2F525F69F21",
+  "uavcan.protocol.dynamic_node_id.server.Entry": "7FAA779D64FA75C2",
+  "uavcan.protocol.dynamic_node_id.server.RequestVote": "CDDE07BB89A56356",
+  "uavcan.protocol.enumeration.Begin": "196AE06426A3B5D8",
+  "uavcan.protocol.enumeration.Indication": "884CB63050A84F35",
+  "uavcan.protocol.file.BeginFirmwareUpdate": "B7D725DF72724126",
+  "uavcan.protocol.file.Delete": "78648C99170B47AA",
+  "uavcan.protocol.file.EntryType": "6924572FBB2086E5",
+  "uavcan.protocol.file.Error": "A83071FFEA4FAE15",
+  "uavcan.protocol.file.GetDirectoryEntryInfo": "8C46E8AB568BDA79",
+  "uavcan.protocol.file.GetInfo": "5004891EE8A27531",
+  "uavcan.protocol.file.Path": "12AEFC50878A43E2",
+  "uavcan.protocol.file.Read": "8DCDCA939F33F678",
+  "uavcan.protocol.file.Write": "515AA1DC77E58429",
+  "uavcan.protocol.param.Empty": "6C4D0E8EF37361DF",
+  "uavcan.protocol.param.ExecuteOpcode": "3B131AC5EB69D2CD",
+  "uavcan.protocol.param.GetSet": "A7B622F939D1A4D5",
+  "uavcan.protocol.param.NumericValue": "0DA6D6FEA22E3587",
+  "uavcan.protocol.param.Value": "29F14BF484727267",
+  "uavcan.tunnel.Broadcast": "5AA2D4D9CF4B1E85",
+  "uavcan.tunnel.Call": "DB11EDC510502658",
+  "uavcan.tunnel.Protocol": "A367483C9B920E49",
+  "uavcan.tunnel.SerialConfig": "4237AACEE87E82AD",
+  "uavcan.tunnel.Targetted": "B138E7EA72A2A2E9"
+ },
+ "transport": {
+  "rx.anon_two_senders": {
+   "delivered": [
+    {
+     "dtid": 1,
+     "kind": "message",
+     "payload": "01A1A2A3A4A5A6",
+     "src": 0,
+     "tid": 0
+    },
+    {
+     "dtid": 1,
+     "kind": "message",
+     "payload": "01B1B2B3B4B5B6",
+     "src": 0,
+     "tid": 0
+    }
+   ],
+   "id": "rx.anon_two_senders",
+   "status": "ok"
+  },
+  "rx.bad_crc": {
+   "delivered": [],
+   "id": "rx.bad_crc",
+   "status": "ok"
+  },
+  "rx.bad_toggle": {
+   "delivered": [],
+   "id": "rx.bad_toggle",
+   "status": "ok"
+  },
+  "rx.duplicate": {
+   "delivered": [
+    {
+     "dtid": 341,
+     "kind": "message",
+     "payload": "2A000000000000",
+     "src": 10,
+     "tid": 3
+    },
+    {
+     "dtid": 341,
+     "kind": "message",
+     "payload": "2A000000000000",
+     "src": 10,
+     "tid": 3
+    }
+   ],
+   "id": "rx.duplicate",
+   "status": "ok"
+  },
+  "rx.fd.mixed": {
+   "delivered": [
+    {
+     "dtid": 16383,
+     "kind": "message",
+     "payload": "0048656C6C6F2044726F6E6543414E",
+     "src": 10,
+     "tid": 1
+    }
+   ],
+   "id": "rx.fd.mixed",
+   "status": "ok"
+  },
+  "rx.fd.multi": {
+   "delivered": [
+    {
+     "dtid": 16383,
+     "kind": "message",
+     "payload": "00A040424446484A4C4E50525456585A5C5E60626466686A6C6E70727476787A7C7E80828486888A8C8E90929496989A9C9EA0A2A4A6A8AAACAEB0B2B4B6B8BABCBEC0C2C4C6C8CACCCED0D2D4D6D8DADCDE0000",
+     "src": 10,
+     "tid": 6
+    }
+   ],
+   "id": "rx.fd.multi",
+   "status": "ok"
+  },
+  "rx.fd.single": {
+   "delivered": [
+    {
+     "dtid": 16383,
+     "kind": "message",
+     "payload": "001690CAD8D8DE4088E4DEDCCA0000",
+     "src": 10,
+     "tid": 4
+    }
+   ],
+   "id": "rx.fd.single",
+   "status": "ok"
+  },
+  "rx.interleaved": {
+   "delivered": [
+    {
+     "dtid": 16383,
+     "kind": "message",
+     "payload": "0048656C6C6F2044726F6E65",
+     "src": 11,
+     "tid": 2
+    },
+    {
+     "dtid": 16383,
+     "kind": "message",
+     "payload": "0048656C6C6F2044726F6E6543414E",
+     "src": 10,
+     "tid": 1
+    }
+   ],
+   "id": "rx.interleaved",
+   "status": "ok"
+  },
+  "rx.missed_start": {
+   "delivered": [],
+   "id": "rx.missed_start",
+   "status": "ok"
+  },
+  "rx.multi": {
+   "delivered": [
+    {
+     "dtid": 16383,
+     "kind": "message",
+     "payload": "0048656C6C6F2044726F6E6543414E",
+     "src": 10,
+     "tid": 1
+    }
+   ],
+   "id": "rx.multi",
+   "status": "ok"
+  },
+  "rx.service_not_us": {
+   "delivered": [],
+   "id": "rx.service_not_us",
+   "status": "ok"
+  },
+  "rx.service_to_us": {
+   "delivered": [
+    {
+     "dtid": 1,
+     "kind": "request",
+     "payload": "",
+     "src": 10,
+     "tid": 4
+    }
+   ],
+   "id": "rx.service_to_us",
+   "status": "ok"
+  },
+  "rx.single": {
+   "delivered": [
+    {
+     "dtid": 341,
+     "kind": "message",
+     "payload": "2A000000000000",
+     "src": 10,
+     "tid": 0
+    }
+   ],
+   "id": "rx.single",
+   "status": "ok"
+  },
+  "rx.tid_timeout": {
+   "delivered": [
+    {
+     "dtid": 341,
+     "kind": "message",
+     "payload": "2A000000000000",
+     "src": 10,
+     "tid": 3
+    },
+    {
+     "dtid": 341,
+     "kind": "message",
+     "payload": "2A000000000000",
+     "src": 10,
+     "tid": 3
+    }
+   ],
+   "id": "rx.tid_timeout",
+   "status": "ok"
+  },
+  "rx.tid_wrap": {
+   "delivered": [
+    {
+     "dtid": 341,
+     "kind": "message",
+     "payload": "2A000000000000",
+     "src": 10,
+     "tid": 31
+    },
+    {
+     "dtid": 341,
+     "kind": "message",
+     "payload": "2A000000000000",
+     "src": 10,
+     "tid": 0
+    }
+   ],
+   "id": "rx.tid_wrap",
+   "status": "ok"
+  },
+  "rx.wrong_tid_mid": {
+   "delivered": [],
+   "id": "rx.wrong_tid_mid",
+   "status": "ok"
+  },
+  "tx.anonymous": {
+   "frames": [
+    {
+     "data": "01A1A2A3A4A5A6C0",
+     "fd": false,
+     "id": "10492100"
+    }
+   ],
+   "id": "tx.anonymous",
+   "status": "ok"
+  },
+  "tx.fd.multi": {
+   "frames": [
+    {
+     "data": "0FD400A040424446484A4C4E50525456585A5C5E60626466686A6C6E70727476787A7C7E80828486888A8C8E90929496989A9C9EA0A2A4A6A8AAACAEB0B2B486",
+     "fd": true,
+     "id": "103FFF2A"
+    },
+    {
+     "data": "B6B8BABCBEC0C2C4C6C8CACCCED0D2D4D6D8DADCDE000066",
+     "fd": true,
+     "id": "103FFF2A"
+    }
+   ],
+   "id": "tx.fd.multi",
+   "status": "ok"
+  },
+  "tx.fd.single": {
+   "frames": [
+    {
+     "data": "001690CAD8D8DE4088E4DEDCCA0000C4",
+     "fd": true,
+     "id": "103FFF2A"
+    }
+   ],
+   "id": "tx.fd.single",
+   "status": "ok"
+  },
+  "tx.fd.small": {
+   "frames": [
+    {
+     "data": "2A000000000000C3",
+     "fd": true,
+     "id": "1001552A"
+    }
+   ],
+   "id": "tx.fd.small",
+   "status": "ok"
+  },
+  "tx.multi": {
+   "frames": [
+    {
+     "data": "0FFD0048656C6C81",
+     "fd": false,
+     "id": "103FFF2A"
+    },
+    {
+     "data": "6F2044726F6E6521",
+     "fd": false,
+     "id": "103FFF2A"
+    },
+    {
+     "data": "43414E41",
+     "fd": false,
+     "id": "103FFF2A"
+    }
+   ],
+   "id": "tx.multi",
+   "status": "ok"
+  },
+  "tx.multi_exact": {
+   "frames": [
+    {
+     "data": "814E0048656C6C82",
+     "fd": false,
+     "id": "103FFF2A"
+    },
+    {
+     "data": "6F2044726F6E6562",
+     "fd": false,
+     "id": "103FFF2A"
+    }
+   ],
+   "id": "tx.multi_exact",
+   "status": "ok"
+  },
+  "tx.request": {
+   "frames": [
+    {
+     "data": "C7",
+     "fd": false,
+     "id": "1E018AAA"
+    }
+   ],
+   "id": "tx.request",
+   "status": "ok"
+  },
+  "tx.response": {
+   "frames": [
+    {
+     "data": "80C9",
+     "fd": false,
+     "id": "1E050AAA"
+    }
+   ],
+   "id": "tx.response",
+   "status": "ok"
+  },
+  "tx.single": {
+   "frames": [
+    {
+     "data": "2A000000000000C5",
+     "fd": false,
+     "id": "1001552A"
+    }
+   ],
+   "id": "tx.single",
+   "status": "ok"
+  }
+ }
+}

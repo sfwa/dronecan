@@ -1,0 +1,7 @@
+# Service with a TAO array in each part
+uint8 a
+uint8[<=8] req
+---
+@union
+uint8 x
+uint8[<=8] resp

@@ -1,0 +1,4 @@
+# Union whose selected field is a TAO-eligible array
+@union
+uint8 x
+uint8[<=4] bytes

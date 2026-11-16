@@ -1,0 +1,3 @@
+# Spec chapter 3, type root.Y
+root.A[<=2] array
+float16 baz

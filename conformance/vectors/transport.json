@@ -1,0 +1,874 @@
+{
+ "local_node_id": 42,
+ "cases": [
+  {
+   "id": "tx.single",
+   "kind": "tx",
+   "rule": "Single-frame message (4.1)",
+   "transfer": {
+    "type": "NodeStatus",
+    "kind": "message",
+    "dtid": 341,
+    "src": 42,
+    "dst": null,
+    "prio": 16,
+    "tid": 5,
+    "payload": "2A000000000000",
+    "signature": "0F0868D0C1A7C6F1",
+    "fd": false
+   },
+   "frames": [
+    {
+     "id": "1001552A",
+     "data": "2A000000000000C5",
+     "fd": false
+    }
+   ],
+   "id_mask": "1FFFFFFF"
+  },
+  {
+   "id": "tx.multi",
+   "kind": "tx",
+   "rule": "Multi-frame message: CRC, toggle, tail bytes (4.1)",
+   "transfer": {
+    "type": "LogMessage",
+    "kind": "message",
+    "dtid": 16383,
+    "src": 42,
+    "dst": null,
+    "prio": 16,
+    "tid": 1,
+    "payload": "0048656C6C6F2044726F6E6543414E",
+    "signature": "D654A48E0C049D75",
+    "fd": false
+   },
+   "frames": [
+    {
+     "id": "103FFF2A",
+     "data": "0FFD0048656C6C81",
+     "fd": false
+    },
+    {
+     "id": "103FFF2A",
+     "data": "6F2044726F6E6521",
+     "fd": false
+    },
+    {
+     "id": "103FFF2A",
+     "data": "43414E41",
+     "fd": false
+    }
+   ],
+   "id_mask": "1FFFFFFF"
+  },
+  {
+   "id": "tx.multi_exact",
+   "kind": "tx",
+   "rule": "Multi-frame message filling its last frame (4.1)",
+   "transfer": {
+    "type": "LogMessage",
+    "kind": "message",
+    "dtid": 16383,
+    "src": 42,
+    "dst": null,
+    "prio": 16,
+    "tid": 2,
+    "payload": "0048656C6C6F2044726F6E65",
+    "signature": "D654A48E0C049D75",
+    "fd": false
+   },
+   "frames": [
+    {
+     "id": "103FFF2A",
+     "data": "814E0048656C6C82",
+     "fd": false
+    },
+    {
+     "id": "103FFF2A",
+     "data": "6F2044726F6E6562",
+     "fd": false
+    }
+   ],
+   "id_mask": "1FFFFFFF"
+  },
+  {
+   "id": "tx.request",
+   "kind": "tx",
+   "rule": "Service request CAN ID (4.1)",
+   "transfer": {
+    "type": "GetNodeInfo",
+    "kind": "request",
+    "dtid": 1,
+    "src": 42,
+    "dst": 10,
+    "prio": 30,
+    "tid": 7,
+    "payload": "",
+    "signature": "EE468A8121C46A9E",
+    "fd": false
+   },
+   "frames": [
+    {
+     "id": "1E018AAA",
+     "data": "C7",
+     "fd": false
+    }
+   ],
+   "id_mask": "1FFFFFFF"
+  },
+  {
+   "id": "tx.response",
+   "kind": "tx",
+   "rule": "Service response CAN ID (4.1)",
+   "transfer": {
+    "type": "RestartNode",
+    "kind": "response",
+    "dtid": 5,
+    "src": 42,
+    "dst": 10,
+    "prio": 30,
+    "tid": 9,
+    "payload": "80",
+    "signature": "569E05394A3017F0",
+    "fd": false
+   },
+   "frames": [
+    {
+     "id": "1E050AAA",
+     "data": "80C9",
+     "fd": false
+    }
+   ],
+   "id_mask": "1FFFFFFF"
+  },
+  {
+   "id": "tx.anonymous",
+   "kind": "tx",
+   "rule": "Anonymous message: zero source, 2 DTID bits (4.1)",
+   "transfer": {
+    "type": "Allocation",
+    "kind": "message",
+    "dtid": 1,
+    "src": 0,
+    "dst": null,
+    "prio": 16,
+    "tid": 0,
+    "payload": "01A1A2A3A4A5A6",
+    "signature": "0B2A812620A11D40",
+    "fd": false
+   },
+   "frames": [
+    {
+     "id": "10000100",
+     "data": "01A1A2A3A4A5A6C0",
+     "fd": false
+    }
+   ],
+   "id_mask": "1F0003FF"
+  },
+  {
+   "id": "tx.fd.small",
+   "kind": "tx",
+   "rule": "CAN FD frame up to 8 bytes, no padding (4.4)",
+   "transfer": {
+    "type": "NodeStatus",
+    "kind": "message",
+    "dtid": 341,
+    "src": 42,
+    "dst": null,
+    "prio": 16,
+    "tid": 3,
+    "payload": "2A000000000000",
+    "signature": "0F0868D0C1A7C6F1",
+    "fd": true
+   },
+   "frames": [
+    {
+     "id": "1001552A",
+     "data": "2A000000000000C3",
+     "fd": true
+    }
+   ],
+   "id_mask": "1FFFFFFF"
+  },
+  {
+   "id": "tx.fd.single",
+   "kind": "tx",
+   "rule": "CAN FD single frame with DLC padding (4.4, issue 15)",
+   "transfer": {
+    "type": "LogMessage",
+    "kind": "message",
+    "dtid": 16383,
+    "src": 42,
+    "dst": null,
+    "prio": 16,
+    "tid": 4,
+    "payload": "001690CAD8D8DE4088E4DEDCCA",
+    "signature": "D654A48E0C049D75",
+    "fd": true
+   },
+   "frames": [
+    {
+     "id": "103FFF2A",
+     "data": "001690CAD8D8DE4088E4DEDCCA0000C4",
+     "fd": true
+    }
+   ],
+   "id_mask": "1FFFFFFF"
+  },
+  {
+   "id": "tx.fd.multi",
+   "kind": "tx",
+   "rule": "CAN FD multi-frame, padding in CRC (4.4, issue 15)",
+   "transfer": {
+    "type": "LogMessage",
+    "kind": "message",
+    "dtid": 16383,
+    "src": 42,
+    "dst": null,
+    "prio": 16,
+    "tid": 6,
+    "payload": "00A040424446484A4C4E50525456585A5C5E60626466686A6C6E70727476787A7C7E80828486888A8C8E90929496989A9C9EA0A2A4A6A8AAACAEB0B2B4B6B8BABCBEC0C2C4C6C8CACCCED0D2D4D6D8DADCDE",
+    "signature": "D654A48E0C049D75",
+    "fd": true
+   },
+   "frames": [
+    {
+     "id": "103FFF2A",
+     "data": "0FD400A040424446484A4C4E50525456585A5C5E60626466686A6C6E70727476787A7C7E80828486888A8C8E90929496989A9C9EA0A2A4A6A8AAACAEB0B2B486",
+     "fd": true
+    },
+    {
+     "id": "103FFF2A",
+     "data": "B6B8BABCBEC0C2C4C6C8CACCCED0D2D4D6D8DADCDE000066",
+     "fd": true
+    }
+   ],
+   "id_mask": "1FFFFFFF"
+  },
+  {
+   "id": "rx.single",
+   "kind": "rx",
+   "rule": "Single-frame message (4.1)",
+   "node_id": 42,
+   "accept": [
+    {
+     "type": "NodeStatus",
+     "kind": "message",
+     "dtid": 341,
+     "signature": "0F0868D0C1A7C6F1"
+    }
+   ],
+   "frames": [
+    {
+     "id": "1001550A",
+     "data": "2A000000000000C0",
+     "fd": false,
+     "t_us": 0
+    }
+   ],
+   "expect": [
+    {
+     "type": "NodeStatus",
+     "kind": "message",
+     "dtid": 341,
+     "src": 10,
+     "tid": 0,
+     "payload": "2A000000000000"
+    }
+   ]
+  },
+  {
+   "id": "rx.multi",
+   "kind": "rx",
+   "rule": "Multi-frame reassembly and CRC (4.1)",
+   "node_id": 42,
+   "accept": [
+    {
+     "type": "LogMessage",
+     "kind": "message",
+     "dtid": 16383,
+     "signature": "D654A48E0C049D75"
+    }
+   ],
+   "frames": [
+    {
+     "id": "103FFF0A",
+     "data": "0FFD0048656C6C81",
+     "fd": false,
+     "t_us": 0
+    },
+    {
+     "id": "103FFF0A",
+     "data": "6F2044726F6E6521",
+     "fd": false,
+     "t_us": 1000
+    },
+    {
+     "id": "103FFF0A",
+     "data": "43414E41",
+     "fd": false,
+     "t_us": 2000
+    }
+   ],
+   "expect": [
+    {
+     "type": "LogMessage",
+     "kind": "message",
+     "dtid": 16383,
+     "src": 10,
+     "tid": 1,
+     "payload": "0048656C6C6F2044726F6E6543414E"
+    }
+   ]
+  },
+  {
+   "id": "rx.bad_crc",
+   "kind": "rx",
+   "rule": "Bad transfer CRC is dropped (4.1)",
+   "node_id": 42,
+   "accept": [
+    {
+     "type": "LogMessage",
+     "kind": "message",
+     "dtid": 16383,
+     "signature": "D654A48E0C049D75"
+    }
+   ],
+   "frames": [
+    {
+     "id": "103FFF0A",
+     "data": "F0FD0048656C6C81",
+     "fd": false,
+     "t_us": 0
+    },
+    {
+     "id": "103FFF0A",
+     "data": "6F2044726F6E6521",
+     "fd": false,
+     "t_us": 1000
+    },
+    {
+     "id": "103FFF0A",
+     "data": "43414E41",
+     "fd": false,
+     "t_us": 2000
+    }
+   ],
+   "expect": []
+  },
+  {
+   "id": "rx.bad_toggle",
+   "kind": "rx",
+   "rule": "Wrong toggle bit drops the transfer (4.1)",
+   "node_id": 42,
+   "accept": [
+    {
+     "type": "LogMessage",
+     "kind": "message",
+     "dtid": 16383,
+     "signature": "D654A48E0C049D75"
+    }
+   ],
+   "frames": [
+    {
+     "id": "103FFF0A",
+     "data": "0FFD0048656C6C81",
+     "fd": false,
+     "t_us": 0
+    },
+    {
+     "id": "103FFF0A",
+     "data": "6F2044726F6E6501",
+     "fd": false,
+     "t_us": 1000
+    },
+    {
+     "id": "103FFF0A",
+     "data": "43414E41",
+     "fd": false,
+     "t_us": 2000
+    }
+   ],
+   "expect": []
+  },
+  {
+   "id": "rx.missed_start",
+   "kind": "rx",
+   "rule": "Transfer without its first frame is dropped (4.1)",
+   "node_id": 42,
+   "accept": [
+    {
+     "type": "LogMessage",
+     "kind": "message",
+     "dtid": 16383,
+     "signature": "D654A48E0C049D75"
+    }
+   ],
+   "frames": [
+    {
+     "id": "103FFF0A",
+     "data": "6F2044726F6E6521",
+     "fd": false,
+     "t_us": 1000
+    },
+    {
+     "id": "103FFF0A",
+     "data": "43414E41",
+     "fd": false,
+     "t_us": 2000
+    }
+   ],
+   "expect": []
+  },
+  {
+   "id": "rx.wrong_tid_mid",
+   "kind": "rx",
+   "rule": "Frame with another transfer ID breaks the transfer (4.1)",
+   "node_id": 42,
+   "accept": [
+    {
+     "type": "LogMessage",
+     "kind": "message",
+     "dtid": 16383,
+     "signature": "D654A48E0C049D75"
+    }
+   ],
+   "frames": [
+    {
+     "id": "103FFF0A",
+     "data": "0FFD0048656C6C81",
+     "fd": false,
+     "t_us": 0
+    },
+    {
+     "id": "103FFF0A",
+     "data": "6F2044726F6E6522",
+     "fd": false,
+     "t_us": 1000
+    },
+    {
+     "id": "103FFF0A",
+     "data": "43414E41",
+     "fd": false,
+     "t_us": 2000
+    }
+   ],
+   "expect": []
+  },
+  {
+   "id": "rx.duplicate",
+   "kind": "rx",
+   "rule": "Repeated transfer ID within 2 s is dropped (4.1)",
+   "node_id": 42,
+   "accept": [
+    {
+     "type": "NodeStatus",
+     "kind": "message",
+     "dtid": 341,
+     "signature": "0F0868D0C1A7C6F1"
+    }
+   ],
+   "frames": [
+    {
+     "id": "1001550A",
+     "data": "2A000000000000C3",
+     "fd": false,
+     "t_us": 0
+    },
+    {
+     "id": "1001550A",
+     "data": "2A000000000000C3",
+     "fd": false,
+     "t_us": 10000
+    }
+   ],
+   "expect": [
+    {
+     "type": "NodeStatus",
+     "kind": "message",
+     "dtid": 341,
+     "src": 10,
+     "tid": 3,
+     "payload": "2A000000000000"
+    }
+   ]
+  },
+  {
+   "id": "rx.tid_wrap",
+   "kind": "rx",
+   "rule": "Transfer ID wraps from 31 to 0 (4.1)",
+   "node_id": 42,
+   "accept": [
+    {
+     "type": "NodeStatus",
+     "kind": "message",
+     "dtid": 341,
+     "signature": "0F0868D0C1A7C6F1"
+    }
+   ],
+   "frames": [
+    {
+     "id": "1001550A",
+     "data": "2A000000000000DF",
+     "fd": false,
+     "t_us": 0
+    },
+    {
+     "id": "1001550A",
+     "data": "2A000000000000C0",
+     "fd": false,
+     "t_us": 100000
+    }
+   ],
+   "expect": [
+    {
+     "type": "NodeStatus",
+     "kind": "message",
+     "dtid": 341,
+     "src": 10,
+     "tid": 31,
+     "payload": "2A000000000000"
+    },
+    {
+     "type": "NodeStatus",
+     "kind": "message",
+     "dtid": 341,
+     "src": 10,
+     "tid": 0,
+     "payload": "2A000000000000"
+    }
+   ]
+  },
+  {
+   "id": "rx.tid_timeout",
+   "kind": "rx",
+   "rule": "Same transfer ID after the 2 s timeout is accepted (4.1)",
+   "node_id": 42,
+   "accept": [
+    {
+     "type": "NodeStatus",
+     "kind": "message",
+     "dtid": 341,
+     "signature": "0F0868D0C1A7C6F1"
+    }
+   ],
+   "frames": [
+    {
+     "id": "1001550A",
+     "data": "2A000000000000C3",
+     "fd": false,
+     "t_us": 0
+    },
+    {
+     "id": "1001550A",
+     "data": "2A000000000000C3",
+     "fd": false,
+     "t_us": 2500000
+    }
+   ],
+   "expect": [
+    {
+     "type": "NodeStatus",
+     "kind": "message",
+     "dtid": 341,
+     "src": 10,
+     "tid": 3,
+     "payload": "2A000000000000"
+    },
+    {
+     "type": "NodeStatus",
+     "kind": "message",
+     "dtid": 341,
+     "src": 10,
+     "tid": 3,
+     "payload": "2A000000000000"
+    }
+   ]
+  },
+  {
+   "id": "rx.anon_two_senders",
+   "kind": "rx",
+   "rule": "Anonymous transfers bypass receiver state (issue 13)",
+   "node_id": 42,
+   "accept": [
+    {
+     "type": "Allocation",
+     "kind": "message",
+     "dtid": 1,
+     "signature": "0B2A812620A11D40"
+    }
+   ],
+   "frames": [
+    {
+     "id": "1048D100",
+     "data": "01A1A2A3A4A5A6C0",
+     "fd": false,
+     "t_us": 0
+    },
+    {
+     "id": "10159D00",
+     "data": "01B1B2B3B4B5B6C0",
+     "fd": false,
+     "t_us": 5000
+    }
+   ],
+   "expect": [
+    {
+     "type": "Allocation",
+     "kind": "message",
+     "dtid": 1,
+     "src": 0,
+     "tid": 0,
+     "payload": "01A1A2A3A4A5A6"
+    },
+    {
+     "type": "Allocation",
+     "kind": "message",
+     "dtid": 1,
+     "src": 0,
+     "tid": 0,
+     "payload": "01B1B2B3B4B5B6"
+    }
+   ]
+  },
+  {
+   "id": "rx.service_to_us",
+   "kind": "rx",
+   "rule": "Service request addressed to this node (4.1)",
+   "node_id": 42,
+   "accept": [
+    {
+     "type": "GetNodeInfo",
+     "kind": "request",
+     "dtid": 1,
+     "signature": "EE468A8121C46A9E"
+    },
+    {
+     "type": "GetNodeInfo",
+     "kind": "response",
+     "dtid": 1,
+     "signature": "EE468A8121C46A9E"
+    }
+   ],
+   "frames": [
+    {
+     "id": "1001AA8A",
+     "data": "C4",
+     "fd": false,
+     "t_us": 0
+    }
+   ],
+   "expect": [
+    {
+     "type": "GetNodeInfo",
+     "kind": "request",
+     "dtid": 1,
+     "src": 10,
+     "tid": 4,
+     "payload": ""
+    }
+   ]
+  },
+  {
+   "id": "rx.service_not_us",
+   "kind": "rx",
+   "rule": "Service request for another node is ignored (4.1)",
+   "node_id": 42,
+   "accept": [
+    {
+     "type": "GetNodeInfo",
+     "kind": "request",
+     "dtid": 1,
+     "signature": "EE468A8121C46A9E"
+    },
+    {
+     "type": "GetNodeInfo",
+     "kind": "response",
+     "dtid": 1,
+     "signature": "EE468A8121C46A9E"
+    }
+   ],
+   "frames": [
+    {
+     "id": "1001AB8A",
+     "data": "C4",
+     "fd": false,
+     "t_us": 0
+    }
+   ],
+   "expect": []
+  },
+  {
+   "id": "rx.interleaved",
+   "kind": "rx",
+   "rule": "Concurrent multi-frame transfers from two nodes (4.1)",
+   "node_id": 42,
+   "accept": [
+    {
+     "type": "LogMessage",
+     "kind": "message",
+     "dtid": 16383,
+     "signature": "D654A48E0C049D75"
+    }
+   ],
+   "frames": [
+    {
+     "id": "103FFF0A",
+     "data": "0FFD0048656C6C81",
+     "fd": false,
+     "t_us": 0
+    },
+    {
+     "id": "103FFF0B",
+     "data": "814E0048656C6C82",
+     "fd": false,
+     "t_us": 1000
+    },
+    {
+     "id": "103FFF0A",
+     "data": "6F2044726F6E6521",
+     "fd": false,
+     "t_us": 2000
+    },
+    {
+     "id": "103FFF0B",
+     "data": "6F2044726F6E6562",
+     "fd": false,
+     "t_us": 3000
+    },
+    {
+     "id": "103FFF0A",
+     "data": "43414E41",
+     "fd": false,
+     "t_us": 4000
+    }
+   ],
+   "expect": [
+    {
+     "type": "LogMessage",
+     "kind": "message",
+     "dtid": 16383,
+     "src": 11,
+     "tid": 2,
+     "payload": "0048656C6C6F2044726F6E65"
+    },
+    {
+     "type": "LogMessage",
+     "kind": "message",
+     "dtid": 16383,
+     "src": 10,
+     "tid": 1,
+     "payload": "0048656C6C6F2044726F6E6543414E"
+    }
+   ]
+  },
+  {
+   "id": "rx.fd.single",
+   "kind": "rx",
+   "rule": "CAN FD single frame with padding (4.4)",
+   "node_id": 42,
+   "accept": [
+    {
+     "type": "LogMessage",
+     "kind": "message",
+     "dtid": 16383,
+     "signature": "D654A48E0C049D75"
+    }
+   ],
+   "frames": [
+    {
+     "id": "103FFF0A",
+     "data": "001690CAD8D8DE4088E4DEDCCA0000C4",
+     "fd": true,
+     "t_us": 0
+    }
+   ],
+   "expect": [
+    {
+     "type": "LogMessage",
+     "kind": "message",
+     "dtid": 16383,
+     "src": 10,
+     "tid": 4,
+     "payload": "001690CAD8D8DE4088E4DEDCCA"
+    }
+   ],
+   "note": "Delivered payload may carry the DLC padding; trailing zeros are allowed on CAN FD."
+  },
+  {
+   "id": "rx.fd.multi",
+   "kind": "rx",
+   "rule": "CAN FD multi-frame, padding in CRC (4.4, issue 15)",
+   "node_id": 42,
+   "accept": [
+    {
+     "type": "LogMessage",
+     "kind": "message",
+     "dtid": 16383,
+     "signature": "D654A48E0C049D75"
+    }
+   ],
+   "frames": [
+    {
+     "id": "103FFF0A",
+     "data": "0FD400A040424446484A4C4E50525456585A5C5E60626466686A6C6E70727476787A7C7E80828486888A8C8E90929496989A9C9EA0A2A4A6A8AAACAEB0B2B486",
+     "fd": true,
+     "t_us": 0
+    },
+    {
+     "id": "103FFF0A",
+     "data": "B6B8BABCBEC0C2C4C6C8CACCCED0D2D4D6D8DADCDE000066",
+     "fd": true,
+     "t_us": 1000
+    }
+   ],
+   "expect": [
+    {
+     "type": "LogMessage",
+     "kind": "message",
+     "dtid": 16383,
+     "src": 10,
+     "tid": 6,
+     "payload": "00A040424446484A4C4E50525456585A5C5E60626466686A6C6E70727476787A7C7E80828486888A8C8E90929496989A9C9EA0A2A4A6A8AAACAEB0B2B4B6B8BABCBEC0C2C4C6C8CACCCED0D2D4D6D8DADCDE"
+    }
+   ],
+   "note": "Delivered payload may carry the DLC padding; trailing zeros are allowed on CAN FD."
+  },
+  {
+   "id": "rx.fd.mixed",
+   "kind": "rx",
+   "rule": "Transfer mixing CAN FD and classic frames is dropped (issue 15)",
+   "node_id": 42,
+   "accept": [
+    {
+     "type": "LogMessage",
+     "kind": "message",
+     "dtid": 16383,
+     "signature": "D654A48E0C049D75"
+    }
+   ],
+   "frames": [
+    {
+     "id": "103FFF0A",
+     "data": "0FFD0048656C6C81",
+     "fd": true,
+     "t_us": 0
+    },
+    {
+     "id": "103FFF0A",
+     "data": "6F2044726F6E6521",
+     "fd": false,
+     "t_us": 1000
+    },
+    {
+     "id": "103FFF0A",
+     "data": "43414E41",
+     "fd": false,
+     "t_us": 2000
+    }
+   ],
+   "expect": []
+  }
+ ]
+}
