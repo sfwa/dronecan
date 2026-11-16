@@ -310,6 +310,30 @@
    "rule": "Example Z: outer array TAO, inner arrays keep length fields"
   },
   {
+   "id": "spec.Z.empty.classic",
+   "kind": "codec",
+   "type": "root.Z",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "array": []
+   },
+   "bytes": "",
+   "rule": "Example Z with zero items (empty payload under TAO)"
+  },
+  {
+   "id": "spec.Z.empty.fd",
+   "kind": "codec",
+   "type": "root.Z",
+   "part": "message",
+   "mode": "fd",
+   "value": {
+    "array": []
+   },
+   "bytes": "00",
+   "rule": "Example Z with zero items (empty payload under TAO)"
+  },
+  {
    "id": "spec.Y.classic",
    "kind": "codec",
    "type": "root.Y",
@@ -606,6 +630,30 @@
    },
    "bytes": "468259B560",
    "rule": "TAO rule 3 with 16-bit items"
+  },
+  {
+   "id": "tao.u16.empty.classic",
+   "kind": "codec",
+   "type": "conformance.TaoU16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "items": []
+   },
+   "bytes": "",
+   "rule": "TAO rule 3 with zero items and nothing before the array: an empty payload"
+  },
+  {
+   "id": "tao.u16.empty.fd",
+   "kind": "codec",
+   "type": "conformance.TaoU16",
+   "part": "message",
+   "mode": "fd",
+   "value": {
+    "items": []
+   },
+   "bytes": "00",
+   "rule": "TAO rule 3 with zero items and nothing before the array: an empty payload"
   },
   {
    "id": "tao.service_request.classic",

@@ -181,7 +181,7 @@ def main():
             out.append('        else { result_begin("%s", "encode_values"); puts_("\\"status\\":\\"ok\\",\\"bytes\\":\\""); phex(b, (unsigned)n); puts_("\\"}\\n"); }' % cid)
             out.append('    }')
         payload = c.get('bytes')
-        if payload:
+        if payload is not None:
             arr, n = gen_native.hexbytes(payload)
             out.append('    {')
             out.append('        static const uint8_t in[] = {%s};' % arr)

@@ -1196,6 +1196,26 @@
     }
    }
   },
+  "spec.Z.empty.classic": {
+   "decode": {
+    "id": "spec.Z.empty.classic",
+    "op": "decode_view",
+    "status": "ok",
+    "value": {
+     "array": []
+    }
+   }
+  },
+  "spec.Z.empty.fd": {
+   "decode": {
+    "id": "spec.Z.empty.fd",
+    "op": "decode_view",
+    "status": "ok",
+    "value": {
+     "array": []
+    }
+   }
+  },
   "spec.Z.fd": {
    "decode": {
     "id": "spec.Z.fd",
@@ -1410,6 +1430,26 @@
       4660,
       43981
      ]
+    }
+   }
+  },
+  "tao.u16.empty.classic": {
+   "decode": {
+    "id": "tao.u16.empty.classic",
+    "op": "decode_view",
+    "status": "ok",
+    "value": {
+     "items": []
+    }
+   }
+  },
+  "tao.u16.empty.fd": {
+   "decode": {
+    "id": "tao.u16.empty.fd",
+    "op": "decode_view",
+    "status": "ok",
+    "value": {
+     "items": []
     }
    }
   },
@@ -1656,5 +1696,321 @@
   "uavcan.tunnel.SerialConfig": "4237AACEE87E82AD",
   "uavcan.tunnel.Targetted": "B138E7EA72A2A2E9"
  },
- "transport": {}
+ "transport": {
+  "rx.anon_two_senders": {
+   "delivered": [
+    {
+     "dtid": 1,
+     "kind": "message",
+     "payload": "01A1A2A3A4A5A6",
+     "src": 0,
+     "tid": 0
+    },
+    {
+     "dtid": 1,
+     "kind": "message",
+     "payload": "01B1B2B3B4B5B6",
+     "src": 0,
+     "tid": 0
+    }
+   ],
+   "id": "rx.anon_two_senders",
+   "status": "ok"
+  },
+  "rx.bad_crc": {
+   "delivered": [],
+   "id": "rx.bad_crc",
+   "status": "ok"
+  },
+  "rx.bad_toggle": {
+   "delivered": [],
+   "id": "rx.bad_toggle",
+   "status": "ok"
+  },
+  "rx.duplicate": {
+   "delivered": [
+    {
+     "dtid": 341,
+     "kind": "message",
+     "payload": "2A000000000000",
+     "src": 10,
+     "tid": 3
+    }
+   ],
+   "id": "rx.duplicate",
+   "status": "ok"
+  },
+  "rx.fd.mixed": {
+   "delivered": [
+    {
+     "dtid": 16383,
+     "kind": "message",
+     "payload": "0048656C6C6F2044726F6E6543414E",
+     "src": 10,
+     "tid": 1
+    }
+   ],
+   "id": "rx.fd.mixed",
+   "status": "ok"
+  },
+  "rx.fd.multi": {
+   "delivered": [
+    {
+     "dtid": 16383,
+     "kind": "message",
+     "payload": "00A040424446484A4C4E50525456585A5C5E60626466686A6C6E70727476787A7C7E80828486888A8C8E90929496989A9C9EA0A2A4A6A8AAACAEB0B2B4B6B8BABCBEC0C2C4C6C8CACCCED0D2D4D6D8DADCDE0000",
+     "src": 10,
+     "tid": 6
+    }
+   ],
+   "id": "rx.fd.multi",
+   "status": "ok"
+  },
+  "rx.fd.single": {
+   "delivered": [
+    {
+     "dtid": 16383,
+     "kind": "message",
+     "payload": "001690CAD8D8DE4088E4DEDCCA0000",
+     "src": 10,
+     "tid": 4
+    }
+   ],
+   "id": "rx.fd.single",
+   "status": "ok"
+  },
+  "rx.interleaved": {
+   "delivered": [
+    {
+     "dtid": 16383,
+     "kind": "message",
+     "payload": "0048656C6C6F2044726F6E65",
+     "src": 11,
+     "tid": 2
+    },
+    {
+     "dtid": 16383,
+     "kind": "message",
+     "payload": "0048656C6C6F2044726F6E6543414E",
+     "src": 10,
+     "tid": 1
+    }
+   ],
+   "id": "rx.interleaved",
+   "status": "ok"
+  },
+  "rx.missed_start": {
+   "delivered": [],
+   "id": "rx.missed_start",
+   "status": "ok"
+  },
+  "rx.multi": {
+   "delivered": [
+    {
+     "dtid": 16383,
+     "kind": "message",
+     "payload": "0048656C6C6F2044726F6E6543414E",
+     "src": 10,
+     "tid": 1
+    }
+   ],
+   "id": "rx.multi",
+   "status": "ok"
+  },
+  "rx.service_not_us": {
+   "delivered": [],
+   "id": "rx.service_not_us",
+   "status": "ok"
+  },
+  "rx.service_to_us": {
+   "delivered": [
+    {
+     "dtid": 1,
+     "kind": "request",
+     "payload": "",
+     "src": 10,
+     "tid": 4
+    }
+   ],
+   "id": "rx.service_to_us",
+   "status": "ok"
+  },
+  "rx.single": {
+   "delivered": [
+    {
+     "dtid": 341,
+     "kind": "message",
+     "payload": "2A000000000000",
+     "src": 10,
+     "tid": 0
+    }
+   ],
+   "id": "rx.single",
+   "status": "ok"
+  },
+  "rx.tid_timeout": {
+   "delivered": [
+    {
+     "dtid": 341,
+     "kind": "message",
+     "payload": "2A000000000000",
+     "src": 10,
+     "tid": 3
+    },
+    {
+     "dtid": 341,
+     "kind": "message",
+     "payload": "2A000000000000",
+     "src": 10,
+     "tid": 3
+    }
+   ],
+   "id": "rx.tid_timeout",
+   "status": "ok"
+  },
+  "rx.tid_wrap": {
+   "delivered": [
+    {
+     "dtid": 341,
+     "kind": "message",
+     "payload": "2A000000000000",
+     "src": 10,
+     "tid": 31
+    },
+    {
+     "dtid": 341,
+     "kind": "message",
+     "payload": "2A000000000000",
+     "src": 10,
+     "tid": 0
+    }
+   ],
+   "id": "rx.tid_wrap",
+   "status": "ok"
+  },
+  "rx.wrong_tid_mid": {
+   "delivered": [],
+   "id": "rx.wrong_tid_mid",
+   "status": "ok"
+  },
+  "tx.anonymous": {
+   "frames": [
+    {
+     "data": "01A1A2A3A4A5A6C0",
+     "fd": false,
+     "id": "10924500"
+    }
+   ],
+   "id": "tx.anonymous",
+   "status": "ok"
+  },
+  "tx.fd.multi": {
+   "frames": [
+    {
+     "data": "0FD400A040424446484A4C4E50525456585A5C5E60626466686A6C6E70727476787A7C7E80828486888A8C8E90929496989A9C9EA0A2A4A6A8AAACAEB0B2B486",
+     "fd": true,
+     "id": "103FFF2A"
+    },
+    {
+     "data": "B6B8BABCBEC0C2C4C6C8CACCCED0D2D4D6D8DADCDE000066",
+     "fd": true,
+     "id": "103FFF2A"
+    }
+   ],
+   "id": "tx.fd.multi",
+   "status": "ok"
+  },
+  "tx.fd.single": {
+   "frames": [
+    {
+     "data": "001690CAD8D8DE4088E4DEDCCA0000C4",
+     "fd": true,
+     "id": "103FFF2A"
+    }
+   ],
+   "id": "tx.fd.single",
+   "status": "ok"
+  },
+  "tx.fd.small": {
+   "frames": [
+    {
+     "data": "2A000000000000C3",
+     "fd": true,
+     "id": "1001552A"
+    }
+   ],
+   "id": "tx.fd.small",
+   "status": "ok"
+  },
+  "tx.multi": {
+   "frames": [
+    {
+     "data": "0FFD0048656C6C81",
+     "fd": false,
+     "id": "103FFF2A"
+    },
+    {
+     "data": "6F2044726F6E6521",
+     "fd": false,
+     "id": "103FFF2A"
+    },
+    {
+     "data": "43414E41",
+     "fd": false,
+     "id": "103FFF2A"
+    }
+   ],
+   "id": "tx.multi",
+   "status": "ok"
+  },
+  "tx.multi_exact": {
+   "frames": [
+    {
+     "data": "814E0048656C6C82",
+     "fd": false,
+     "id": "103FFF2A"
+    },
+    {
+     "data": "6F2044726F6E6562",
+     "fd": false,
+     "id": "103FFF2A"
+    }
+   ],
+   "id": "tx.multi_exact",
+   "status": "ok"
+  },
+  "tx.request": {
+   "frames": [
+    {
+     "data": "C7",
+     "fd": false,
+     "id": "1E018AAA"
+    }
+   ],
+   "id": "tx.request",
+   "status": "ok"
+  },
+  "tx.response": {
+   "frames": [
+    {
+     "data": "80C9",
+     "fd": false,
+     "id": "1E050AAA"
+    }
+   ],
+   "id": "tx.response",
+   "status": "ok"
+  },
+  "tx.single": {
+   "frames": [
+    {
+     "data": "2A000000000000C5",
+     "fd": false,
+     "id": "1001552A"
+    }
+   ],
+   "id": "tx.single",
+   "status": "ok"
+  }
+ }
 }

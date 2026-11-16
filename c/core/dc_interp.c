@@ -35,7 +35,7 @@ typedef struct {
     uint16_t end;       /* PART: one past the last field to visit */
     uint16_t max;       /* ARRAY: maximum number of items */
     uint32_t first;     /* PART: first field entry */
-    const dc_part_layout_t* lay;
+    const dc_field_layout_t* lay;   /* PART: layout of the first field (struct tier) */
     uint8_t* base;      /* PART: the struct. ARRAY: the first element. */
     uint8_t* len_ptr;   /* ARRAY: struct tier len field for open arrays */
     uint32_t idx, count, stride;
@@ -384,8 +384,13 @@ static int scalar(ctx_t* c, const uint8_t* f, uint8_t* p)
     return c->encode ? enc_scalar(c, f, p) : dec_scalar(c, f, p);
 #elif DC_FEATURE_ENCODE
     return enc_scalar(c, f, p);
-#else
+#elif DC_FEATURE_DECODE
     return dec_scalar(c, f, p);
+#else
+    (void)c;          /* a transport-only build: no type is encoded or decoded */
+    (void)f;
+    (void)p;
+    return DC_ERR_SCHEMA;
 #endif
 }
 
@@ -399,16 +404,16 @@ static int push_part(ctx_t* c, uint16_t type, unsigned part, bool tao, uint8_t* 
     fr->kind = FRAME_PART;
     fr->tao = tao ? 1U : 0U;
     fr->type = type;
-    fr->first = dc_rd32(e + (part ? 20 : 12));
-    fr->end = dc_rd16(e + (part ? 18 : 16));
+    fr->first = (uint32_t)dc_rd16(e + DC_T_FIRST) + (part ? e[DC_T_COUNT] : 0U);
+    fr->end = e[DC_T_COUNT + part];
     fr->next = 0;
     fr->base = base;
-    fr->lay = c->values ? NULL : &c->s->layout[(uint32_t)type * 2U + part];
-    if ((e[11] & (1U << part)) == 0U) {
+    fr->lay = c->values ? NULL : &c->s->fields[fr->first];
+    if ((e[DC_T_UNION] & (1U << part)) == 0U) {
         return DC_OK;
     }
 #if DC_FEATURE_UNION
-    const unsigned tag_bits = e[36 + part];
+    const unsigned tag_bits = (e[DC_T_TAGS] >> (4U * part)) & 0xFU;
     dc_raw_t tag;
     int r;
     if (c->encode) {
@@ -421,7 +426,7 @@ static int push_part(ctx_t* c, uint16_t type, unsigned part, bool tao, uint8_t* 
         } else
 #endif
         {
-            tag = load_u(base + fr->lay->tag_offset, fr->lay->tag_size);
+            tag = load_u(base, c->s->tag_size);
         }
         if (tag >= fr->end) return DC_ERR_UNION_TAG;
         r = put(c, tag, tag_bits);
@@ -433,7 +438,7 @@ static int push_part(ctx_t* c, uint16_t type, unsigned part, bool tao, uint8_t* 
         if (c->values) r = push_value(c, DC_VALUE_TAG, tag);
         else
 #endif
-            store_u(base + fr->lay->tag_offset, fr->lay->tag_size, tag);
+            store_u(base, c->s->tag_size, tag);
     }
     fr->next = (uint16_t)tag;
     fr->end = (uint16_t)(tag + 1U);
@@ -448,7 +453,7 @@ static int do_field(ctx_t* c, frame_t* fr, uint16_t fi)
     const uint8_t* f = dc_field_entry(c->s, fr->first + fi);
     const uint8_t code = f[0], bits = f[1], flags = f[2], lbits = f[3];
     const bool ftao = fr->tao && (uint16_t)(fi + 1U) == fr->end;
-    const dc_field_layout_t* fl = fr->lay ? &fr->lay->fields[fi] : NULL;
+    const dc_field_layout_t* fl = fr->lay ? &fr->lay[fi] : NULL;
     uint8_t* p = fl ? fr->base + fl->offset : NULL;
     int r;
 
@@ -602,7 +607,7 @@ static int32_t run(ctx_t* c, uint16_t type, dc_part_t part, bool tao, uint8_t* b
     if (part != DC_PART_REQUEST && !(part == DC_PART_RESPONSE && dc_type_kind(c->s, type) == DC_KIND_SERVICE)) {
         return DC_ERR_ARGUMENT;
     }
-    if (!c->values && c->s->layout == NULL) return DC_ERR_NO_LAYOUT;
+    if (!c->values && c->s->fields == NULL) return DC_ERR_NO_LAYOUT;
     int r = push_part(c, type, (unsigned)part, tao, base);
     if (r == DC_ERR_SHORT) r = recover_short(c);
     while (r == DC_OK && c->sp > 0) {

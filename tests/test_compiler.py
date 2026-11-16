@@ -128,16 +128,19 @@ class Generator(unittest.TestCase):
         from sfwa_dronecan import config
         ns = dsdl.load([os.path.join(STANDARD, 'uavcan')])
         seen = set()
-        for profile, frame in (('full', 'both'), ('bootloader', 'classic')):
+        for profile, frame, extra in (('full', 'both', {}), ('bootloader', 'classic', {}),
+                                      ('full', 'both', dict(services=('node', 'allocation'), dsdlc=True,
+                                                            canard_shim=True))):
             cfg = config.Config(profile, frame, False, {'uavcan.protocol.NodeStatus': {'*': {'encode', 'decode'}},
-                                                        'uavcan.equipment.ahrs.Solution': {'*': {'encode'}}})
+                                                        'uavcan.equipment.ahrs.Solution': {'*': {'encode'}}}, **extra)
             header, source = cgen.generate(ns, config.Plan(ns, cfg))
             self.assertEqual(cgen.extract_core(header, cgen.CORE_HEADER), cgen.read_core(cgen.CORE_HEADER))
             for name in [cgen.CORE_INTERNAL] + cgen.CORE_SOURCES:
-                if (cgen.BEGIN_CORE % name) not in source:
+                text = header if name.endswith('.h') and (cgen.BEGIN_CORE % name) in header else source
+                if (cgen.BEGIN_CORE % name) not in text:
                     continue
                 seen.add(name)
-                region = cgen.extract_core(source, name).splitlines()
+                region = cgen.extract_core(text, name).splitlines()
                 original = cgen.read_core(name).splitlines()
                 self.assertEqual(len(region), len(original), name)       # same line count keeps #line exact
                 for got, want in zip(region, original):

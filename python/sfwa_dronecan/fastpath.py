@@ -82,7 +82,8 @@ def both(fn, tao):
 # ---------------------------------------------------------------------------
 
 class FastPath:
-    def __init__(self, plan):
+    def __init__(self, plan, symbol='dronecan_schema'):
+        self.symbol = symbol
         self.plan = plan
         self.cfg = plan.config
         self.fixed = self.cfg.tao_modes[0] if len(self.cfg.tao_modes) == 1 else 'rt'
@@ -113,7 +114,7 @@ class FastPath:
             self._decide(key)
 
     def _is_top(self, t, pname):
-        req = self.cfg.requested
+        req = self.plan.requested      # configured types plus those the services add
         if req is None:
             return True
         spec = req.get(t.full_name)
@@ -281,39 +282,80 @@ class FastPath:
 
     # ---- Public functions -------------------------------------------------------------------
 
-    def public(self):
-        """(header prototypes, source definitions) for every configured part and direction."""
-        decl, defs = [], []
-        tao = self.top_tao()
+    def functions(self):
+        """(mode, type, part name, prefix, message type) for every public function the build exports."""
+        out = []
         for t in self.plan.types:
             for pname, part in t.parts():
                 modes = self.plan.part_modes(t, pname)
                 if not self._is_top(t, pname) and not self._requested(t, pname):
                     continue
                 p = prefix(t, pname)
-                targ = ', tao' if tao is None else ''
-                if 'encode' in modes and self._requested(t, pname, 'encode'):
-                    s = 'int32_t dc_encode_%s(const struct %s* msg, uint8_t* buffer, bool tao)' % (p, p)
-                    decl.append(s + ';')
-                    w = self.worker('e', t, pname, 0, tao)
-                    defs.append('%s {\n    (void)tao;\n    const int32_t r = %s(msg, buffer, 0%s);\n'
-                                '    return r < 0 ? r : (r + 7) / 8;\n}\n' % (s, w, targ))
-                for mode, kind, mtype in (('decode', 'd', 'struct %s' % p), ('view', 'v', None)):
-                    if mode not in modes or not self._requested(t, pname, mode):
-                        continue
-                    if mtype is None:
-                        mtype = self.view_type(t, pname)
-                    s = 'int32_t dc_%s_%s(const uint8_t* payload, size_t length, %s* msg, bool tao)' % (
-                        mode, p, mtype)
-                    decl.append(s + ';')
-                    w = self.worker(kind, t, pname, 0, tao)
-                    defs.append('%s {\n    (void)tao;\n    const int32_t nbits = length > 0x0FFFFFFFU ? 0x7FFFFFF8 : '
-                                '(int32_t)(length * 8U);\n    const int32_t r = %s(payload, nbits, 0, msg%s);\n'
-                                '    return r < 0 ? r : (r + 7) / 8;\n}\n' % (s, w, targ))
-        return decl, defs
+                for mode in ('encode', 'decode', 'view'):
+                    if mode in modes and self._requested(t, pname, mode):
+                        mtype = self.view_type(t, pname) if mode == 'view' else 'struct ' + p
+                        out.append((mode, t, pname, p, mtype))
+        return out
+
+    def public(self):
+        """(header text, source definitions) for every configured part and direction.
+
+        A type whose codec is "interpreter" gets the same functions as static inline wrappers in
+        the header, each a call to dc_interp_encode/dc_interp_decode with the type, part and TAO
+        state packed into one argument, so a call costs about what a direct call would and the
+        wrapper itself costs nothing.  Views always use generated code."""
+        decl, defs = [], []
+        tao = self.top_tao()
+        targ = ', tao' if tao is None else ''
+        tbit = '(tao ? 1U : 0U)' if tao is None else ('1U' if tao else '0U')
+        helpers = set()
+        for mode, t, pname, p, mtype in self.functions():
+            interp = self.cfg.codec(t.full_name) == 'interpreter' and mode != 'view'
+            idx = 'DC_TYPE_' + t.full_name.replace('.', '_').upper()
+            packed = '(uint16_t)((%s << 2) | %s | %s)' % (idx, '2U' if pname == 'response' else '0U', tbit)
+            if mode == 'encode':
+                s = 'int32_t dc_encode_%s(const %s* msg, uint8_t* buffer, bool tao)' % (p, mtype)
+                if interp:
+                    helpers.add('encode')
+                    decl.append('static inline %s {\n    (void)tao;\n    return dc_interp_encode(%s, msg, buffer);\n}'
+                                % (s, packed))
+                    continue
+                w = self.worker('e', t, pname, 0, tao)
+                body = '    (void)tao;\n    const int32_t r = %s(msg, buffer, 0%s);\n    return r < 0 ? r : (r + 7) / 8;\n' % (w, targ)
+            else:
+                s = 'int32_t dc_%s_%s(const uint8_t* payload, size_t length, %s* msg, bool tao)' % (mode, p, mtype)
+                if interp:
+                    helpers.add('decode')
+                    decl.append('static inline %s {\n    (void)tao;\n    return dc_interp_decode(%s, payload, length, msg);\n}'
+                                % (s, packed))
+                    continue
+                w = self.worker('d' if mode == 'decode' else 'v', t, pname, 0, tao)
+                body = ('    (void)tao;\n    const int32_t nbits = length > 0x0FFFFFFFU ? 0x7FFFFFF8 : (int32_t)(length * 8U);\n'
+                        '    const int32_t r = %s(payload, nbits, 0, msg%s);\n    return r < 0 ? r : (r + 7) / 8;\n' % (w, targ))
+            decl.append(s + ';')
+            defs.append('%s {\n%s}\n' % (s, body))
+        head, hdefs = [], []
+        if 'encode' in helpers:
+            head.append('/* Interpreter entry for the wrappers below: packed = type << 2 | part << 1 | tao; the buffer\n'
+                        ' * holds the part\'s MAX_SIZE bytes. */')
+            head.append('int32_t dc_interp_encode(uint16_t packed, const void* msg, uint8_t* buffer);')
+            hdefs.append('int32_t dc_interp_encode(uint16_t packed, const void* msg, uint8_t* buffer) {\n'
+                         '    const uint16_t type = (uint16_t)(packed >> 2);\n'
+                         '    const dc_part_t part = (packed & 2U) ? DC_PART_RESPONSE : DC_PART_REQUEST;\n'
+                         '    return dc_encode(&%s, type, part, msg, buffer, dc_type_max_size(&%s, type, part), (packed & 1U) != 0);\n'
+                         '}\n' % (self.symbol, self.symbol))
+        if 'decode' in helpers:
+            if 'encode' not in helpers:
+                head.append('/* Interpreter entry for the wrappers below: packed = type << 2 | part << 1 | tao. */')
+            head.append('int32_t dc_interp_decode(uint16_t packed, const uint8_t* payload, size_t length, void* msg);')
+            hdefs.append('int32_t dc_interp_decode(uint16_t packed, const uint8_t* payload, size_t length, void* msg) {\n'
+                         '    return dc_decode(&%s, (uint16_t)(packed >> 2), (packed & 2U) ? DC_PART_RESPONSE : DC_PART_REQUEST,\n'
+                         '                     payload, length, msg, (packed & 1U) != 0);\n'
+                         '}\n' % self.symbol)
+        return head + decl, hdefs + defs
 
     def _requested(self, t, pname, mode=None):
-        req = self.cfg.requested
+        req = self.plan.requested      # configured types plus those the services add
         if req is None:
             return True
         spec = req.get(t.full_name)

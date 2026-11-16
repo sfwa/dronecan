@@ -1,0 +1,389 @@
+/*
+ * libcanard compatibility shim (see dc_canard.h).  MIT licence.
+ */
+#include "dronecan_core.h"
+
+#if DC_FEATURE_CANARD_SHIM
+
+#ifndef DC_CANARD_BUFFER_SIZE
+#define DC_CANARD_BUFFER_SIZE 512U       /* the generator sets this to the largest configured part */
+#endif
+
+static uint16_t seed_of(uint64_t signature)
+{
+    uint8_t b[8];
+    for (unsigned i = 0; i < 8U; i++) b[i] = (uint8_t)(signature >> (8U * i));
+    return dc_crc16(0xFFFFU, b, 8);
+}
+
+static bool shim_accept(dc_node_t* node, uint8_t transfer, uint16_t dtid, uint8_t source, uint16_t* seed)
+{
+    CanardInstance* ins = (CanardInstance*)(void*)node;
+    uint64_t signature = 0;
+    if (ins->should_accept == NULL ||
+        !ins->should_accept(ins, &signature, dtid, (CanardTransferType)transfer, source)) {
+        return false;
+    }
+    *seed = seed_of(signature);
+    return true;
+}
+
+static void shim_deliver(dc_node_t* node, const dc_transfer_t* t, void* user)
+{
+    (void)user;
+    CanardInstance* ins = (CanardInstance*)(void*)node;
+    CanardRxTransfer rx;
+    dc_zero(&rx, sizeof rx);
+    rx.timestamp_usec = t->timestamp_us;
+    rx.payload_head = t->payload;
+    rx.payload_len = t->length;
+    rx.data_type_id = t->data_type_id;
+    rx.transfer_type = t->transfer;
+    rx.transfer_id = t->transfer_id;
+    rx.priority = t->priority;
+    rx.source_node_id = t->source;
+#if CANARD_ENABLE_TAO_OPTION
+    rx.tao = !(t->canfd || ins->tao_disabled);
+#endif
+#if CANARD_ENABLE_CANFD
+    rx.canfd = t->canfd;
+#endif
+    if (ins->on_reception != NULL) ins->on_reception(ins, &rx);
+}
+
+void canardInit(CanardInstance* ins, void* mem_arena, size_t mem_arena_size, CanardOnTransferReception on_reception,
+                CanardShouldAcceptTransfer should_accept, void* user_reference)
+{
+    dc_zero(ins, sizeof *ins);
+    ins->should_accept = should_accept;
+    ins->on_reception = on_reception;
+    ins->user_reference = user_reference;
+    /* Align the arena, then split it: 3/8 transmit queue, 1/4 reassembly buffers, the rest sessions. */
+    uintptr_t p = (uintptr_t)mem_arena;
+    const size_t skew = (size_t)((8U - (p & 7U)) & 7U);
+    if (mem_arena == NULL || mem_arena_size <= skew) mem_arena_size = skew;
+    const size_t size = mem_arena_size - skew;
+    uint8_t* arena = (uint8_t*)mem_arena + skew;
+    dc_node_config_t c;
+    dc_zero(&c, sizeof c);
+    c.interfaces = CANARD_MULTI_IFACE ? DC_MAX_IFACES : 1U;
+#if CANARD_ENABLE_CANFD
+    c.fd = true;
+#endif
+    c.accept = shim_accept;
+    c.accept_handler = shim_deliver;
+    c.dynamic_buffer_size = (uint16_t)(DC_CANARD_BUFFER_SIZE + (DC_FRAME_FD ? 63U : 0U));
+    size_t tx = (size * 3U / 8U) / sizeof(dc_tx_entry_t);
+    size_t buffers = (size / 4U) / c.dynamic_buffer_size;
+    if (buffers == 0U && size >= 2U * c.dynamic_buffer_size) buffers = 1U;
+    if (buffers > 64U) buffers = 64U;
+    if (tx > 0xFFF0U) tx = 0xFFF0U;
+    c.tx_capacity = (uint16_t)tx;
+    c.dynamic_buffers = (uint16_t)buffers;
+    size_t sessions = size / sizeof(dc_session_t);
+    if (sessions > 0xFFFFU) sessions = 0xFFFFU;
+    c.dynamic_sessions = (uint16_t)sessions;
+    while (c.dynamic_sessions > 0U && dc_node_arena_size(&c) > size) c.dynamic_sessions--;
+    if (dc_node_init(&ins->node, &c, arena, size) != DC_OK) {
+        dc_zero(&c, sizeof c);
+        (void)dc_node_init(&ins->node, &c, NULL, 0);
+    }
+    ins->statistics.capacity_blocks = c.tx_capacity;
+}
+
+void* canardGetUserReference(const CanardInstance* ins) { return ins->user_reference; }
+
+void canardSetLocalNodeID(CanardInstance* ins, uint8_t id)
+{
+    if (ins->node.node_id == CANARD_BROADCAST_NODE_ID && id >= CANARD_MIN_NODE_ID && id <= CANARD_MAX_NODE_ID) {
+        dc_node_set_id(&ins->node, id);
+    }
+}
+
+uint8_t canardGetLocalNodeID(const CanardInstance* ins) { return ins->node.node_id; }
+
+void canardForgetLocalNodeID(CanardInstance* ins) { dc_node_set_id(&ins->node, 0); }
+
+void canardInitTxTransfer(CanardTxTransfer* transfer) { dc_zero(transfer, sizeof *transfer); }
+
+static int16_t send_error(int32_t r)
+{
+    if (r == DC_ERR_FULL) return -CANARD_ERROR_OUT_OF_MEMORY;
+    if (r == DC_ERR_ANONYMOUS) return -CANARD_ERROR_NODE_ID_NOT_SET;
+    return -CANARD_ERROR_INVALID_ARGUMENT;
+}
+
+static int16_t shim_send(CanardInstance* ins, uint8_t destination, const CanardTxTransfer* t)
+{
+    if (t->inout_transfer_id == NULL || (t->payload == NULL && t->payload_len > 0U) || t->priority > 31U) {
+        return -CANARD_ERROR_INVALID_ARGUMENT;
+    }
+    dc_tx_t x;
+    dc_zero(&x, sizeof x);
+    x.transfer = (uint8_t)t->transfer_type;
+    x.data_type_id = t->data_type_id;
+    x.crc_seed = seed_of(t->data_type_signature);
+    x.destination = destination;
+    x.priority = t->priority;
+    x.transfer_id = *t->inout_transfer_id;
+    x.payload = t->payload;
+    x.length = t->payload_len;
+#if CANARD_ENABLE_CANFD
+    x.fd = t->canfd;
+#endif
+#if CANARD_ENABLE_DEADLINE
+    x.deadline_us = t->deadline_usec;
+#endif
+#if CANARD_MULTI_IFACE
+    x.iface_mask = t->iface_mask;
+#endif
+    const int32_t r = dc_send(&ins->node, &x, 0);
+    if (r < 0) return send_error(r);
+    if (t->transfer_type != CanardTransferTypeResponse) {
+        *t->inout_transfer_id = (uint8_t)((*t->inout_transfer_id + 1U) & 31U);
+    }
+    if (ins->node.tx_used > ins->statistics.peak_usage_blocks) ins->statistics.peak_usage_blocks = ins->node.tx_used;
+    return (int16_t)r;
+}
+
+int16_t canardBroadcastObj(CanardInstance* ins, CanardTxTransfer* transfer)
+{
+    if (transfer->transfer_type != CanardTransferTypeBroadcast) return -CANARD_ERROR_INVALID_ARGUMENT;
+    return shim_send(ins, 0, transfer);
+}
+
+int16_t canardRequestOrRespondObj(CanardInstance* ins, uint8_t destination, CanardTxTransfer* transfer)
+{
+    if (transfer->transfer_type == CanardTransferTypeBroadcast) return -CANARD_ERROR_INVALID_ARGUMENT;
+    return shim_send(ins, destination, transfer);
+}
+
+int16_t canardBroadcast(CanardInstance* ins, uint64_t signature, uint16_t data_type_id, uint8_t* inout_transfer_id,
+                        uint8_t priority, const void* payload, uint16_t payload_len
+#if CANARD_ENABLE_DEADLINE
+                        , uint64_t tx_deadline
+#endif
+#if CANARD_MULTI_IFACE
+                        , uint8_t iface_mask
+#endif
+#if CANARD_ENABLE_CANFD
+                        , bool canfd
+#endif
+                        )
+{
+    CanardTxTransfer t;
+    canardInitTxTransfer(&t);
+    t.transfer_type = CanardTransferTypeBroadcast;
+    t.data_type_signature = signature;
+    t.data_type_id = data_type_id;
+    t.inout_transfer_id = inout_transfer_id;
+    t.priority = priority;
+    t.payload = (const uint8_t*)payload;
+    t.payload_len = payload_len;
+#if CANARD_ENABLE_DEADLINE
+    t.deadline_usec = tx_deadline;
+#endif
+#if CANARD_MULTI_IFACE
+    t.iface_mask = iface_mask;
+#endif
+#if CANARD_ENABLE_CANFD
+    t.canfd = canfd;
+#endif
+    return canardBroadcastObj(ins, &t);
+}
+
+int16_t canardRequestOrRespond(CanardInstance* ins, uint8_t destination, uint64_t signature, uint8_t data_type_id,
+                               uint8_t* inout_transfer_id, uint8_t priority, CanardRequestResponse kind,
+                               const void* payload, uint16_t payload_len
+#if CANARD_ENABLE_DEADLINE
+                               , uint64_t tx_deadline
+#endif
+#if CANARD_MULTI_IFACE
+                               , uint8_t iface_mask
+#endif
+#if CANARD_ENABLE_CANFD
+                               , bool canfd
+#endif
+                               )
+{
+    CanardTxTransfer t;
+    canardInitTxTransfer(&t);
+    t.transfer_type = kind == CanardRequest ? CanardTransferTypeRequest : CanardTransferTypeResponse;
+    t.data_type_signature = signature;
+    t.data_type_id = data_type_id;
+    t.inout_transfer_id = inout_transfer_id;
+    t.priority = priority;
+    t.payload = (const uint8_t*)payload;
+    t.payload_len = payload_len;
+#if CANARD_ENABLE_DEADLINE
+    t.deadline_usec = tx_deadline;
+#endif
+#if CANARD_MULTI_IFACE
+    t.iface_mask = iface_mask;
+#endif
+#if CANARD_ENABLE_CANFD
+    t.canfd = canfd;
+#endif
+    return canardRequestOrRespondObj(ins, destination, &t);
+}
+
+CanardCANFrame* canardPeekTxQueue(const CanardInstance* cins)
+{
+    CanardInstance* ins = (CanardInstance*)(uintptr_t)cins;
+    const dc_frame_t* f = dc_tx_peek(&ins->node, DC_IFACE_ALL, 0);
+    if (f == NULL) return NULL;
+    CanardCANFrame* out = &ins->tx_frame;
+    dc_zero(out, sizeof *out);
+    out->id = f->id | CANARD_CAN_FRAME_EFF;
+    out->data_len = f->len;
+    dc_copy(out->data, f->data, f->len);
+#if CANARD_ENABLE_DEADLINE
+    out->deadline_usec = f->deadline_us;
+#endif
+#if CANARD_MULTI_IFACE
+    out->iface_mask = f->iface;
+#endif
+#if CANARD_ENABLE_CANFD
+    out->canfd = (f->flags & DC_FRAME_FLAG_FD) != 0U;
+#endif
+    return out;
+}
+
+#if CANARD_ENABLE_DEADLINE
+uint64_t canardPeekTxQueueDeadline(const CanardInstance* ins)
+{
+    const dc_frame_t* f = dc_tx_peek((dc_node_t*)(uintptr_t)&ins->node, DC_IFACE_ALL, 0);
+    return f ? f->deadline_us : 0U;
+}
+#endif
+
+void canardPopTxQueue(CanardInstance* ins) { dc_tx_pop(&ins->node, DC_IFACE_ALL); }
+
+int16_t canardHandleRxFrame(CanardInstance* ins, const CanardCANFrame* frame, uint64_t timestamp_usec)
+{
+    if ((frame->id & CANARD_CAN_FRAME_EFF) == 0U || (frame->id & (CANARD_CAN_FRAME_RTR | CANARD_CAN_FRAME_ERR)) != 0U ||
+        frame->data_len < 1U || frame->data_len > DC_FRAME_MAX) {
+        return -CANARD_ERROR_RX_INCOMPATIBLE_PACKET;
+    }
+    dc_frame_t f;
+    f.id = frame->id & CANARD_CAN_EXT_ID_MASK;
+    f.len = frame->data_len;
+    f.iface = frame->iface_id;
+    f.flags = 0;
+#if CANARD_ENABLE_CANFD
+    if (frame->canfd) f.flags = DC_FRAME_FLAG_FD;
+#endif
+    f.deadline_us = 0;
+    dc_copy(f.data, frame->data, frame->data_len);
+    switch (dc_rx_frame(&ins->node, &f, timestamp_usec)) {
+    case DC_RX_DELIVERED:
+    case DC_RX_ACCEPTED:
+    case DC_RX_OTHER_IFACE: return CANARD_OK;
+    case DC_RX_NOT_WANTED: return -CANARD_ERROR_RX_NOT_WANTED;
+    case DC_RX_WRONG_ADDRESS: return -CANARD_ERROR_RX_WRONG_ADDRESS;
+    case DC_RX_MISSED_START: return -CANARD_ERROR_RX_MISSED_START;
+    case DC_RX_WRONG_TOGGLE: return -CANARD_ERROR_RX_WRONG_TOGGLE;
+    case DC_RX_UNEXPECTED_TID: return -CANARD_ERROR_RX_UNEXPECTED_TID;
+    case DC_RX_BAD_CRC: return -CANARD_ERROR_RX_BAD_CRC;
+    case DC_RX_NO_MEMORY:
+    case DC_RX_TOO_LONG: return -CANARD_ERROR_OUT_OF_MEMORY;
+    default: return -CANARD_ERROR_RX_SHORT_FRAME;
+    }
+}
+
+void canardCleanupStaleTransfers(CanardInstance* ins, uint64_t now) { dc_node_tick(&ins->node, now); }
+
+int16_t canardDecodeScalar(const CanardRxTransfer* t, uint32_t bit_offset, uint8_t bit_length, bool is_signed,
+                           void* out)
+{
+    if (t == NULL || out == NULL || bit_length < 1U || bit_length > 64U || (bit_length == 1U && is_signed)) {
+        return -CANARD_ERROR_INVALID_ARGUMENT;
+    }
+    const uint32_t total = (uint32_t)t->payload_len * 8U;
+    if (bit_offset >= total) return 0;
+    const uint8_t n = (uint8_t)(total - bit_offset < bit_length ? total - bit_offset : bit_length);
+    /* Chapter 3 layout, read in 32-bit halves so builds without DC_FEATURE_WIDE work too. */
+    uint64_t v = (uint64_t)dc_rd(t->payload_head, (int32_t)bit_offset, n > 32U ? 32U : n);
+    if (n > 32U) v |= (uint64_t)dc_rd(t->payload_head, (int32_t)(bit_offset + 32U), (unsigned)(n - 32U)) << 32;
+    if (is_signed && n < 64U && (v >> (n - 1U)) & 1U) v |= ~(uint64_t)0 << n;
+    if (bit_length == 1U) {
+        *(bool*)out = v != 0U;
+    } else if (bit_length <= 8U) {
+        const uint8_t x = (uint8_t)v;
+        dc_copy(out, &x, 1);
+    } else if (bit_length <= 16U) {
+        const uint16_t x = (uint16_t)v;
+        dc_copy(out, &x, 2);
+    } else if (bit_length <= 32U) {
+        const uint32_t x = (uint32_t)v;
+        dc_copy(out, &x, 4);
+    } else {
+        dc_copy(out, &v, 8);
+    }
+    return (int16_t)n;
+}
+
+void canardEncodeScalar(void* destination, uint32_t bit_offset, uint8_t bit_length, const void* value)
+{
+    if (destination == NULL || value == NULL || bit_length < 1U || bit_length > 64U) return;
+    uint64_t v = 0;
+    if (bit_length == 1U) {
+        v = *(const bool*)value ? 1U : 0U;
+    } else if (bit_length <= 8U) {
+        uint8_t x; dc_copy(&x, value, 1); v = x;
+    } else if (bit_length <= 16U) {
+        uint16_t x; dc_copy(&x, value, 2); v = x;
+    } else if (bit_length <= 32U) {
+        uint32_t x; dc_copy(&x, value, 4); v = x;
+    } else {
+        dc_copy(&v, value, 8);
+    }
+    /* Chapter 3 layout, merged bit by bit so neighbouring fields are kept. */
+    uint8_t* b = (uint8_t*)destination;
+    uint32_t pos = bit_offset;
+    for (unsigned left = bit_length; left > 0U;) {
+        const unsigned chunk = left >= 8U ? 8U : left;
+        const uint32_t byte = (uint32_t)(v & 0xFFU);
+        for (unsigned k = 0; k < chunk; k++, pos++) {
+            const uint8_t mask = (uint8_t)(0x80U >> (pos & 7U));
+            if ((byte >> (chunk - 1U - k)) & 1U) b[pos >> 3] = (uint8_t)(b[pos >> 3] | mask);
+            else b[pos >> 3] = (uint8_t)(b[pos >> 3] & (uint8_t)~mask);
+        }
+        v >>= 8;
+        left -= chunk;
+    }
+}
+
+void canardReleaseRxTransferPayload(CanardInstance* ins, CanardRxTransfer* transfer)
+{
+    (void)ins;
+    (void)transfer;      /* buffers are released when the callback returns */
+}
+
+CanardPoolAllocatorStatistics canardGetPoolAllocatorStatistics(CanardInstance* ins)
+{
+    ins->statistics.current_usage_blocks = ins->node.tx_used;
+    return ins->statistics;
+}
+
+uint16_t canardConvertNativeFloatToFloat16(float value) { return dc_float_to_half(value, false); }
+
+float canardConvertFloat16ToNativeFloat(uint16_t value) { return dc_half_to_float(value); }
+
+CanardTransferType extractTransferType(uint32_t id)
+{
+    if (((id >> 7) & 1U) == 0U) return CanardTransferTypeBroadcast;
+    return ((id >> 15) & 1U) ? CanardTransferTypeRequest : CanardTransferTypeResponse;
+}
+
+uint16_t extractDataType(uint32_t id)
+{
+    if (extractTransferType(id) == CanardTransferTypeBroadcast) {
+        uint16_t dtid = (uint16_t)((id >> 8) & 0xFFFFU);
+        if ((id & 0x7FU) == CANARD_BROADCAST_NODE_ID) dtid &= 3U;
+        return dtid;
+    }
+    return (uint16_t)((id >> 16) & 0xFFU);
+}
+
+#endif /* DC_FEATURE_CANARD_SHIM */

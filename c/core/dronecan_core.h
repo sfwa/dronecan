@@ -132,25 +132,23 @@ typedef enum { DC_PART_MESSAGE = 0, DC_PART_REQUEST = 0, DC_PART_RESPONSE = 1 } 
 
 /* ---- Memory layout of generated structs (struct tier) ------------------------------------ */
 
+/* Where one schema field lives in its generated struct.  The table is indexed by the schema's
+ * global field number (voids included) and generated from offsetof(), so it matches whatever
+ * ABI compiles it; structs are asserted at build time to be under 64 KiB.  A union's
+ * union_tag is always the struct's first member. */
 typedef struct {
-    uint32_t offset;       /* offsetof() of the field in its struct */
-    uint32_t data_offset;  /* dynamic arrays: offset of .data from the field start */
-    uint32_t stride;       /* arrays: sizeof one element */
+    uint16_t offset;       /* offsetof() of the field in its struct */
+    uint16_t data_offset;  /* dynamic arrays: offset of .data from the field start */
+    uint16_t stride;       /* arrays: sizeof one element */
 } dc_field_layout_t;
-
-typedef struct {
-    const dc_field_layout_t* fields;   /* one entry per schema field, voids included */
-    uint32_t size;                     /* sizeof the struct */
-    uint32_t tag_offset;               /* unions: offsetof(union_tag) */
-    uint8_t tag_size;                  /* unions: sizeof(union_tag) */
-} dc_part_layout_t;
 
 /* ---- Schema ------------------------------------------------------------------------------ */
 
 typedef struct {
     const uint8_t* blob;                 /* schema blob, usable in place from flash */
     uint32_t size;
-    const dc_part_layout_t* layout;      /* indexed by type * 2 + part; NULL if no struct tier */
+    const dc_field_layout_t* fields;     /* struct tier: one entry per schema field; NULL if none */
+    uint8_t tag_size;                    /* sizeof every generated union_tag enum */
 } dc_schema_t;
 
 /* Full structural check of an untrusted blob (bounds, indices, depth, content hash, and the
@@ -160,6 +158,8 @@ int dc_schema_check(const uint8_t* blob, size_t size);
 uint16_t dc_type_count(const dc_schema_t* s);
 /* Type index for (kind, data type ID), or DC_ERR_ARGUMENT if the schema has no such type. */
 int32_t dc_type_find(const dc_schema_t* s, dc_kind_t kind, uint16_t data_type_id);
+/* Data type signature, or 0 if the blob carries no metadata (the default for firmware; the
+ * generated _SIGNATURE macros are always there). */
 uint64_t dc_type_signature(const dc_schema_t* s, uint16_t type);
 /* Transfer CRC state after feeding the signature; a multi-frame transfer's CRC resumes from it. */
 uint16_t dc_type_crc_seed(const dc_schema_t* s, uint16_t type);
@@ -168,7 +168,7 @@ int32_t dc_type_id(const dc_schema_t* s, uint16_t type);
 dc_kind_t dc_type_kind(const dc_schema_t* s, uint16_t type);
 /* Largest encoded size of one part in bytes (TAO off, which is never smaller than TAO on). */
 uint32_t dc_type_max_size(const dc_schema_t* s, uint16_t type, dc_part_t part);
-/* Full name, or NULL if the blob carries no names. */
+/* Full name, or NULL if the blob carries no metadata. */
 const char* dc_type_name(const dc_schema_t* s, uint16_t type);
 
 /* ---- Struct tier ------------------------------------------------------------------------- */
@@ -222,27 +222,38 @@ int32_t dc_decode_values(const dc_schema_t* s, uint16_t type, dc_part_t part,
 #endif /* DC_FEATURE_VALUES */
 #endif /* DC_FEATURE_INTERPRETER */
 
-#if DC_PROFILE_BOOTLOADER
-/* ---- Bootloader transport -----------------------------------------------------------------
- * One transfer reassembled at a time, frames handed straight to the driver, one frame
- * format, a fixed accept list, 16-bit CRC seeds.  Not re-entrant. */
+/* ---- Frames and transfers (both profiles) -------------------------------------------------- */
 
 #if DC_FRAME_FD
 #define DC_FRAME_MAX 64U
 #else
 #define DC_FRAME_MAX 8U
 #endif
-#ifndef DC_TINY_TIMEOUT_MS
-#define DC_TINY_TIMEOUT_MS 2000U     /* transfer ID timeout, chapter 4.1 */
-#endif
 
 enum { DC_TRANSFER_RESPONSE = 0, DC_TRANSFER_REQUEST = 1, DC_TRANSFER_MESSAGE = 2 };
+
+#define DC_FRAME_FLAG_FD 0x01U          /* CAN FD frame (receive: as seen on the bus; send: send as FD) */
+#define DC_FRAME_FLAG_ANONYMOUS 0x02U   /* anonymous transfer: the driver may abort it on a bus error */
 
 typedef struct {
     uint32_t id;                     /* 29-bit extended CAN ID */
     uint8_t len;                     /* data bytes, tail byte included */
+    uint8_t iface;                   /* received: interface index; to send: mask of interfaces */
+    uint8_t flags;                   /* DC_FRAME_FLAG_* */
     uint8_t data[DC_FRAME_MAX];
+#if !DC_PROFILE_BOOTLOADER
+    uint64_t deadline_us;            /* to send: drop after this time; 0 means never */
+#endif
 } dc_frame_t;
+
+#if DC_PROFILE_BOOTLOADER
+/* ---- Bootloader transport -----------------------------------------------------------------
+ * One transfer reassembled at a time, frames handed straight to the driver, one frame
+ * format, a fixed accept list, 16-bit CRC seeds.  Not re-entrant. */
+
+#ifndef DC_TINY_TIMEOUT_MS
+#define DC_TINY_TIMEOUT_MS 2000U     /* transfer ID timeout, chapter 4.1 */
+#endif
 
 /* One accepted (transfer kind, data type ID) pair; generated from the configured types. */
 typedef struct {
@@ -283,6 +294,177 @@ bool dc_tiny_receive(dc_tiny_t* t, const dc_frame_t* frame, uint32_t now_ms, dc_
 void dc_tiny_send(const dc_tiny_t* t, uint8_t transfer, uint16_t data_type_id, uint16_t crc_seed,
                   uint8_t destination, uint8_t priority, uint8_t transfer_id,
                   const uint8_t* payload, uint16_t length);
+
+#else /* !DC_PROFILE_BOOTLOADER */
+/* ---- Transport (chapter 4.1, CAN FD per 4.4) ------------------------------------------------
+ * A pure state machine: the application feeds in received frames with timestamps, drains the
+ * transmit queue per interface, and calls dc_node_tick() about every 10 ms.  No I/O, no clock,
+ * no malloc: everything lives in one arena sized from the configuration.  Not re-entrant: one
+ * node per thread, or the caller holds a lock. */
+
+#ifndef DC_MAX_IFACES
+#define DC_MAX_IFACES 3U                 /* redundant interfaces */
+#endif
+#define DC_IFACE_ALL 0xFFU
+#define DC_TID_TIMEOUT_US 2000000U       /* transfer ID timeout and session idle time (4.1) */
+#ifndef DC_TX_TIMEOUT_US
+#define DC_TX_TIMEOUT_US 1000000U        /* default transmit deadline (4.1) */
+#endif
+#ifndef DC_REQUEST_TIMEOUT_US
+#define DC_REQUEST_TIMEOUT_US 1000000U   /* default service response timeout */
+#endif
+
+/* dc_rx_frame() results: delivered, accepted, or why the frame was not used. */
+#define DC_RX_DELIVERED       1
+#define DC_RX_ACCEPTED        0
+#define DC_RX_NOT_WANTED    (-20)   /* no subscription and the accept hook declined */
+#define DC_RX_WRONG_ADDRESS (-21)   /* service transfer for another node */
+#define DC_RX_BAD_FRAME     (-22)   /* malformed frame or ID */
+#define DC_RX_MISSED_START  (-23)   /* middle of a transfer we did not see start */
+#define DC_RX_WRONG_TOGGLE  (-24)
+#define DC_RX_UNEXPECTED_TID (-25)  /* includes repeats of a transfer already delivered */
+#define DC_RX_BAD_CRC       (-26)
+#define DC_RX_NO_MEMORY     (-27)   /* no free session or reassembly buffer */
+#define DC_RX_TOO_LONG      (-28)   /* transfer longer than the subscription's buffer */
+#define DC_RX_OTHER_IFACE   (-29)   /* redundant copy from another interface (normal) */
+
+#define DC_ERR_FULL         (-10)   /* transmit queue or table full */
+#define DC_ERR_ANONYMOUS    (-11)   /* not allowed while the node ID is 0 */
+#define DC_ERR_ARENA        (-12)   /* arena too small for the configuration */
+
+typedef struct dc_node dc_node_t;
+
+typedef struct {
+    const uint8_t* payload;          /* frame data (single frame) or reassembly buffer; NULL on timeout */
+    uint16_t length;                 /* may include CAN FD padding */
+    uint16_t data_type_id;
+    uint8_t transfer, source, transfer_id, priority;
+    uint8_t destination;             /* services: this node; messages: 0 */
+    uint8_t iface;                   /* interface the transfer arrived on */
+    bool canfd;                      /* any frame was CAN FD: decode with TAO off */
+    bool timed_out;                  /* a request's response did not arrive in time */
+    uint64_t timestamp_us;           /* first frame */
+} dc_transfer_t;
+
+/* Called with a completed transfer.  The payload is valid only during the call. */
+typedef void (*dc_handler_t)(dc_node_t* node, const dc_transfer_t* transfer, void* user);
+
+/* One received (transfer kind, data type ID).  Memory for `senders` concurrent multi-frame
+ * transfers of up to `max_payload` bytes is reserved at initialisation. */
+typedef struct {
+    uint8_t transfer;                /* DC_TRANSFER_MESSAGE, _REQUEST or _RESPONSE */
+    uint16_t data_type_id;
+    uint16_t crc_seed;               /* the type's _CRC_SEED */
+    uint16_t max_payload;            /* the part's _MAX_SIZE */
+    uint8_t senders;                 /* sender sessions; 0 means 1 */
+    dc_handler_t handler;
+    void* user;
+} dc_subscription_t;
+
+/* Dynamic acceptance (used by the libcanard shim): a transfer no subscription names is offered
+ * here at each start frame; return true and set *crc_seed to receive it into the shared pool. */
+typedef bool (*dc_accept_fn_t)(dc_node_t* node, uint8_t transfer, uint16_t data_type_id, uint8_t source,
+                               uint16_t* crc_seed);
+
+typedef struct {
+    const dc_subscription_t* subscriptions;
+    uint16_t subscription_count;
+    uint8_t node_id;                 /* 0: anonymous */
+    uint8_t interfaces;              /* redundant interfaces, 1..DC_MAX_IFACES; 0 means 1 */
+    bool fd;                         /* send CAN FD frames (TAO off) */
+    uint16_t tx_capacity;            /* frames in the transmit queue */
+    uint8_t tid_slots;               /* outgoing transfer IDs kept by dc_publish/dc_request */
+    uint8_t pending_requests;        /* outstanding dc_request calls */
+    dc_accept_fn_t accept;           /* optional, with the pool below */
+    dc_handler_t accept_handler;
+    void* accept_user;
+    uint16_t dynamic_sessions;
+    uint16_t dynamic_buffers;
+    uint16_t dynamic_buffer_size;
+} dc_node_config_t;
+
+typedef struct {
+    uint32_t rx_frames, rx_transfers, rx_errors, rx_no_memory, rx_too_long;
+    uint32_t tx_frames, tx_full, tx_expired;
+    uint32_t responses_unmatched, request_timeouts;
+} dc_node_stats_t;
+
+/* Internal state, in the arena.  Declared here only so dc_node_t has a size. */
+typedef struct {
+    uint64_t ts_us, prev_ts_us;      /* first frame of the current and previous transfer */
+    uint32_t key;                    /* transfer << 24 | data type ID << 8 | source; 0: free */
+    uint32_t interval_us;            /* transfer interval estimate: the iface switch delay */
+    uint16_t crc, expected_crc, length, buffer, seed;
+    uint8_t tid, toggle, iface, state;
+} dc_session_t;
+typedef struct { dc_session_t* sessions; uint8_t* buffers; uint16_t count, buffer_size; } dc_pool_t;
+typedef struct { dc_frame_t frame; uint16_t next; } dc_tx_entry_t;
+typedef struct { uint64_t used_us; uint32_t key; uint8_t tid; } dc_tid_slot_t;
+typedef struct {
+    uint64_t deadline_us;
+    dc_handler_t handler;
+    void* user;
+    uint16_t data_type_id;
+    uint8_t server, transfer_id, priority, used;
+} dc_pending_t;
+
+struct dc_node {
+    uint8_t node_id;                 /* first: the libcanard shim overlays CanardInstance.node_id here */
+    dc_node_config_t cfg;
+    dc_pool_t* pools;                /* one per subscription */
+    dc_pool_t dynamic;
+    uint8_t* dynamic_buffer_used;
+    dc_tx_entry_t* tx;
+    dc_tid_slot_t* tids;
+    dc_pending_t* pending;
+    uint16_t tx_head, tx_free, tx_used;
+    dc_node_stats_t stats;
+};
+
+/* Arena bytes the configuration needs (8-byte aligned arena). */
+size_t dc_node_arena_size(const dc_node_config_t* config);
+int dc_node_init(dc_node_t* node, const dc_node_config_t* config, void* arena, size_t arena_size);
+void dc_node_set_id(dc_node_t* node, uint8_t node_id);
+/* Expire requests, stale reassembly and transmit deadlines. */
+void dc_node_tick(dc_node_t* node, uint64_t now_us);
+
+/* Feed one received frame (frame->iface = interface index).  Returns DC_RX_*. */
+int dc_rx_frame(dc_node_t* node, const dc_frame_t* frame, uint64_t now_us);
+
+/* Highest-priority frame waiting for an interface (or DC_IFACE_ALL), dropping expired frames
+ * when now_us is not 0; NULL if none.  frame->iface holds the interface mask. */
+const dc_frame_t* dc_tx_peek(dc_node_t* node, uint8_t iface, uint64_t now_us);
+/* Remove the frame dc_tx_peek returned for this interface (DC_IFACE_ALL: for all of them). */
+void dc_tx_pop(dc_node_t* node, uint8_t iface);
+
+typedef struct {
+    uint8_t transfer;                /* DC_TRANSFER_* */
+    uint16_t data_type_id;
+    uint16_t crc_seed;
+    uint8_t destination;             /* services */
+    uint8_t priority;                /* 0 (highest) to 31 */
+    uint8_t transfer_id;
+    bool fd;                         /* CAN FD frames */
+    uint8_t iface_mask;              /* 0: every interface */
+    uint64_t deadline_us;            /* 0: now + DC_TX_TIMEOUT_US */
+    const uint8_t* payload;
+    uint16_t length;
+} dc_tx_t;
+
+/* Queue a transfer with an explicit transfer ID.  Returns frames queued or DC_ERR_*.
+ * All frames are queued or none. */
+int32_t dc_send(dc_node_t* node, const dc_tx_t* tx, uint64_t now_us);
+/* Broadcast with the node's own transfer ID for this message type. */
+int32_t dc_publish(dc_node_t* node, uint16_t data_type_id, uint16_t crc_seed, uint8_t priority,
+                   const uint8_t* payload, uint16_t length, uint64_t now_us);
+/* Send a request; the handler gets the response, or a transfer with timed_out set after
+ * DC_REQUEST_TIMEOUT_US.  Needs a DC_TRANSFER_RESPONSE subscription for the type (for
+ * reassembly).  Returns the transfer ID or DC_ERR_*. */
+int32_t dc_request(dc_node_t* node, uint8_t server, uint16_t data_type_id, uint16_t crc_seed, uint8_t priority,
+                   const uint8_t* payload, uint16_t length, uint64_t now_us, dc_handler_t handler, void* user);
+/* Answer a request with its transfer ID and priority. */
+int32_t dc_respond(dc_node_t* node, const dc_transfer_t* request, uint16_t crc_seed,
+                   const uint8_t* payload, uint16_t length, uint64_t now_us);
 #endif /* DC_PROFILE_BOOTLOADER */
 
 #ifdef __cplusplus

@@ -93,6 +93,8 @@ both('spec.Z', 'root.Z', {'array': [{'foo': 1, 'array': [2]}, {'foo': 3, 'array'
      W().u(8, 1).u(4, 1).u(8, 2).u(8, 3).u(4, 2).u(8, 4).u(8, 5),
      W().u(2, 2).u(8, 1).u(4, 1).u(8, 2).u(8, 3).u(4, 2).u(8, 4).u(8, 5),
      'Example Z: outer array TAO, inner arrays keep length fields')
+both('spec.Z.empty', 'root.Z', {'array': []}, W(), W().u(2, 0),
+     'Example Z with zero items (empty payload under TAO)')
 both('spec.Y', 'root.Y', {'array': [{'foo': 1, 'array': [2]}], 'baz': 1.0},
      W().u(2, 1).u(8, 1).u(4, 1).u(8, 2).f16(F16_ONE),
      W().u(2, 1).u(8, 1).u(4, 1).u(8, 2).f16(F16_ONE),
@@ -129,6 +131,9 @@ both('tao.u16', 'conformance.TaoU16', {'items': [0x1234, 0xABCD]},
      W().u(16, 0x1234).u(16, 0xABCD),
      W().u(3, 2).u(16, 0x1234).u(16, 0xABCD),
      'TAO rule 3 with 16-bit items')
+both('tao.u16.empty', 'conformance.TaoU16', {'items': []},
+     W(), W().u(3, 0),
+     'TAO rule 3 with zero items and nothing before the array: an empty payload')
 both('tao.service_request', 'conformance.Echo', {'a': 1, 'req': [2, 3]},
      W().u(8, 1).u(8, 2).u(8, 3), W().u(8, 1).u(4, 2).u(8, 2).u(8, 3),
      'TAO in a service request', part='request')

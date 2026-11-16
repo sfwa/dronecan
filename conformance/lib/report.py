@@ -51,6 +51,13 @@ FINDINGS = [
      'element keeps a length field that pydronecan and libuavcan omit. Spec example X shows TAO applied. Encoding '
      'and decoding both disagree with the other two libraries on classic CAN.',
      'Ch. 3, Dynamic arrays (example X)'),
+    ('tao-empty', {'libcanard'}, lambda c: c['id'] == 'spec.Z.empty.classic',
+     'An empty payload is rejected when it is only a TAO array of structures',
+     'dsdlc bounds its TAO item loop with `(payload_len*8)-7` in unsigned arithmetic, so a zero-length payload '
+     'wraps to about 2^32 bits, the loop reads past the end and the decode fails. Zero items is a valid TAO '
+     'array. Seen in the published DSDL as an empty `uavcan.equipment.actuator.ArrayCommand` or '
+     '`uavcan.equipment.indication.LightsCommand`.',
+     'Ch. 3, Dynamic arrays (TAO rule 3)'),
     ('array-over-max', {'pydronecan'}, lambda c: c['id'] in ('dec.array_len', 'dec.tao_over_max'),
      'Arrays longer than their maximum are accepted',
      'pydronecan decodes a length field above the maximum, and keeps reading TAO items past the maximum.',
@@ -232,8 +239,10 @@ def write(here, results, dsdl_dirs):
     L.append('')
     L.append('The last four columns are the new library: the interpreter through its struct tier and its value-list '
              'tier, the generated fast path, and fast-path view decoding (decode only, so encode halves show n/a). '
-             'Its general transport arrives in Phase 3, so transport cases show n/a here; the bootloader transport '
-             'profile is tested separately in the repository tests.')
+             'Transport cases run the libcanard transport harness unchanged against the new library\'s libcanard '
+             'shim (no libcanard sources linked), so they test its transport; every tier shares it, so the four '
+             'columns show the same transport results. The bootloader transport profile is tested separately in '
+             'the repository tests.')
     L.append('')
     L.append('Receive policy: a receiver accepts a sender\'s deviation wherever the message can still be stored '
              'faithfully (trailing bytes, a partial TAO item, a transfer mixing CAN FD and classic frames), and rejects '

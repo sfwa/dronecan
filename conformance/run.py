@@ -92,6 +92,22 @@ def build_sfwa():
         run(base[:1] + ['-fsanitize=address,undefined'] + base[1:], stderr=subprocess.DEVNULL)
     except subprocess.CalledProcessError:
         run(base)
+    # The transport, through the libcanard shim: the libcanard transport harness, unchanged,
+    # built against the shim's canard.h with no libcanard sources.
+    shim = os.path.join(BUILD, 'sfwa_shim')
+    log('generating sfwa-dronecan with the libcanard shim')
+    types = ['uavcan.protocol.NodeStatus', 'uavcan.protocol.debug.LogMessage', 'uavcan.protocol.GetNodeInfo',
+             'uavcan.protocol.dynamic_node_id.Allocation', 'uavcan.protocol.RestartNode']
+    run([sys.executable, '-m', 'sfwa_dronecan', 'generate', '--dsdlc', '--canard-shim', '-o', shim] +
+        sum((['-t', t] for t in types), []) + [os.path.join(UP, 'DSDL', 'uavcan')], env=env)
+    tbase = [cc, '-std=c11', '-O1', '-g', '-w', '-DCANARD_ENABLE_CANFD=1', '-I' + shim,
+             os.path.join(NATIVE, 'canard_transport.c'), os.path.join(shim, 'dronecan.c'),
+             '-o', os.path.join(NATIVE, 'sfwa_transport')]
+    log('building the libcanard transport harness on the shim')
+    try:
+        run(tbase[:1] + ['-fsanitize=address,undefined'] + tbase[1:], stderr=subprocess.DEVNULL)
+    except subprocess.CalledProcessError:
+        run(tbase)
 
 
 def build():
@@ -143,7 +159,8 @@ def execute():
          tra, py_tra])
     log('running native harnesses')
     raw = {}
-    for name in ('canard_harness', 'uavcan_harness', 'canard_transport', 'uavcan_transport', 'sfwa_harness'):
+    for name in ('canard_harness', 'uavcan_harness', 'canard_transport', 'uavcan_transport', 'sfwa_harness',
+                 'sfwa_transport'):
         path = os.path.join(BUILD, name + '.jsonl')
         with open(path, 'w') as f:
             run([os.path.join(NATIVE, name)], stdout=f)
@@ -165,7 +182,7 @@ def execute():
     }
     for impl in ('libcanard', 'libuavcan'):
         results[impl]['serialization'] = results[impl].pop('cases')
-    results.update(split_sfwa(compare.load_jsonl(raw['sfwa_harness'])))
+    results.update(split_sfwa(compare.load_jsonl(raw['sfwa_harness']), transport_from_jsonl(raw['sfwa_transport'])))
     for impl, data in results.items():
         with open(os.path.join(RESULTS, impl + '.json'), 'w') as f:
             json.dump(data, f, indent=1, sort_keys=True)
@@ -173,8 +190,9 @@ def execute():
     return results
 
 
-def split_sfwa(raw):
-    """Separate the struct-tier and value-list-tier results; turn value lists back into values."""
+def split_sfwa(raw, transport):
+    """Separate the struct-tier and value-list-tier results; turn value lists back into values.
+    The transport is shared by every tier, so each column gets the same transport results."""
     sys.path.insert(0, os.path.join(ROOT, 'python'))
     from sfwa_dronecan import dsdl, values
     ns = dsdl.load(dsdl_dirs())
@@ -197,10 +215,10 @@ def split_sfwa(raw):
                 d['value'] = values.from_values(ns.types[c['type']], c['part'], [tuple(v) for v in d.pop('values')])
             r['decode'] = d
         value_res[cid] = r
-    return {'sfwa_struct': {'serialization': struct_res, 'signatures': raw['signatures'], 'transport': {}},
-            'sfwa_values': {'serialization': value_res, 'signatures': raw['signatures'], 'transport': {}},
-            'sfwa_fast': {'serialization': fast_res, 'signatures': raw['signatures'], 'transport': {}},
-            'sfwa_view': {'serialization': view_res, 'signatures': raw['signatures'], 'transport': {}}}
+    return {'sfwa_struct': {'serialization': struct_res, 'signatures': raw['signatures'], 'transport': transport},
+            'sfwa_values': {'serialization': value_res, 'signatures': raw['signatures'], 'transport': transport},
+            'sfwa_fast': {'serialization': fast_res, 'signatures': raw['signatures'], 'transport': transport},
+            'sfwa_view': {'serialization': view_res, 'signatures': raw['signatures'], 'transport': transport}}
 
 
 def main():

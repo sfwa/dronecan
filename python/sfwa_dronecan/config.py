@@ -17,7 +17,10 @@ JSON form (all keys optional except "types"):
     {
       "profile": "full",                 # or "bootloader"
       "frame": "both",                   # "classic", "fd" or "both" (bootloader: one of the first two)
-      "names": false,                    # keep names in the schema blob (full profile only)
+      "names": false,                    # add signatures and names to the schema blob, for tools
+      "services": ["node", "allocation"], # built-in NodeStatus + GetNodeInfo, allocation client
+      "dsdlc": false,                    # also emit dronecan_dsdlc's API (needs libcanard's canard.h)
+      "canard_shim": false,              # with dsdlc: provide libcanard's API too, on this transport
       "types": {
         "uavcan.protocol.NodeStatus": "encode",
         "uavcan.protocol.file.Read": {"request": "encode", "response": "view"},
@@ -36,6 +39,14 @@ import json
 PROFILES = ('full', 'bootloader')
 FRAMES = ('classic', 'fd', 'both')
 MODES = ('encode', 'decode', 'view')
+CODECS = ('fast', 'interpreter')
+SERVICES = ('node', 'allocation')
+# Types and directions each built-in service needs.
+SERVICE_TYPES = {
+    'node': {'uavcan.protocol.NodeStatus': {'*': {'encode'}},
+             'uavcan.protocol.GetNodeInfo': {'request': {'decode'}, 'response': {'encode'}}},
+    'allocation': {'uavcan.protocol.dynamic_node_id.Allocation': {'*': {'encode', 'decode'}}},
+}
 
 
 class ConfigError(Exception):
@@ -58,7 +69,8 @@ def parse_dirs(text):
 
 
 class Config:
-    def __init__(self, profile='full', frame=None, names=False, types=None):
+    def __init__(self, profile='full', frame=None, names=False, types=None, codecs=None, dsdlc=False,
+                 selection=None, services=(), canard_shim=False):
         if profile not in PROFILES:
             raise ConfigError('profile must be one of %s' % ', '.join(PROFILES))
         frame = frame or ('classic' if profile == 'bootloader' else 'both')
@@ -67,8 +79,51 @@ class Config:
         if profile == 'bootloader' and frame == 'both':
             raise ConfigError('the bootloader profile needs one frame format: classic or fd')
         self.profile, self.frame, self.names = profile, frame, names
+        # full name -> 'fast' or 'interpreter'; unlisted types use generated code
+        self.codecs = dict(codecs or {})
+        for name, codec in self.codecs.items():
+            if codec not in CODECS:
+                raise ConfigError('codec for %s must be one of %s' % (name, ', '.join(CODECS)))
+            if codec == 'interpreter' and profile == 'bootloader':
+                raise ConfigError('the bootloader profile has no interpreter (codec for %s)' % name)
+        if dsdlc and profile == 'bootloader':
+            raise ConfigError('dsdlc compatibility needs libcanard, so it cannot use the bootloader profile')
+        self.dsdlc = bool(dsdlc)
+        self.canard_shim = bool(canard_shim)
+        if self.canard_shim and not self.dsdlc:
+            raise ConfigError('the libcanard shim is part of dsdlc compatibility mode; add --dsdlc')
+        self.services = tuple(sorted(set(services or ())))
+        for sv in self.services:
+            if sv not in SERVICES:
+                raise ConfigError('unknown service %r (use %s)' % (sv, ', '.join(SERVICES)))
+        if 'allocation' in self.services and 'node' not in self.services:
+            raise ConfigError('the allocation service needs the node service')
+        if self.services and profile == 'bootloader':
+            raise ConfigError('the built-in services need the full profile')
+        self.selection = selection      # size-selection report, recorded in the generated banner
         # full name -> {part name or '*': set of modes}; None means "every type, all directions"
         self.requested = types
+
+    def codec(self, name):
+        return self.codecs.get(name, 'fast')
+
+    def to_json(self):
+        out = {'profile': self.profile, 'frame': self.frame, 'names': self.names, 'dsdlc': self.dsdlc}
+        if self.services:
+            out['services'] = list(self.services)
+        if self.canard_shim:
+            out['canard_shim'] = True
+        if self.requested is not None:
+            types = {}
+            for name, spec in sorted(self.requested.items()):
+                types[name] = {k: '+'.join(sorted(v)) for k, v in spec.items()} if '*' not in spec else \
+                    '+'.join(sorted(spec['*']))
+            out['types'] = types
+        if self.codecs:
+            out['codecs'] = dict(sorted(self.codecs.items()))
+        if self.selection:
+            out['selection'] = self.selection
+        return out
 
     @property
     def tao_modes(self):
@@ -82,17 +137,25 @@ class Config:
         types = {}
         for name, spec in data.get('types', {}).items():
             types[name] = parse_spec(spec)
-        return cls(data.get('profile', 'full'), data.get('frame'), bool(data.get('names', False)), types)
+        return cls(data.get('profile', 'full'), data.get('frame'), bool(data.get('names', False)),
+                   types if 'types' in data else None, data.get('codecs'), bool(data.get('dsdlc', False)),
+                   data.get('selection'), data.get('services', ()), bool(data.get('canard_shim', False)))
 
     @classmethod
-    def from_args(cls, profile, frame, names, type_args):
+    def from_args(cls, profile, frame, names, type_args, codec_args=None, dsdlc=False, services=None,
+                  canard_shim=False):
         types = None
         if type_args:
             types = {}
             for arg in type_args:
                 name, _, spec = arg.partition('=')
                 types[name.strip()] = parse_spec(spec or 'all')
-        return cls(profile or 'full', frame, names, types)
+        codecs = {}
+        for arg in codec_args or ():
+            name, _, codec = arg.partition('=')
+            codecs[name.strip()] = codec.strip()
+        svc = [x.strip() for x in (services or '').split(',') if x.strip()]
+        return cls(profile or 'full', frame, names, types, codecs, dsdlc, None, svc, canard_shim)
 
 
 def parse_spec(spec):
@@ -117,17 +180,34 @@ class Plan:
         requested = config.requested
         if requested is None:
             requested = {n: {'*': set(MODES)} for n in ns.types}
+        else:
+            requested = {k: {p: set(m) for p, m in v.items()} for k, v in requested.items()}
+        for sv in config.services:
+            for name, spec in SERVICE_TYPES[sv].items():
+                if name not in ns.types:
+                    raise ConfigError('the %s service needs %s; add the uavcan namespace' % (sv, name))
+                have = requested.setdefault(name, {})
+                for part, modes in spec.items():
+                    have[part] = set(have.get(part, set())) | modes
         for name, spec in requested.items():
             if name not in ns.types:
                 raise ConfigError('unknown type %s' % name)
+        for name in config.codecs:
+            if name not in requested:
+                raise ConfigError('codec given for %s, which is not a configured type' % name)
+        for name, spec in requested.items():
             t = ns.types[name]
             parts = [p for p, _ in t.parts()]
             for key, modes in spec.items():
+                if config.dsdlc:
+                    modes = set(modes) | {'encode', 'decode'}     # dsdlc's API has both for every part
+                    spec[key] = modes
                 targets = parts if key == '*' else [key]
                 for p in targets:
                     if p not in parts:
                         raise ConfigError('%s has no part %r (parts: %s)' % (name, p, ', '.join(parts)))
                     self._add(t, p, modes)
+        self.requested = None if config.requested is None and not config.services else requested
         self.types = [ns.types[n] for n in sorted(self.modes)]
         self.features = self._features()
 
@@ -149,7 +229,9 @@ class Plan:
     def _features(self):
         f = dict(wide=False, float16=False, float16_encode=False, float16_decode=False, union=False,
                  struct_arrays=False, tao_open=False, encode=False, decode=False, view=False,
-                 truncated=False)
+                 truncated=False, services='node' in self.config.services,
+                 allocation='allocation' in self.config.services, canard_shim=self.config.canard_shim,
+                 max_payload=0)
         for t in self.types:
             for pname, part in t.parts():
                 modes = self.part_modes(t, pname)
@@ -177,4 +259,7 @@ class Plan:
                             f['float16_decode'] |= bool(modes & {'decode', 'view'})
                     elif el.category == 'void' and el.bitlen > 32:
                         f['wide'] = True
+                f['max_payload'] = max(f['max_payload'], part.max_bytes(tao=False))
+        if f['canard_shim']:
+            f['float16'] = True       # canardConvertNativeFloatToFloat16 and friends
         return f

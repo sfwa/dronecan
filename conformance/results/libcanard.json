@@ -1740,6 +1740,36 @@
     "status": "ok"
    }
   },
+  "spec.Z.empty.classic": {
+   "decode": {
+    "detail": "decode returned true",
+    "id": "spec.Z.empty.classic",
+    "op": "decode",
+    "status": "error"
+   },
+   "encode": {
+    "bytes": "",
+    "id": "spec.Z.empty.classic",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "spec.Z.empty.fd": {
+   "decode": {
+    "id": "spec.Z.empty.fd",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "array": []
+    }
+   },
+   "encode": {
+    "bytes": "00",
+    "id": "spec.Z.empty.fd",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
   "spec.Z.fd": {
    "decode": {
     "id": "spec.Z.fd",
@@ -2021,6 +2051,38 @@
    "encode": {
     "bytes": "3412CDAB",
     "id": "tao.u16.classic",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "tao.u16.empty.classic": {
+   "decode": {
+    "id": "tao.u16.empty.classic",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "items": []
+    }
+   },
+   "encode": {
+    "bytes": "",
+    "id": "tao.u16.empty.classic",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "tao.u16.empty.fd": {
+   "decode": {
+    "id": "tao.u16.empty.fd",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "items": []
+    }
+   },
+   "encode": {
+    "bytes": "00",
+    "id": "tao.u16.empty.fd",
     "op": "encode",
     "status": "ok"
    }

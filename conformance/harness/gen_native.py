@@ -202,8 +202,9 @@ def collect(t, part, acc):
 
 
 def hexbytes(h):
+    """C initialiser and length; an empty payload still needs one element to be valid C."""
     b = bytes.fromhex(h)
-    return ', '.join('0x%02X' % x for x in b), len(b)
+    return ', '.join('0x%02X' % x for x in b) or '0', len(b)
 
 
 COMMON = r'''
@@ -281,7 +282,7 @@ def generate(vectors, ns, target, header_for, all_types):
                     out.append('        puts_("\\"status\\":\\"ok\\",\\"bytes\\":\\""); phex(b, n); puts_("\\"}\\n");')
                 out.append('    }')
         payload = c.get('bytes')
-        if payload:
+        if payload is not None:
             arr, n = hexbytes(payload)
             out.append('    {')
             out.append('        static const uint8_t in[] = {%s};' % arr)

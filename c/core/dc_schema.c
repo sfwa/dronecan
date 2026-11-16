@@ -1,26 +1,29 @@
 /*
  * Schema blob access and validation.  MIT licence.
  *
- * Blob format version 2 (all integers little-endian, read through byte accessors so the
+ * Blob format version 3 (all integers little-endian, read through byte accessors so the
  * blob can sit anywhere in flash with no alignment):
  *
  *   header (56 bytes)
- *     0  "DCSB"            4  u16 version = 2    6  u16 flags (bit 0: names present)
+ *     0  "DCSB"            4  u16 version = 3    6  u16 flags (bit 0: metadata present)
  *     8  u32 size          12 u16 type count     14 u16 max depth
  *     16 u64 CRC-64-WE of bytes [56, size)
  *     24 u32 max payload   28 u32 types offset   32 u32 index offset   36 u32 index count
- *     40 u32 fields offset 44 u32 field count    48 u32 names offset   52 u32 names size
- *   type entry (44 bytes)
- *     0  u64 signature     8  u16 data type ID (0xFFFF: none)   10 u8 kind   11 u8 flags (union bits)
- *     12 u32 first request field   16 u16 request field count   18 u16 response field count
- *     20 u32 first response field  24 u32 request max bytes      28 u32 response max bytes
- *     32 u32 name offset (0xFFFFFFFF: none)  36 u8 request tag bits  37 u8 response tag bits
- *     38 u16 depth (interpreter frames needed)
- *     40 u16 transfer CRC seed (CRC-16-CCITT-FALSE state after the signature)   42 u16 reserved
- *   field entry (12 bytes)
+ *     40 u32 fields offset 44 u32 field count    48 u32 metadata offset 52 u32 strings size
+ *   type entry (16 bytes)
+ *     0  u16 data type ID (0xFFFF: none)   2 u16 transfer CRC seed (CRC-16-CCITT-FALSE state
+ *        after the signature)              4 u16 first field (the response's follow the request's)
+ *     6  u8 request field count   7 u8 response field count
+ *     8  u16 request max bytes    10 u16 response max bytes
+ *     12 u8 kind   13 u8 union bits (bit 0 request, bit 1 response)
+ *     14 u8 tag bits (low nibble request, high nibble response)   15 u8 depth (frames needed)
+ *   field entry (8 bytes)
  *     0 u8 code   1 u8 bit length   2 u8 flags   3 u8 length-field bits
- *     4 u16 array maximum   6 u16 nested type   8 u32 name offset
+ *     4 u16 array maximum   6 u16 nested type
  *   index entry (6 bytes): u8 kind, u8 0, u16 data type ID, u16 type; sorted by (kind, ID)
+ *   metadata (optional, for tools; firmware has the signatures as generated macros)
+ *     type count x (u64 signature, u32 name offset), field count x u32 name offset,
+ *     then NUL-terminated strings; name offset 0xFFFFFFFF means none
  */
 #include "dronecan_core.h"
 #include "dc_internal.h"
@@ -97,6 +100,8 @@ static bool field_ok(const uint8_t* f, uint16_t type_count)
     return true;
 }
 
+static bool name_ok(uint32_t name, uint32_t strings_size) { return name == 0xFFFFFFFFU || name < strings_size; }
+
 int dc_schema_check(const uint8_t* blob, size_t size)
 {
     if (blob == NULL || size < DC_HDR_SIZE || memcmp(blob, "DCSB", 4) != 0) return DC_ERR_SCHEMA;
@@ -107,56 +112,60 @@ int dc_schema_check(const uint8_t* blob, size_t size)
     const uint32_t off_types = dc_rd32(blob + DC_HDR_TYPES), off_index = dc_rd32(blob + DC_HDR_INDEX);
     const uint32_t index_count = dc_rd32(blob + DC_HDR_INDEX_COUNT);
     const uint32_t off_fields = dc_rd32(blob + DC_HDR_FIELDS), field_count = dc_rd32(blob + DC_HDR_FIELD_COUNT);
-    const uint32_t off_names = dc_rd32(blob + DC_HDR_NAMES), names_size = dc_rd32(blob + DC_HDR_NAMES_SIZE);
-    const bool has_names = (dc_rd16(blob + DC_HDR_FLAGS) & 1U) != 0;
+    const uint32_t off_meta = dc_rd32(blob + DC_HDR_META), strings_size = dc_rd32(blob + DC_HDR_STRINGS_SIZE);
+    const bool has_meta = (dc_rd16(blob + DC_HDR_FLAGS) & DC_FLAG_METADATA) != 0;
     if (max_depth > DC_MAX_DEPTH) return DC_ERR_DEPTH;
     if (!range_ok(off_types, (uint64_t)types * DC_TYPE_SIZE, size)) return DC_ERR_SCHEMA;
     if (!range_ok(off_index, (uint64_t)index_count * DC_INDEX_SIZE, size)) return DC_ERR_SCHEMA;
     if (!range_ok(off_fields, (uint64_t)field_count * DC_FIELD_SIZE, size)) return DC_ERR_SCHEMA;
-    if (has_names && (!range_ok(off_names, names_size, size) || names_size == 0 || blob[off_names + names_size - 1] != 0)) {
+    const uint64_t meta_size = (uint64_t)types * DC_TYPE_META_SIZE + (uint64_t)field_count * DC_FIELD_META_SIZE;
+    const uint32_t off_strings = (uint32_t)(off_meta + meta_size);
+    if (has_meta && (!range_ok(off_meta, meta_size + strings_size, size) || strings_size == 0 ||
+                     blob[off_strings + strings_size - 1U] != 0)) {
         return DC_ERR_SCHEMA;
     }
     for (uint32_t i = 0; i < field_count; i++) {
-        const uint8_t* f = blob + off_fields + i * DC_FIELD_SIZE;
-        if (!field_ok(f, types)) return DC_ERR_SCHEMA;
-        const uint32_t name = dc_rd32(f + 8);
-        if (has_names && name != 0xFFFFFFFFU && name >= names_size) return DC_ERR_SCHEMA;
+        if (!field_ok(blob + off_fields + i * DC_FIELD_SIZE, types)) return DC_ERR_SCHEMA;
+        if (has_meta && !name_ok(dc_rd32(blob + off_meta + (uint32_t)types * DC_TYPE_META_SIZE + i * DC_FIELD_META_SIZE),
+                                 strings_size)) {
+            return DC_ERR_SCHEMA;
+        }
     }
     for (uint32_t t = 0; t < types; t++) {
         const uint8_t* e = blob + off_types + t * DC_TYPE_SIZE;
-        const uint8_t kind = e[10], flags = e[11];
-        const uint16_t depth = dc_rd16(e + 38);
-        if (kind > 1 || depth == 0 || depth > max_depth) return DC_ERR_SCHEMA;
+        const uint8_t kind = e[DC_T_KIND], flags = e[DC_T_UNION], depth = e[DC_T_DEPTH];
+        if (kind > 1 || (flags & ~3U) != 0 || depth == 0 || depth > max_depth) return DC_ERR_SCHEMA;
+        uint32_t first = dc_rd16(e + DC_T_FIRST);
         for (unsigned p = 0; p < 2; p++) {
-            const uint32_t first = dc_rd32(e + (p ? 20 : 12));
-            const uint16_t count = dc_rd16(e + (p ? 18 : 16));
+            const uint8_t count = e[DC_T_COUNT + p];
+            const unsigned tag_bits = (e[DC_T_TAGS] >> (4U * p)) & 0xFU;
             const bool is_union = (flags & (1U << p)) != 0;
             if (kind == DC_KIND_MESSAGE && p == 1 && (count != 0 || is_union)) return DC_ERR_SCHEMA;
             if (!range_ok(first, count, field_count)) return DC_ERR_SCHEMA;
-            if (is_union && (count < 2 || e[36 + p] != bits_for(count))) return DC_ERR_SCHEMA;
+            if (is_union && (count < 2 || tag_bits != bits_for(count))) return DC_ERR_SCHEMA;
 #if !DC_FEATURE_UNION
             if (is_union) return DC_ERR_SCHEMA;
 #endif
-            if (!is_union && e[36 + p] != 0) return DC_ERR_SCHEMA;
+            if (!is_union && tag_bits != 0) return DC_ERR_SCHEMA;
             /* Nesting must strictly reduce depth, which rules out cycles and bounds the stack. */
             for (uint32_t i = first; i < first + count; i++) {
                 const uint8_t* f = blob + off_fields + i * DC_FIELD_SIZE;
                 if (f[0] != DC_CODE_STRUCT) continue;
                 const uint8_t* child = blob + off_types + (uint32_t)dc_rd16(f + 6) * DC_TYPE_SIZE;
-                if (child[10] != DC_KIND_MESSAGE) return DC_ERR_SCHEMA;
-                const unsigned need = dc_rd16(child + 38) + ((f[2] & (DC_FF_STATIC | DC_FF_DYNAMIC)) ? 2U : 1U);
+                if (child[DC_T_KIND] != DC_KIND_MESSAGE) return DC_ERR_SCHEMA;
+                const unsigned need = child[DC_T_DEPTH] + ((f[2] & (DC_FF_STATIC | DC_FF_DYNAMIC)) ? 2U : 1U);
                 if (need > depth) return DC_ERR_SCHEMA;
             }
+            first += count;
         }
-        const uint32_t name = dc_rd32(e + 32);
-        if (has_names && name != 0xFFFFFFFFU && name >= names_size) return DC_ERR_SCHEMA;
+        if (has_meta && !name_ok(dc_rd32(blob + off_meta + t * DC_TYPE_META_SIZE + 8U), strings_size)) return DC_ERR_SCHEMA;
     }
     for (uint32_t i = 0; i < index_count; i++) {
         const uint8_t* x = blob + off_index + i * DC_INDEX_SIZE;
         const uint16_t t = dc_rd16(x + 4);
         if (t >= types) return DC_ERR_SCHEMA;
         const uint8_t* e = blob + off_types + (uint32_t)t * DC_TYPE_SIZE;
-        if (e[10] != x[0] || dc_rd16(e + 8) != dc_rd16(x + 2)) return DC_ERR_SCHEMA;
+        if (e[DC_T_KIND] != x[0] || dc_rd16(e + DC_T_ID) != dc_rd16(x + 2)) return DC_ERR_SCHEMA;
         if (i > 0) {
             const uint8_t* prev = x - DC_INDEX_SIZE;
             const uint32_t a = ((uint32_t)prev[0] << 16) | dc_rd16(prev + 2), b = ((uint32_t)x[0] << 16) | dc_rd16(x + 2);
@@ -183,27 +192,40 @@ int32_t dc_type_find(const dc_schema_t* s, dc_kind_t kind, uint16_t data_type_id
     return DC_ERR_ARGUMENT;
 }
 
-uint64_t dc_type_signature(const dc_schema_t* s, uint16_t type) { return dc_rd64(dc_type_entry(s, type)); }
+static const uint8_t* type_meta(const dc_schema_t* s, uint16_t type)
+{
+    if ((dc_rd16(s->blob + DC_HDR_FLAGS) & DC_FLAG_METADATA) == 0U) return NULL;
+    return s->blob + dc_rd32(s->blob + DC_HDR_META) + (uint32_t)type * DC_TYPE_META_SIZE;
+}
 
-uint16_t dc_type_crc_seed(const dc_schema_t* s, uint16_t type) { return dc_rd16(dc_type_entry(s, type) + 40); }
+uint64_t dc_type_signature(const dc_schema_t* s, uint16_t type)
+{
+    const uint8_t* m = type_meta(s, type);
+    return m == NULL ? 0U : dc_rd64(m);
+}
+
+uint16_t dc_type_crc_seed(const dc_schema_t* s, uint16_t type) { return dc_rd16(dc_type_entry(s, type) + DC_T_SEED); }
 
 int32_t dc_type_id(const dc_schema_t* s, uint16_t type)
 {
-    const uint16_t id = dc_rd16(dc_type_entry(s, type) + 8);
+    const uint16_t id = dc_rd16(dc_type_entry(s, type) + DC_T_ID);
     return id == 0xFFFFU ? -1 : (int32_t)id;
 }
 
-dc_kind_t dc_type_kind(const dc_schema_t* s, uint16_t type) { return (dc_kind_t)dc_type_entry(s, type)[10]; }
+dc_kind_t dc_type_kind(const dc_schema_t* s, uint16_t type) { return (dc_kind_t)dc_type_entry(s, type)[DC_T_KIND]; }
 
 uint32_t dc_type_max_size(const dc_schema_t* s, uint16_t type, dc_part_t part)
 {
-    return dc_rd32(dc_type_entry(s, type) + (part == DC_PART_RESPONSE ? 28 : 24));
+    return dc_rd16(dc_type_entry(s, type) + DC_T_MAX + (part == DC_PART_RESPONSE ? 2U : 0U));
 }
 
 const char* dc_type_name(const dc_schema_t* s, uint16_t type)
 {
-    if ((dc_rd16(s->blob + DC_HDR_FLAGS) & 1U) == 0) return NULL;
-    const uint32_t name = dc_rd32(dc_type_entry(s, type) + 32);
+    const uint8_t* m = type_meta(s, type);
+    if (m == NULL) return NULL;
+    const uint32_t name = dc_rd32(m + 8);
     if (name == 0xFFFFFFFFU) return NULL;
-    return (const char*)(s->blob + dc_rd32(s->blob + DC_HDR_NAMES) + name);
+    const uint32_t types = dc_rd16(s->blob + DC_HDR_TYPE_COUNT), fields = dc_rd32(s->blob + DC_HDR_FIELD_COUNT);
+    return (const char*)(s->blob + dc_rd32(s->blob + DC_HDR_META) + types * DC_TYPE_META_SIZE +
+                         fields * DC_FIELD_META_SIZE + name);
 }

@@ -93,7 +93,7 @@ int main(int argc, char** argv)
         }
         if (dc_schema_check(blob, size) != DC_OK) { rejected++; continue; }
         accepted++;
-        const dc_schema_t m = {blob, (uint32_t)size, NULL};
+        const dc_schema_t m = {blob, (uint32_t)size, NULL, 0};
         for (int k = 0; k < 20; k++) {
             const uint16_t t = (uint16_t)(rnd() % dc_type_count(&m));
             size_t len;

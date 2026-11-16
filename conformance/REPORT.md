@@ -2,7 +2,7 @@
 
 Generated 2026-11-16 by `conformance/run.py`. It measures pydronecan, libcanard with dronecan_dsdlc output, and libuavcan against the [DroneCAN specification](https://dronecan.github.io/Specification/1._Introduction/) and the rules adopted in the design doc where the spec is silent. Vectors are written by hand from those rules (`make_vectors.py`); no expected value comes from an implementation under test.
 
-The last four columns are the new library: the interpreter through its struct tier and its value-list tier, the generated fast path, and fast-path view decoding (decode only, so encode halves show n/a). Its general transport arrives in Phase 3, so transport cases show n/a here; the bootloader transport profile is tested separately in the repository tests.
+The last four columns are the new library: the interpreter through its struct tier and its value-list tier, the generated fast path, and fast-path view decoding (decode only, so encode halves show n/a). Transport cases run the libcanard transport harness unchanged against the new library's libcanard shim (no libcanard sources linked), so they test its transport; every tier shares it, so the four columns show the same transport results. The bootloader transport profile is tested separately in the repository tests.
 
 Receive policy: a receiver accepts a sender's deviation wherever the message can still be stored faithfully (trailing bytes, a partial TAO item, a transfer mixing CAN FD and classic frames), and rejects it otherwise (a union tag or array length out of range, a short payload). Senders never deviate.
 
@@ -19,14 +19,14 @@ Receive policy: a receiver accepts a sender's deviation wherever the message can
 
 | Area | Cases | pydronecan | libcanard + dsdlc | libuavcan | sfwa-dronecan structs | sfwa-dronecan values | sfwa-dronecan fast path | sfwa-dronecan views |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Spec chapter 3 examples | 24 | 24 pass, 0 fail | 23 pass, 1 fail | 24 pass, 0 fail | 24 pass, 0 fail | 24 pass, 0 fail | 24 pass, 0 fail | 24 pass, 0 fail |
-| TAO beyond the examples | 14 | 14 pass, 0 fail | 13 pass, 1 fail | 14 pass, 0 fail | 14 pass, 0 fail | 14 pass, 0 fail | 14 pass, 0 fail | 14 pass, 0 fail |
+| Spec chapter 3 examples | 26 | 26 pass, 0 fail | 24 pass, 2 fail | 26 pass, 0 fail | 26 pass, 0 fail | 26 pass, 0 fail | 26 pass, 0 fail | 26 pass, 0 fail |
+| TAO beyond the examples | 16 | 16 pass, 0 fail | 15 pass, 1 fail | 16 pass, 0 fail | 16 pass, 0 fail | 16 pass, 0 fail | 16 pass, 0 fail | 16 pass, 0 fail |
 | Integer cast modes | 33 | 33 pass, 0 fail | 22 pass, 11 fail | 33 pass, 0 fail | 33 pass, 0 fail | 33 pass, 0 fail | 33 pass, 0 fail | 33 pass, 0 fail |
 | float16 conversion | 32 | 29 pass, 3 fail | 29 pass, 3 fail | 31 pass, 1 fail | 32 pass, 0 fail | 32 pass, 0 fail | 32 pass, 0 fail | 30 pass, 0 fail, 2 n/a |
 | float32 / float64 | 11 | 10 pass, 1 fail | 11 pass, 0 fail | 11 pass, 0 fail | 11 pass, 0 fail | 11 pass, 0 fail | 11 pass, 0 fail | 11 pass, 0 fail |
 | Decode rules | 13 | 10 pass, 3 fail | 10 pass, 3 fail | 13 pass, 0 fail | 13 pass, 0 fail | 13 pass, 0 fail | 13 pass, 0 fail | 13 pass, 0 fail |
-| Transmission | 9 | 9 pass, 0 fail | 9 pass, 0 fail | 9 pass, 0 fail | 0 pass, 0 fail, 9 n/a | 0 pass, 0 fail, 9 n/a | 0 pass, 0 fail, 9 n/a | 0 pass, 0 fail, 9 n/a |
-| Reception | 16 | 14 pass, 2 fail | 15 pass, 1 fail | 16 pass, 0 fail | 0 pass, 0 fail, 16 n/a | 0 pass, 0 fail, 16 n/a | 0 pass, 0 fail, 16 n/a | 0 pass, 0 fail, 16 n/a |
+| Transmission | 9 | 9 pass, 0 fail | 9 pass, 0 fail | 9 pass, 0 fail | 9 pass, 0 fail | 9 pass, 0 fail | 9 pass, 0 fail | 9 pass, 0 fail |
+| Reception | 16 | 14 pass, 2 fail | 15 pass, 1 fail | 16 pass, 0 fail | 16 pass, 0 fail | 16 pass, 0 fail | 16 pass, 0 fail | 16 pass, 0 fail |
 | Data type signatures | 179 | 177 of 177 match, 2 not loaded | 179 of 179 match | 179 of 179 match | 179 of 179 match | 179 of 179 match | 179 of 179 match | 179 of 179 match |
 
 For 7 cases in libcanard and 7 in libuavcan the input cannot be stored in the native field type (for example -1 in a `uint8_t`, or 1e39 in a `float`), so only the decode half runs and counts.
@@ -42,6 +42,7 @@ Each failing case is assigned to a root cause below. A root cause lists only the
 | Saturated floats clamp infinity | Ch. 3, Cast mode | pydronecan | 3 |
 | Truncated float16 overflows before rounding | Ch. 3, Cast mode (ambiguous) | pydronecan, libuavcan | 1 |
 | No TAO for the last element of an array of structures | Ch. 3, Dynamic arrays (example X) | libcanard + dsdlc | 2 |
+| An empty payload is rejected when it is only a TAO array of structures | Ch. 3, Dynamic arrays (TAO rule 3) | libcanard + dsdlc | 1 |
 | Arrays longer than their maximum are accepted | Ch. 3 (silent); design rule 7 | pydronecan | 2 |
 | Trailing bytes on classic CAN are rejected | Ch. 3 (silent); receive policy | libcanard + dsdlc | 2 |
 | A TAO array ending in a partial item is rejected | Ch. 3 (silent); receive policy | pydronecan, libcanard + dsdlc | 1 |
@@ -68,6 +69,10 @@ Each failing case is assigned to a root cause below. A root cause lists only the
 **No TAO for the last element of an array of structures.** dsdlc passes `false` (or `tao && i==len`, which is never true inside its loop) to the last element, so the element keeps a length field that pydronecan and libuavcan omit. Spec example X shows TAO applied. Encoding and decoding both disagree with the other two libraries on classic CAN.
 
 - libcanard + dsdlc: `spec.X.classic`, `tao.static_tail.classic`
+
+**An empty payload is rejected when it is only a TAO array of structures.** dsdlc bounds its TAO item loop with `(payload_len*8)-7` in unsigned arithmetic, so a zero-length payload wraps to about 2^32 bits, the loop reads past the end and the decode fails. Zero items is a valid TAO array. Seen in the published DSDL as an empty `uavcan.equipment.actuator.ArrayCommand` or `uavcan.equipment.indication.LightsCommand`.
+
+- libcanard + dsdlc: `spec.Z.empty.classic`
 
 **Arrays longer than their maximum are accepted.** pydronecan decodes a length field above the maximum, and keeps reading TAO items past the maximum.
 
@@ -143,6 +148,8 @@ Every library's compiled-in data type signature was compared with an independent
 | `spec.E.fd` | Example E: root.D counts as zero bits, so no TAO | pass | pass | pass | pass | pass | pass | pass |
 | `spec.Z.classic` | Example Z: outer array TAO, inner arrays keep length fields | pass | pass | pass | pass | pass | pass | pass |
 | `spec.Z.fd` | Example Z: outer array TAO, inner arrays keep length fields | pass | pass | pass | pass | pass | pass | pass |
+| `spec.Z.empty.classic` | Example Z with zero items (empty payload under TAO) | pass | **FAIL** | pass | pass | pass | pass | pass |
+| `spec.Z.empty.fd` | Example Z with zero items (empty payload under TAO) | pass | pass | pass | pass | pass | pass | pass |
 | `spec.Y.classic` | Example Y: no TAO anywhere | pass | pass | pass | pass | pass | pass | pass |
 | `spec.Y.fd` | Example Y: no TAO anywhere | pass | pass | pass | pass | pass | pass | pass |
 | `spec.Q.classic` | Example Q: float64 tail array | pass | pass | pass | pass | pass | pass | pass |
@@ -159,6 +166,8 @@ Every library's compiled-in data type signature was compared with an independent
 | `tao.union_scalar.fd` | Union scalar member | pass | pass | pass | pass | pass | pass | pass |
 | `tao.u16.classic` | TAO rule 3 with 16-bit items | pass | pass | pass | pass | pass | pass | pass |
 | `tao.u16.fd` | TAO rule 3 with 16-bit items | pass | pass | pass | pass | pass | pass | pass |
+| `tao.u16.empty.classic` | TAO rule 3 with zero items and nothing before the array: an empty payload | pass | pass | pass | pass | pass | pass | pass |
+| `tao.u16.empty.fd` | TAO rule 3 with zero items and nothing before the array: an empty payload | pass | pass | pass | pass | pass | pass | pass |
 | `tao.service_request.classic` | TAO in a service request | pass | pass | pass | pass | pass | pass | pass |
 | `tao.service_request.fd` | TAO in a service request | pass | pass | pass | pass | pass | pass | pass |
 | `tao.service_response.classic` | TAO in a union service response | pass | pass | pass | pass | pass | pass | pass |
@@ -252,34 +261,35 @@ Every library's compiled-in data type signature was compared with an independent
 | `dec.fd_padding` | CAN FD: trailing DLC padding is ignored | pass | pass | pass | pass | pass | pass | pass |
 | `dec.fd_tail_array` | CAN FD: length field used, padding ignored | pass | pass | pass | pass | pass | pass | pass |
 | `dec.tao_exact` | TAO array filled to its maximum | pass | pass | pass | pass | pass | pass | pass |
-| `tx.single` | Single-frame message (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
-| `tx.multi` | Multi-frame message: CRC, toggle, tail bytes (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
-| `tx.multi_exact` | Multi-frame message filling its last frame (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
-| `tx.request` | Service request CAN ID (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
-| `tx.response` | Service response CAN ID (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
-| `tx.anonymous` | Anonymous message: zero source, 2 DTID bits (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
-| `tx.fd.small` | CAN FD frame up to 8 bytes, no padding (4.4) | pass | pass | pass | n/a | n/a | n/a | n/a |
-| `tx.fd.single` | CAN FD single frame with DLC padding (4.4, issue 15) | pass | pass | pass | n/a | n/a | n/a | n/a |
-| `tx.fd.multi` | CAN FD multi-frame, padding in CRC (4.4, issue 15) | pass | pass | pass | n/a | n/a | n/a | n/a |
-| `rx.single` | Single-frame message (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
-| `rx.multi` | Multi-frame reassembly and CRC (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
-| `rx.bad_crc` | Bad transfer CRC is dropped (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
-| `rx.bad_toggle` | Wrong toggle bit drops the transfer (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
-| `rx.missed_start` | Transfer without its first frame is dropped (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
-| `rx.wrong_tid_mid` | Frame with another transfer ID breaks the transfer (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
-| `rx.duplicate` | Repeated transfer ID within 2 s is dropped (4.1) | **FAIL** | **FAIL** | pass | n/a | n/a | n/a | n/a |
-| `rx.tid_wrap` | Transfer ID wraps from 31 to 0 (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
-| `rx.tid_timeout` | Same transfer ID after the 2 s timeout is accepted (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
-| `rx.anon_two_senders` | Anonymous transfers bypass receiver state (issue 13) | pass | pass | pass | n/a | n/a | n/a | n/a |
-| `rx.service_to_us` | Service request addressed to this node (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
-| `rx.service_not_us` | Service request for another node is ignored (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
-| `rx.interleaved` | Concurrent multi-frame transfers from two nodes (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
-| `rx.fd.single` | CAN FD single frame with padding (4.4) | pass | pass | pass | n/a | n/a | n/a | n/a |
-| `rx.fd.multi` | CAN FD multi-frame, padding in CRC (4.4, issue 15) | pass | pass | pass | n/a | n/a | n/a | n/a |
-| `rx.fd.mixed` | Transfer mixing CAN FD and classic frames is accepted (receive policy) | **FAIL** | pass | pass | n/a | n/a | n/a | n/a |
+| `tx.single` | Single-frame message (4.1) | pass | pass | pass | pass | pass | pass | pass |
+| `tx.multi` | Multi-frame message: CRC, toggle, tail bytes (4.1) | pass | pass | pass | pass | pass | pass | pass |
+| `tx.multi_exact` | Multi-frame message filling its last frame (4.1) | pass | pass | pass | pass | pass | pass | pass |
+| `tx.request` | Service request CAN ID (4.1) | pass | pass | pass | pass | pass | pass | pass |
+| `tx.response` | Service response CAN ID (4.1) | pass | pass | pass | pass | pass | pass | pass |
+| `tx.anonymous` | Anonymous message: zero source, 2 DTID bits (4.1) | pass | pass | pass | pass | pass | pass | pass |
+| `tx.fd.small` | CAN FD frame up to 8 bytes, no padding (4.4) | pass | pass | pass | pass | pass | pass | pass |
+| `tx.fd.single` | CAN FD single frame with DLC padding (4.4, issue 15) | pass | pass | pass | pass | pass | pass | pass |
+| `tx.fd.multi` | CAN FD multi-frame, padding in CRC (4.4, issue 15) | pass | pass | pass | pass | pass | pass | pass |
+| `rx.single` | Single-frame message (4.1) | pass | pass | pass | pass | pass | pass | pass |
+| `rx.multi` | Multi-frame reassembly and CRC (4.1) | pass | pass | pass | pass | pass | pass | pass |
+| `rx.bad_crc` | Bad transfer CRC is dropped (4.1) | pass | pass | pass | pass | pass | pass | pass |
+| `rx.bad_toggle` | Wrong toggle bit drops the transfer (4.1) | pass | pass | pass | pass | pass | pass | pass |
+| `rx.missed_start` | Transfer without its first frame is dropped (4.1) | pass | pass | pass | pass | pass | pass | pass |
+| `rx.wrong_tid_mid` | Frame with another transfer ID breaks the transfer (4.1) | pass | pass | pass | pass | pass | pass | pass |
+| `rx.duplicate` | Repeated transfer ID within 2 s is dropped (4.1) | **FAIL** | **FAIL** | pass | pass | pass | pass | pass |
+| `rx.tid_wrap` | Transfer ID wraps from 31 to 0 (4.1) | pass | pass | pass | pass | pass | pass | pass |
+| `rx.tid_timeout` | Same transfer ID after the 2 s timeout is accepted (4.1) | pass | pass | pass | pass | pass | pass | pass |
+| `rx.anon_two_senders` | Anonymous transfers bypass receiver state (issue 13) | pass | pass | pass | pass | pass | pass | pass |
+| `rx.service_to_us` | Service request addressed to this node (4.1) | pass | pass | pass | pass | pass | pass | pass |
+| `rx.service_not_us` | Service request for another node is ignored (4.1) | pass | pass | pass | pass | pass | pass | pass |
+| `rx.interleaved` | Concurrent multi-frame transfers from two nodes (4.1) | pass | pass | pass | pass | pass | pass | pass |
+| `rx.fd.single` | CAN FD single frame with padding (4.4) | pass | pass | pass | pass | pass | pass | pass |
+| `rx.fd.multi` | CAN FD multi-frame, padding in CRC (4.4, issue 15) | pass | pass | pass | pass | pass | pass | pass |
+| `rx.fd.mixed` | Transfer mixing CAN FD and classic frames is accepted (receive policy) | **FAIL** | pass | pass | pass | pass | pass | pass |
 
 ### Failure details
 
+- `spec.Z.empty.classic`, libcanard + dsdlc: decode error: decode returned true
 - `spec.X.classic`, libcanard + dsdlc: encoded 2102000000000001C07FE08000000000000010000000000000021000, expected 2102000000000001C07FE000000000000008000000000000010800; decode error: decode returned true
 - `tao.static_tail.classic`, libcanard + dsdlc: encoded 011020320405, expected 011020304050; decode error: decode returned true
 - `cast.sat_u7.max_plus_1`, libcanard + dsdlc: encoded 00, expected FE

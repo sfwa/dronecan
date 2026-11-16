@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Measure flash cost on Cortex-M0 and Cortex-M4: sfwa-dronecan interpreter vs dsdlc + libcanard.
+"""Measure flash cost on Cortex-M0 and Cortex-M4: sfwa-dronecan's interpreter and fast path
+against dsdlc + libcanard.
 
 Usage: measure_size.py [--toolchain DIR] [--preset small|periph | --types T ...]
 
 Links a small program that encodes and decodes each type with --gc-sections, subtracts an
-empty program, and prints a Markdown table.  Needs arm-none-eabi-gcc and the conformance
-build (for dsdlc output and libcanard sources).
+empty program, and prints a Markdown table.  The two sfwa-dronecan columns link the same
+program (dc_encode_X / dc_decode_X for every part) and differ only in the configured codec.
+Needs arm-none-eabi-gcc and the conformance build (for dsdlc output and libcanard sources).
 """
 
 import argparse
@@ -18,7 +20,7 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'python'))
 
-from sfwa_dronecan import cgen, dsdl, schema  # noqa: E402
+from sfwa_dronecan import cgen, config, dsdl, schema  # noqa: E402
 
 UP = os.path.join(ROOT, 'conformance', 'build', 'upstream')
 DSDLC = os.path.join(ROOT, 'conformance', 'build', 'dsdlc_generated')
@@ -49,13 +51,21 @@ def prefix(t, part):
 def sfwa_main(types):
     lines = ['#include "dronecan.h"', 'static uint8_t buf[1024];', 'int main(void) {']
     for t in types:
-        for part, pconst in parts(t):
+        for part, _ in parts(t):
             p = prefix(t, part)
-            idx = 'DC_TYPE_' + t.full_name.replace('.', '_').upper()
-            lines.append('    { static struct %s m; int32_t n = dc_encode(&dronecan_schema, %s, %s, &m, buf, sizeof buf, true);'
-                         ' (void)dc_decode(&dronecan_schema, %s, %s, buf, (size_t)n, &m, true); }' % (p, idx, pconst, idx, pconst))
+            lines.append('    { static struct %s m; int32_t n = dc_encode_%s(&m, buf, true);'
+                         ' (void)dc_decode_%s(buf, (size_t)n, &m, true); }' % (p, p, p))
     lines += ['    return 0;', '}']
     return '\n'.join(lines) + '\n'
+
+
+def sfwa_build(ns, types, codec, out):
+    cfg = config.Config('full', 'both', False, {t.full_name: config.parse_spec('both') for t in types},
+                        {t.full_name: codec for t in types} if codec != 'fast' else None)
+    header, source = cgen.generate(ns, config.Plan(ns, cfg))
+    cgen.write(out, header, source)
+    with open(os.path.join(out, 'main.c'), 'w') as f:
+        f.write(sfwa_main(types))
 
 
 def dsdlc_main(types):
@@ -101,11 +111,10 @@ def main():
     types = [ns.types[n] for n in args.types]
     selected = schema.select_types(ns, args.types)
     tmp = tempfile.mkdtemp()
-    header, source = cgen.generate(ns, selected, names=False)
-    cgen.write(tmp, header, source)
+    builds = {codec: os.path.join(tmp, codec) for codec in ('interpreter', 'fast')}
+    for codec, out in builds.items():
+        sfwa_build(ns, types, codec, out)
     blob = len(schema.build(selected, names=False))
-    with open(os.path.join(tmp, 'sfwa_main.c'), 'w') as f:
-        f.write(sfwa_main(types))
     with open(os.path.join(tmp, 'dsdlc_main.c'), 'w') as f:
         f.write(dsdlc_main(types))
     with open(os.path.join(tmp, 'empty.c'), 'w') as f:
@@ -120,16 +129,18 @@ def main():
     canard = os.path.join(UP, 'libcanard')
     print('Types: %s (%d with nested types). Schema blob %d bytes without names.\n'
           % (', '.join(args.types), len(selected), blob))
-    print('| CPU | sfwa-dronecan interpreter + schema | dsdlc + libcanard codec | Difference |')
+    print('| CPU | sfwa-dronecan interpreter | sfwa-dronecan fast path | dsdlc + libcanard codec |')
     print('| --- | --- | --- | --- |')
     for cpu, flags in CPUS.items():
         base = size_of(gcc, size_tool, flags, [os.path.join(tmp, 'empty.c')], [], tmp, 'empty')
-        a = size_of(gcc, size_tool, flags, [os.path.join(tmp, 'sfwa_main.c'), os.path.join(tmp, 'dronecan.c')],
-                    [tmp], tmp, 'sfwa') - base
+        sizes = {}
+        for codec, out in builds.items():
+            sizes[codec] = size_of(gcc, size_tool, flags, [os.path.join(out, 'main.c'), os.path.join(out, 'dronecan.c')],
+                                   [out], tmp, 'sfwa_' + codec) - base
         b = size_of(gcc, size_tool, flags + ['-DCANARD_ENABLE_CANFD=1'],
                     [os.path.join(tmp, 'dsdlc_main.c'), os.path.join(canard, 'canard.c')] + dsdlc_src,
                     [os.path.join(DSDLC, 'include'), canard], tmp, 'dsdlc') - base
-        print('| %s | %d bytes | %d bytes | %+d bytes |' % (cpu, a, b, a - b))
+        print('| %s | %d bytes | %d bytes | %d bytes |' % (cpu, sizes['interpreter'], sizes['fast'], b))
     return 0
 
 

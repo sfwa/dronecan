@@ -34,7 +34,8 @@ class Value(ctypes.Structure):
 
 
 class Schema(ctypes.Structure):
-    _fields_ = [('blob', ctypes.c_void_p), ('size', ctypes.c_uint32), ('layout', ctypes.c_void_p)]
+    _fields_ = [('blob', ctypes.c_void_p), ('size', ctypes.c_uint32), ('fields', ctypes.c_void_p),
+                ('tag_size', ctypes.c_uint8)]
 
 
 def build_library(tmp):

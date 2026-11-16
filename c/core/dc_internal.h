@@ -17,13 +17,27 @@
 #define DC_HDR_INDEX_COUNT 36U
 #define DC_HDR_FIELDS 40U
 #define DC_HDR_FIELD_COUNT 44U
-#define DC_HDR_NAMES 48U
-#define DC_HDR_NAMES_SIZE 52U
+#define DC_HDR_META 48U
+#define DC_HDR_STRINGS_SIZE 52U
 
-#define DC_TYPE_SIZE 44U
-#define DC_FORMAT_VERSION 2U
-#define DC_FIELD_SIZE 12U
+#define DC_FORMAT_VERSION 3U
+#define DC_FLAG_METADATA 0x0001U
+#define DC_TYPE_SIZE 16U
+#define DC_FIELD_SIZE 8U
 #define DC_INDEX_SIZE 6U
+#define DC_TYPE_META_SIZE 12U
+#define DC_FIELD_META_SIZE 4U
+
+/* Type entry offsets */
+#define DC_T_ID 0U
+#define DC_T_SEED 2U
+#define DC_T_FIRST 4U
+#define DC_T_COUNT 6U        /* u8 request, u8 response */
+#define DC_T_MAX 8U          /* u16 request, u16 response */
+#define DC_T_KIND 12U
+#define DC_T_UNION 13U       /* bit 0 request, bit 1 response */
+#define DC_T_TAGS 14U        /* tag bits: low nibble request, high nibble response */
+#define DC_T_DEPTH 15U
 
 #define DC_CODE_BOOL 1U
 #define DC_CODE_UINT 2U

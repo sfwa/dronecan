@@ -805,145 +805,145 @@
    "libcanard": "pass",
    "libuavcan": "pass",
    "pydronecan": "pass",
-   "sfwa_fast": "n/a",
-   "sfwa_struct": "n/a",
-   "sfwa_values": "n/a",
-   "sfwa_view": "n/a"
+   "sfwa_fast": "pass",
+   "sfwa_struct": "pass",
+   "sfwa_values": "pass",
+   "sfwa_view": "pass"
   },
   "rx.bad_crc": {
    "libcanard": "pass",
    "libuavcan": "pass",
    "pydronecan": "pass",
-   "sfwa_fast": "n/a",
-   "sfwa_struct": "n/a",
-   "sfwa_values": "n/a",
-   "sfwa_view": "n/a"
+   "sfwa_fast": "pass",
+   "sfwa_struct": "pass",
+   "sfwa_values": "pass",
+   "sfwa_view": "pass"
   },
   "rx.bad_toggle": {
    "libcanard": "pass",
    "libuavcan": "pass",
    "pydronecan": "pass",
-   "sfwa_fast": "n/a",
-   "sfwa_struct": "n/a",
-   "sfwa_values": "n/a",
-   "sfwa_view": "n/a"
+   "sfwa_fast": "pass",
+   "sfwa_struct": "pass",
+   "sfwa_values": "pass",
+   "sfwa_view": "pass"
   },
   "rx.duplicate": {
    "libcanard": "fail",
    "libuavcan": "pass",
    "pydronecan": "fail",
-   "sfwa_fast": "n/a",
-   "sfwa_struct": "n/a",
-   "sfwa_values": "n/a",
-   "sfwa_view": "n/a"
+   "sfwa_fast": "pass",
+   "sfwa_struct": "pass",
+   "sfwa_values": "pass",
+   "sfwa_view": "pass"
   },
   "rx.fd.mixed": {
    "libcanard": "pass",
    "libuavcan": "pass",
    "pydronecan": "fail",
-   "sfwa_fast": "n/a",
-   "sfwa_struct": "n/a",
-   "sfwa_values": "n/a",
-   "sfwa_view": "n/a"
+   "sfwa_fast": "pass",
+   "sfwa_struct": "pass",
+   "sfwa_values": "pass",
+   "sfwa_view": "pass"
   },
   "rx.fd.multi": {
    "libcanard": "pass",
    "libuavcan": "pass",
    "pydronecan": "pass",
-   "sfwa_fast": "n/a",
-   "sfwa_struct": "n/a",
-   "sfwa_values": "n/a",
-   "sfwa_view": "n/a"
+   "sfwa_fast": "pass",
+   "sfwa_struct": "pass",
+   "sfwa_values": "pass",
+   "sfwa_view": "pass"
   },
   "rx.fd.single": {
    "libcanard": "pass",
    "libuavcan": "pass",
    "pydronecan": "pass",
-   "sfwa_fast": "n/a",
-   "sfwa_struct": "n/a",
-   "sfwa_values": "n/a",
-   "sfwa_view": "n/a"
+   "sfwa_fast": "pass",
+   "sfwa_struct": "pass",
+   "sfwa_values": "pass",
+   "sfwa_view": "pass"
   },
   "rx.interleaved": {
    "libcanard": "pass",
    "libuavcan": "pass",
    "pydronecan": "pass",
-   "sfwa_fast": "n/a",
-   "sfwa_struct": "n/a",
-   "sfwa_values": "n/a",
-   "sfwa_view": "n/a"
+   "sfwa_fast": "pass",
+   "sfwa_struct": "pass",
+   "sfwa_values": "pass",
+   "sfwa_view": "pass"
   },
   "rx.missed_start": {
    "libcanard": "pass",
    "libuavcan": "pass",
    "pydronecan": "pass",
-   "sfwa_fast": "n/a",
-   "sfwa_struct": "n/a",
-   "sfwa_values": "n/a",
-   "sfwa_view": "n/a"
+   "sfwa_fast": "pass",
+   "sfwa_struct": "pass",
+   "sfwa_values": "pass",
+   "sfwa_view": "pass"
   },
   "rx.multi": {
    "libcanard": "pass",
    "libuavcan": "pass",
    "pydronecan": "pass",
-   "sfwa_fast": "n/a",
-   "sfwa_struct": "n/a",
-   "sfwa_values": "n/a",
-   "sfwa_view": "n/a"
+   "sfwa_fast": "pass",
+   "sfwa_struct": "pass",
+   "sfwa_values": "pass",
+   "sfwa_view": "pass"
   },
   "rx.service_not_us": {
    "libcanard": "pass",
    "libuavcan": "pass",
    "pydronecan": "pass",
-   "sfwa_fast": "n/a",
-   "sfwa_struct": "n/a",
-   "sfwa_values": "n/a",
-   "sfwa_view": "n/a"
+   "sfwa_fast": "pass",
+   "sfwa_struct": "pass",
+   "sfwa_values": "pass",
+   "sfwa_view": "pass"
   },
   "rx.service_to_us": {
    "libcanard": "pass",
    "libuavcan": "pass",
    "pydronecan": "pass",
-   "sfwa_fast": "n/a",
-   "sfwa_struct": "n/a",
-   "sfwa_values": "n/a",
-   "sfwa_view": "n/a"
+   "sfwa_fast": "pass",
+   "sfwa_struct": "pass",
+   "sfwa_values": "pass",
+   "sfwa_view": "pass"
   },
   "rx.single": {
    "libcanard": "pass",
    "libuavcan": "pass",
    "pydronecan": "pass",
-   "sfwa_fast": "n/a",
-   "sfwa_struct": "n/a",
-   "sfwa_values": "n/a",
-   "sfwa_view": "n/a"
+   "sfwa_fast": "pass",
+   "sfwa_struct": "pass",
+   "sfwa_values": "pass",
+   "sfwa_view": "pass"
   },
   "rx.tid_timeout": {
    "libcanard": "pass",
    "libuavcan": "pass",
    "pydronecan": "pass",
-   "sfwa_fast": "n/a",
-   "sfwa_struct": "n/a",
-   "sfwa_values": "n/a",
-   "sfwa_view": "n/a"
+   "sfwa_fast": "pass",
+   "sfwa_struct": "pass",
+   "sfwa_values": "pass",
+   "sfwa_view": "pass"
   },
   "rx.tid_wrap": {
    "libcanard": "pass",
    "libuavcan": "pass",
    "pydronecan": "pass",
-   "sfwa_fast": "n/a",
-   "sfwa_struct": "n/a",
-   "sfwa_values": "n/a",
-   "sfwa_view": "n/a"
+   "sfwa_fast": "pass",
+   "sfwa_struct": "pass",
+   "sfwa_values": "pass",
+   "sfwa_view": "pass"
   },
   "rx.wrong_tid_mid": {
    "libcanard": "pass",
    "libuavcan": "pass",
    "pydronecan": "pass",
-   "sfwa_fast": "n/a",
-   "sfwa_struct": "n/a",
-   "sfwa_values": "n/a",
-   "sfwa_view": "n/a"
+   "sfwa_fast": "pass",
+   "sfwa_struct": "pass",
+   "sfwa_values": "pass",
+   "sfwa_view": "pass"
   },
   "spec.A.classic": {
    "libcanard": "pass",
@@ -1116,6 +1116,24 @@
    "sfwa_values": "pass",
    "sfwa_view": "pass"
   },
+  "spec.Z.empty.classic": {
+   "libcanard": "fail",
+   "libuavcan": "pass",
+   "pydronecan": "pass",
+   "sfwa_fast": "pass",
+   "sfwa_struct": "pass",
+   "sfwa_values": "pass",
+   "sfwa_view": "pass"
+  },
+  "spec.Z.empty.fd": {
+   "libcanard": "pass",
+   "libuavcan": "pass",
+   "pydronecan": "pass",
+   "sfwa_fast": "pass",
+   "sfwa_struct": "pass",
+   "sfwa_values": "pass",
+   "sfwa_view": "pass"
+  },
   "spec.Z.fd": {
    "libcanard": "pass",
    "libuavcan": "pass",
@@ -1242,6 +1260,24 @@
    "sfwa_values": "pass",
    "sfwa_view": "pass"
   },
+  "tao.u16.empty.classic": {
+   "libcanard": "pass",
+   "libuavcan": "pass",
+   "pydronecan": "pass",
+   "sfwa_fast": "pass",
+   "sfwa_struct": "pass",
+   "sfwa_values": "pass",
+   "sfwa_view": "pass"
+  },
+  "tao.u16.empty.fd": {
+   "libcanard": "pass",
+   "libuavcan": "pass",
+   "pydronecan": "pass",
+   "sfwa_fast": "pass",
+   "sfwa_struct": "pass",
+   "sfwa_values": "pass",
+   "sfwa_view": "pass"
+  },
   "tao.u16.fd": {
    "libcanard": "pass",
    "libuavcan": "pass",
@@ -1291,82 +1327,82 @@
    "libcanard": "pass",
    "libuavcan": "pass",
    "pydronecan": "pass",
-   "sfwa_fast": "n/a",
-   "sfwa_struct": "n/a",
-   "sfwa_values": "n/a",
-   "sfwa_view": "n/a"
+   "sfwa_fast": "pass",
+   "sfwa_struct": "pass",
+   "sfwa_values": "pass",
+   "sfwa_view": "pass"
   },
   "tx.fd.multi": {
    "libcanard": "pass",
    "libuavcan": "pass",
    "pydronecan": "pass",
-   "sfwa_fast": "n/a",
-   "sfwa_struct": "n/a",
-   "sfwa_values": "n/a",
-   "sfwa_view": "n/a"
+   "sfwa_fast": "pass",
+   "sfwa_struct": "pass",
+   "sfwa_values": "pass",
+   "sfwa_view": "pass"
   },
   "tx.fd.single": {
    "libcanard": "pass",
    "libuavcan": "pass",
    "pydronecan": "pass",
-   "sfwa_fast": "n/a",
-   "sfwa_struct": "n/a",
-   "sfwa_values": "n/a",
-   "sfwa_view": "n/a"
+   "sfwa_fast": "pass",
+   "sfwa_struct": "pass",
+   "sfwa_values": "pass",
+   "sfwa_view": "pass"
   },
   "tx.fd.small": {
    "libcanard": "pass",
    "libuavcan": "pass",
    "pydronecan": "pass",
-   "sfwa_fast": "n/a",
-   "sfwa_struct": "n/a",
-   "sfwa_values": "n/a",
-   "sfwa_view": "n/a"
+   "sfwa_fast": "pass",
+   "sfwa_struct": "pass",
+   "sfwa_values": "pass",
+   "sfwa_view": "pass"
   },
   "tx.multi": {
    "libcanard": "pass",
    "libuavcan": "pass",
    "pydronecan": "pass",
-   "sfwa_fast": "n/a",
-   "sfwa_struct": "n/a",
-   "sfwa_values": "n/a",
-   "sfwa_view": "n/a"
+   "sfwa_fast": "pass",
+   "sfwa_struct": "pass",
+   "sfwa_values": "pass",
+   "sfwa_view": "pass"
   },
   "tx.multi_exact": {
    "libcanard": "pass",
    "libuavcan": "pass",
    "pydronecan": "pass",
-   "sfwa_fast": "n/a",
-   "sfwa_struct": "n/a",
-   "sfwa_values": "n/a",
-   "sfwa_view": "n/a"
+   "sfwa_fast": "pass",
+   "sfwa_struct": "pass",
+   "sfwa_values": "pass",
+   "sfwa_view": "pass"
   },
   "tx.request": {
    "libcanard": "pass",
    "libuavcan": "pass",
    "pydronecan": "pass",
-   "sfwa_fast": "n/a",
-   "sfwa_struct": "n/a",
-   "sfwa_values": "n/a",
-   "sfwa_view": "n/a"
+   "sfwa_fast": "pass",
+   "sfwa_struct": "pass",
+   "sfwa_values": "pass",
+   "sfwa_view": "pass"
   },
   "tx.response": {
    "libcanard": "pass",
    "libuavcan": "pass",
    "pydronecan": "pass",
-   "sfwa_fast": "n/a",
-   "sfwa_struct": "n/a",
-   "sfwa_values": "n/a",
-   "sfwa_view": "n/a"
+   "sfwa_fast": "pass",
+   "sfwa_struct": "pass",
+   "sfwa_values": "pass",
+   "sfwa_view": "pass"
   },
   "tx.single": {
    "libcanard": "pass",
    "libuavcan": "pass",
    "pydronecan": "pass",
-   "sfwa_fast": "n/a",
-   "sfwa_struct": "n/a",
-   "sfwa_values": "n/a",
-   "sfwa_view": "n/a"
+   "sfwa_fast": "pass",
+   "sfwa_struct": "pass",
+   "sfwa_values": "pass",
+   "sfwa_view": "pass"
   }
  },
  "exposure": {
@@ -1546,14 +1582,14 @@
     "pass": 15
    },
    "Spec chapter 3 examples": {
-    "fail": 1,
+    "fail": 2,
     "n/a": 0,
-    "pass": 23
+    "pass": 24
    },
    "TAO beyond the examples": {
     "fail": 1,
     "n/a": 0,
-    "pass": 13
+    "pass": 15
    },
    "Transmission": {
     "fail": 0,
@@ -1590,12 +1626,12 @@
    "Spec chapter 3 examples": {
     "fail": 0,
     "n/a": 0,
-    "pass": 24
+    "pass": 26
    },
    "TAO beyond the examples": {
     "fail": 0,
     "n/a": 0,
-    "pass": 14
+    "pass": 16
    },
    "Transmission": {
     "fail": 0,
@@ -1632,12 +1668,12 @@
    "Spec chapter 3 examples": {
     "fail": 0,
     "n/a": 0,
-    "pass": 24
+    "pass": 26
    },
    "TAO beyond the examples": {
     "fail": 0,
     "n/a": 0,
-    "pass": 14
+    "pass": 16
    },
    "Transmission": {
     "fail": 0,
@@ -1668,23 +1704,23 @@
    },
    "Reception": {
     "fail": 0,
-    "n/a": 16,
-    "pass": 0
+    "n/a": 0,
+    "pass": 16
    },
    "Spec chapter 3 examples": {
     "fail": 0,
     "n/a": 0,
-    "pass": 24
+    "pass": 26
    },
    "TAO beyond the examples": {
     "fail": 0,
     "n/a": 0,
-    "pass": 14
+    "pass": 16
    },
    "Transmission": {
     "fail": 0,
-    "n/a": 9,
-    "pass": 0
+    "n/a": 0,
+    "pass": 9
    },
    "float16 conversion": {
     "fail": 0,
@@ -1710,23 +1746,23 @@
    },
    "Reception": {
     "fail": 0,
-    "n/a": 16,
-    "pass": 0
+    "n/a": 0,
+    "pass": 16
    },
    "Spec chapter 3 examples": {
     "fail": 0,
     "n/a": 0,
-    "pass": 24
+    "pass": 26
    },
    "TAO beyond the examples": {
     "fail": 0,
     "n/a": 0,
-    "pass": 14
+    "pass": 16
    },
    "Transmission": {
     "fail": 0,
-    "n/a": 9,
-    "pass": 0
+    "n/a": 0,
+    "pass": 9
    },
    "float16 conversion": {
     "fail": 0,
@@ -1752,23 +1788,23 @@
    },
    "Reception": {
     "fail": 0,
-    "n/a": 16,
-    "pass": 0
+    "n/a": 0,
+    "pass": 16
    },
    "Spec chapter 3 examples": {
     "fail": 0,
     "n/a": 0,
-    "pass": 24
+    "pass": 26
    },
    "TAO beyond the examples": {
     "fail": 0,
     "n/a": 0,
-    "pass": 14
+    "pass": 16
    },
    "Transmission": {
     "fail": 0,
-    "n/a": 9,
-    "pass": 0
+    "n/a": 0,
+    "pass": 9
    },
    "float16 conversion": {
     "fail": 0,
@@ -1794,23 +1830,23 @@
    },
    "Reception": {
     "fail": 0,
-    "n/a": 16,
-    "pass": 0
+    "n/a": 0,
+    "pass": 16
    },
    "Spec chapter 3 examples": {
     "fail": 0,
     "n/a": 0,
-    "pass": 24
+    "pass": 26
    },
    "TAO beyond the examples": {
     "fail": 0,
     "n/a": 0,
-    "pass": 14
+    "pass": 16
    },
    "Transmission": {
     "fail": 0,
-    "n/a": 9,
-    "pass": 0
+    "n/a": 0,
+    "pass": 9
    },
    "float16 conversion": {
     "fail": 0,
