@@ -1,0 +1,7 @@
+# bench none (baseline) core_hz=48000000 timer_read_overhead=4 runs=8
+msg NodeStatus bytes=4294967295 frames=0 ok=0 failed=8
+msg esc.RawCommand x8 bytes=4294967295 frames=0 ok=0 failed=8
+msg gnss.Fix2 bytes=4294967295 frames=0 ok=0 failed=8
+msg LogMessage 90ch bytes=4294967295 frames=0 ok=0 failed=8
+# stack_peak_bytes=524 lib_stack_bytes=48 pool_peak_bytes=0 pool_capacity_bytes=0
+# end

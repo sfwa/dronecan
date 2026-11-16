@@ -130,6 +130,7 @@ IDs and maximum sizes between two DSDL trees.
 | `tools/measure_speed.py` | Host encode/decode time: interpreter, fast path, views, and dsdlc + libcanard |
 | `tools/measure_node.py` | Cortex-M0/M4 flash of the transport (against libcanard) and of a node with the services |
 | `tools/measure_bootloader.py` | Cortex-M0/M4 flash of the bootloader profile; fails if libc or soft-float links |
+| `benchmarks/` | Measurements on hardware: speed, flash and RAM against libcanard and libuavcan on a Cortex-M0 |
 | `conformance/` | Phase 0 conformance suite; now also runs the new library |
 
 ## Testing
