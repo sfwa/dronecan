@@ -16,6 +16,7 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
 BUILD = os.path.join(HERE, 'build')
 UP = os.path.join(BUILD, 'upstream')
 NATIVE = os.path.join(BUILD, 'native')
@@ -75,6 +76,24 @@ def generate(venv_py):
          os.path.join(HERE, 'vectors', 'transport.json'), NATIVE])
 
 
+def build_sfwa():
+    """Generate the new library's amalgamation and build its harness (sanitizers where available)."""
+    out = os.path.join(BUILD, 'sfwa')
+    env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, 'python'))
+    log('generating sfwa-dronecan amalgamation')
+    run([sys.executable, '-m', 'sfwa_dronecan', 'generate', '--names', '-o', out] + dsdl_dirs(), env=env)
+    run([sys.executable, os.path.join(HERE, 'harness', 'gen_sfwa.py'),
+         os.path.join(HERE, 'vectors', 'serialization.json'), os.path.join(out, 'sfwa_harness.c')] + dsdl_dirs())
+    cc = os.environ.get('CC', 'cc')
+    base = [cc, '-std=c11', '-O1', '-g', '-Wall', '-Wextra', '-I' + out, os.path.join(out, 'sfwa_harness.c'),
+            os.path.join(out, 'dronecan.c'), '-o', os.path.join(NATIVE, 'sfwa_harness')]
+    log('building sfwa-dronecan harness')
+    try:
+        run(base[:1] + ['-fsanitize=address,undefined'] + base[1:], stderr=subprocess.DEVNULL)
+    except subprocess.CalledProcessError:
+        run(base)
+
+
 def build():
     cc = os.environ.get('CC', 'cc')
     cxx = os.environ.get('CXX', 'c++')
@@ -124,7 +143,7 @@ def execute():
          tra, py_tra])
     log('running native harnesses')
     raw = {}
-    for name in ('canard_harness', 'uavcan_harness', 'canard_transport', 'uavcan_transport'):
+    for name in ('canard_harness', 'uavcan_harness', 'canard_transport', 'uavcan_transport', 'sfwa_harness'):
         path = os.path.join(BUILD, name + '.jsonl')
         with open(path, 'w') as f:
             run([os.path.join(NATIVE, name)], stdout=f)
@@ -146,11 +165,42 @@ def execute():
     }
     for impl in ('libcanard', 'libuavcan'):
         results[impl]['serialization'] = results[impl].pop('cases')
+    results.update(split_sfwa(compare.load_jsonl(raw['sfwa_harness'])))
     for impl, data in results.items():
         with open(os.path.join(RESULTS, impl + '.json'), 'w') as f:
             json.dump(data, f, indent=1, sort_keys=True)
             f.write('\n')
     return results
+
+
+def split_sfwa(raw):
+    """Separate the struct-tier and value-list-tier results; turn value lists back into values."""
+    sys.path.insert(0, os.path.join(ROOT, 'python'))
+    from sfwa_dronecan import dsdl, values
+    ns = dsdl.load(dsdl_dirs())
+    with open(os.path.join(HERE, 'vectors', 'serialization.json')) as f:
+        cases = {c['id']: c for c in json.load(f)['cases']}
+    struct_res, value_res, fast_res, view_res = {}, {}, {}, {}
+    for cid, ops in raw['cases'].items():
+        struct_res[cid] = {op: r for op, r in ops.items() if op in ('encode', 'decode')}
+        fast_res[cid] = {op.replace('_fast', ''): r for op, r in ops.items() if op in ('encode_fast', 'decode_fast')}
+        if 'encode' in ops and ops['encode']['status'] == 'n/a':
+            fast_res[cid]['encode'] = ops['encode']
+        view_res[cid] = {'decode': ops['decode_view']} if 'decode_view' in ops else {}
+        r = {}
+        if 'encode_values' in ops:
+            r['encode'] = ops['encode_values']
+        if 'decode_values' in ops:
+            d = dict(ops['decode_values'])
+            if d['status'] == 'ok':
+                c = cases[cid]
+                d['value'] = values.from_values(ns.types[c['type']], c['part'], [tuple(v) for v in d.pop('values')])
+            r['decode'] = d
+        value_res[cid] = r
+    return {'sfwa_struct': {'serialization': struct_res, 'signatures': raw['signatures'], 'transport': {}},
+            'sfwa_values': {'serialization': value_res, 'signatures': raw['signatures'], 'transport': {}},
+            'sfwa_fast': {'serialization': fast_res, 'signatures': raw['signatures'], 'transport': {}},
+            'sfwa_view': {'serialization': view_res, 'signatures': raw['signatures'], 'transport': {}}}
 
 
 def main():
@@ -161,6 +211,7 @@ def main():
     venv_py = setup(args.offline)
     generate(venv_py)
     build()
+    build_sfwa()
     results = execute()
     import report
     report.write(HERE, results, dsdl_dirs())

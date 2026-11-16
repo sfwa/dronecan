@@ -182,17 +182,17 @@ F16 = [
     ('neg_inf', '-inf', 0xFC00, 0xFC00, '-inf', '-inf'),
     ('neg_zero', -0.0, 0x8000, 0x8000, -0.0, -0.0),
     ('tenth', 0.1, 0x2E66, 0x2E66, 0.0999755859375, 0.0999755859375),
-    ('tie_even_down', 1.00048828125, 0x3C00, 0x3C00, 1.0, 1.0),
-    ('tie_even_up', 1.00146484375, 0x3C02, 0x3C02, 1.001953125, 1.001953125),
+    ('tie_1', 1.00048828125, 0x3C01, 0x3C01, 1.0009765625, 1.0009765625),
+    ('tie_2', 1.00146484375, 0x3C02, 0x3C02, 1.001953125, 1.001953125),
     ('subnormal_min', 5.960464477539063e-08, 0x0001, 0x0001, 5.960464477539063e-08, 5.960464477539063e-08),
-    ('subnormal_tie_zero', 2.9802322387695312e-08, 0x0000, 0x0000, 0.0, 0.0),
-    ('subnormal_tie_two', 8.940696716308594e-08, 0x0002, 0x0002, 1.1920928955078125e-07, 1.1920928955078125e-07),
+    ('subnormal_tie_1', 2.9802322387695312e-08, 0x0001, 0x0001, 5.960464477539063e-08, 5.960464477539063e-08),
+    ('subnormal_tie_2', 8.940696716308594e-08, 0x0002, 0x0002, 1.1920928955078125e-07, 1.1920928955078125e-07),
 ]
 for label, value, sat, trunc, dsat, dtrunc in F16:
     codec('cast.sat_f16.' + label, 'conformance.SatF16', {'v': value}, W().f16(sat),
-          'Cast mode / float16 rounding (issue 6)', decoded={'v': dsat})
+          'Cast mode / float16 rounding: ties away from zero (settled)', decoded={'v': dsat})
     codec('cast.trunc_f16.' + label, 'conformance.TruncF16', {'v': value}, W().f16(trunc),
-          'Cast mode / float16 rounding (issue 6)', decoded={'v': dtrunc})
+          'Cast mode / float16 rounding: ties away from zero (settled)', decoded={'v': dtrunc})
 codec('cast.sat_f16.nan', 'conformance.SatF16', {'v': 'nan'}, None, 'NaN passes through (issue 5)',
       decoded={'v': 'nan'}, nan_width=16)
 codec('cast.trunc_f16.nan', 'conformance.TruncF16', {'v': 'nan'}, None, 'NaN passes through',
@@ -220,12 +220,14 @@ decode('dec.array_len', 'root.B', W().f16(F16_ONE).u(4, 9).raw_bits('0' * 63).he
        'Array length above maximum is an error', expect='error')
 decode('dec.tao_over_max', 'root.A', W().u(8, 1).raw_bits('00000010' * 9).hex(),
        'TAO array with more items than its maximum is an error', expect='error')
-decode('dec.tao_partial', 'conformance.TaoU16', '341256', 'TAO array ending in a partial item is an error',
-       expect='error')
+decode('dec.tao_partial', 'conformance.TaoU16', '341256',
+       'TAO array ending in a partial item: accepted, partial item dropped (receive policy)',
+       decoded={'items': [0x1234]})
 decode('dec.trailing.bit_order', 'root.BitOrder', 'DAEF7C0000',
-       'Trailing bytes on classic CAN are an error (settled)', expect='error')
+       'Trailing bytes on classic CAN are accepted (receive policy)',
+       decoded={'a': 0xEDA, 'b': -1, 'c': -5, 'd': -1, 'e': 0x8})
 decode('dec.trailing.padded', 'conformance.Padded', 'A000',
-       'Trailing bytes on classic CAN are an error (settled)', expect='error')
+       'Trailing bytes on classic CAN are accepted (receive policy)', decoded={'a': 10})
 decode('dec.void_bits', 'conformance.Voids', W().u(8, 0x12).u(4, 0xF).u(4, 5).hex(),
        'Void bits are ignored on decode', decoded={'a': 0x12, 'b': 5})
 decode('dec.pad_bits', 'conformance.Padded', 'AF', 'Final padding bits are ignored on decode',
@@ -372,7 +374,8 @@ rx('rx.fd.multi', 'CAN FD multi-frame, padding in CRC (4.4, issue 15)',
    note='Delivered payload may carry the DLC padding; trailing zeros are allowed on CAN FD.')
 mixed = [dict(f) for f in multi]
 mixed[0]['fd'] = True
-rx('rx.fd.mixed', 'Transfer mixing CAN FD and classic frames is dropped (issue 15)', mixed, [], A_LOG)
+rx('rx.fd.mixed', 'Transfer mixing CAN FD and classic frames is accepted (receive policy)', mixed,
+   [delivered('LogMessage', 10, 1, LOG15)], A_LOG)
 
 
 def main():

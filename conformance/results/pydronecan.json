@@ -168,7 +168,19 @@
     "status": "ok"
    }
   },
-  "cast.sat_f16.subnormal_tie_two": {
+  "cast.sat_f16.subnormal_tie_1": {
+   "decode": {
+    "status": "ok",
+    "value": {
+     "v": 5.960464477539063e-08
+    }
+   },
+   "encode": {
+    "bytes": "0100",
+    "status": "ok"
+   }
+  },
+  "cast.sat_f16.subnormal_tie_2": {
    "decode": {
     "status": "ok",
     "value": {
@@ -177,18 +189,6 @@
    },
    "encode": {
     "bytes": "0200",
-    "status": "ok"
-   }
-  },
-  "cast.sat_f16.subnormal_tie_zero": {
-   "decode": {
-    "status": "ok",
-    "value": {
-     "v": 0.0
-    }
-   },
-   "encode": {
-    "bytes": "0100",
     "status": "ok"
    }
   },
@@ -204,11 +204,11 @@
     "status": "ok"
    }
   },
-  "cast.sat_f16.tie_even_down": {
+  "cast.sat_f16.tie_1": {
    "decode": {
     "status": "ok",
     "value": {
-     "v": 1.0
+     "v": 1.0009765625
     }
    },
    "encode": {
@@ -216,7 +216,7 @@
     "status": "ok"
    }
   },
-  "cast.sat_f16.tie_even_up": {
+  "cast.sat_f16.tie_2": {
    "decode": {
     "status": "ok",
     "value": {
@@ -696,7 +696,19 @@
     "status": "ok"
    }
   },
-  "cast.trunc_f16.subnormal_tie_two": {
+  "cast.trunc_f16.subnormal_tie_1": {
+   "decode": {
+    "status": "ok",
+    "value": {
+     "v": 5.960464477539063e-08
+    }
+   },
+   "encode": {
+    "bytes": "0100",
+    "status": "ok"
+   }
+  },
+  "cast.trunc_f16.subnormal_tie_2": {
    "decode": {
     "status": "ok",
     "value": {
@@ -705,18 +717,6 @@
    },
    "encode": {
     "bytes": "0200",
-    "status": "ok"
-   }
-  },
-  "cast.trunc_f16.subnormal_tie_zero": {
-   "decode": {
-    "status": "ok",
-    "value": {
-     "v": 0.0
-    }
-   },
-   "encode": {
-    "bytes": "0100",
     "status": "ok"
    }
   },
@@ -732,11 +732,11 @@
     "status": "ok"
    }
   },
-  "cast.trunc_f16.tie_even_down": {
+  "cast.trunc_f16.tie_1": {
    "decode": {
     "status": "ok",
     "value": {
-     "v": 1.0
+     "v": 1.0009765625
     }
    },
    "encode": {
@@ -744,7 +744,7 @@
     "status": "ok"
    }
   },
-  "cast.trunc_f16.tie_even_up": {
+  "cast.trunc_f16.tie_2": {
    "decode": {
     "status": "ok",
     "value": {

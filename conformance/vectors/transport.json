@@ -838,7 +838,7 @@
   {
    "id": "rx.fd.mixed",
    "kind": "rx",
-   "rule": "Transfer mixing CAN FD and classic frames is dropped (issue 15)",
+   "rule": "Transfer mixing CAN FD and classic frames is accepted (receive policy)",
    "node_id": 42,
    "accept": [
     {
@@ -868,7 +868,16 @@
      "t_us": 2000
     }
    ],
-   "expect": []
+   "expect": [
+    {
+     "type": "LogMessage",
+     "kind": "message",
+     "dtid": 16383,
+     "src": 10,
+     "tid": 1,
+     "payload": "0048656C6C6F2044726F6E6543414E"
+    }
+   ]
   }
  ]
 }

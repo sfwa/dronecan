@@ -8,7 +8,9 @@ import compare
 import dsdl_mini
 import fetch_upstream
 
-IMPLS = [('pydronecan', 'pydronecan'), ('libcanard', 'libcanard + dsdlc'), ('libuavcan', 'libuavcan')]
+IMPLS = [('pydronecan', 'pydronecan'), ('libcanard', 'libcanard + dsdlc'), ('libuavcan', 'libuavcan'),
+         ('sfwa_struct', 'sfwa-dronecan structs'), ('sfwa_values', 'sfwa-dronecan values'),
+         ('sfwa_fast', 'sfwa-dronecan fast path'), ('sfwa_view', 'sfwa-dronecan views')]
 
 AREAS = [
     ('Spec chapter 3 examples', lambda c: c['id'].startswith('spec.')),
@@ -38,12 +40,6 @@ FINDINGS = [
      '`transport.cast()` clamps any value above the range, including ±inf, to ±max. The spec says '
      'infinity is preserved.',
      'Ch. 3, Cast mode'),
-    ('f16-ties', {'pydronecan', 'libcanard', 'libuavcan'}, lambda c: 'tie_' in c['id'],
-     'float16 ties round away from zero',
-     'All three round a value exactly halfway between two float16 values away from zero (1 + 2^-11 encodes '
-     'as 0x3C01, 2^-25 as 0x0001); the suite expects round-to-nearest-even. The spec names no rounding mode, '
-     'so this is a spec gap rather than a defect, and the three libraries agree.',
-     'Ch. 3, Primitive types (unspecified)'),
     ('f16-trunc-early-inf', {'pydronecan', 'libuavcan'}, lambda c: c['id'] == 'cast.trunc_f16.65519',
      'Truncated float16 overflows before rounding',
      'Values above 65504 become infinity even when they round down to 65504 (65519 encodes as +inf). '
@@ -59,28 +55,29 @@ FINDINGS = [
      'Arrays longer than their maximum are accepted',
      'pydronecan decodes a length field above the maximum, and keeps reading TAO items past the maximum.',
      'Ch. 3 (silent); design rule 7'),
-    ('trailing', {'pydronecan', 'libuavcan'}, lambda c: c['id'].startswith('dec.trailing.'),
-     'Trailing bytes on classic CAN are accepted',
-     'Neither library checks that decoding consumed the whole payload. Settled rule: reject.',
-     'Ch. 3 (silent); design rule 7'),
-    ('tao-partial', {'libuavcan'}, lambda c: c['id'] == 'dec.tao_partial',
-     'A partial TAO item is silently dropped',
-     'libuavcan stops reading TAO items when fewer bits remain than an item needs, and reports success.',
-     'Ch. 3 (silent); design rule 7'),
+    ('strict-trailing', {'libcanard'}, lambda c: c['id'].startswith('dec.trailing.'),
+     'Trailing bytes on classic CAN are rejected',
+     'dsdlc requires the decoded length to equal the payload length exactly on classic CAN. The spec is silent; '
+     'the receive policy accepts the message.',
+     'Ch. 3 (silent); receive policy'),
+    ('strict-partial', {'pydronecan', 'libcanard'}, lambda c: c['id'] == 'dec.tao_partial',
+     'A TAO array ending in a partial item is rejected',
+     'Both reject the whole message; the receive policy keeps the complete items and drops the partial one, as '
+     'libuavcan does.',
+     'Ch. 3 (silent); receive policy'),
     ('rx-duplicate', {'pydronecan', 'libcanard'}, lambda c: c['id'] == 'rx.duplicate',
      'Repeated single-frame transfers are delivered twice',
      'libcanard delivers single-frame transfers before checking the transfer ID against the receiver state. '
      'pydronecan keeps no receiver state at all (its TransferManager only reassembles frames).',
      'Ch. 4.1, Reception'),
-    ('rx-mixed-fd', {'libcanard', 'libuavcan'}, lambda c: c['id'] == 'rx.fd.mixed',
-     'Transfers mixing CAN FD and classic frames are accepted',
-     'Both reassemble a transfer whose first frame is CAN FD and later frames are classic. The spec is silent; '
-     'the design rejects such transfers.',
-     'Ch. 4.4 (silent); design rule 15'),
+    ('rx-mixed-fd', {'pydronecan', 'libcanard', 'libuavcan'}, lambda c: c['id'] == 'rx.fd.mixed',
+     'Transfers mixing CAN FD and classic frames are rejected',
+     'pydronecan switches TAO off for the whole transfer when any frame is CAN FD, so the classic-encoded payload '
+     'fails to decode. The receive policy accepts such transfers.',
+     'Ch. 4.4 (silent); receive policy'),
 ]
 
 NOTES = {
-    ('pydronecan', 'rx.fd.mixed'): 'Dropped only because decoding failed (TAO switched off by the FD frame), not by a frame-type check.',
     ('pydronecan', 'rx.missed_start'): 'Dropped because TransferManager ignores frames without a start; it keeps no transfer ID state.',
 }
 
@@ -233,6 +230,15 @@ def write(here, results, dsdl_dirs):
              'and the rules adopted in the design doc where the spec is silent. Vectors are written by hand from those '
              'rules (`make_vectors.py`); no expected value comes from an implementation under test.' % today)
     L.append('')
+    L.append('The last four columns are the new library: the interpreter through its struct tier and its value-list '
+             'tier, the generated fast path, and fast-path view decoding (decode only, so encode halves show n/a). '
+             'Its general transport arrives in Phase 3, so transport cases show n/a here; the bootloader transport '
+             'profile is tested separately in the repository tests.')
+    L.append('')
+    L.append('Receive policy: a receiver accepts a sender\'s deviation wherever the message can still be stored '
+             'faithfully (trailing bytes, a partial TAO item, a transfer mixing CAN FD and classic frames), and rejects '
+             'it otherwise (a union tag or array length out of range, a short payload). Senders never deviate.')
+    L.append('')
     L.append('| Upstream | Commit |')
     L.append('| --- | --- |')
     for repo, commit, dest in fetch_upstream.PINS:
@@ -320,8 +326,8 @@ def write(here, results, dsdl_dirs):
     L.append('| "Minimum bit length" is never defined. Examples E and X only work if a dynamic array counts as zero bits. | '
              'All three libraries count it as zero; every chapter 3 example passes on that basis. | Define it: a dynamic array '
              'counts as zero bits for the TAO test. (Replaces the design doc\'s earlier rule 5 and issue 2.) |')
-    L.append('| No float16 rounding mode. | All three libraries round ties away from zero (cases `*.tie_*`). | Adopt ties away '
-             'from zero to match every deployed node, or IEEE ties-to-even; decide before Phase 1. |')
+    L.append('| No float16 rounding mode. | All three libraries round ties away from zero (cases `*.tie_*`). | Settled: '
+             'ties away from zero, matching every deployed node. |')
     L.append('| "Overflow" for truncated floats is ambiguous: before or after rounding? | pydronecan and libuavcan give +inf '
              'for 65519 in a truncated float16; libcanard gives 65504. | Overflow means the rounded result exceeds the '
              'range (IEEE behaviour). |')

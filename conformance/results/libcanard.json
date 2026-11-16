@@ -216,9 +216,25 @@
     "status": "ok"
    }
   },
-  "cast.sat_f16.subnormal_tie_two": {
+  "cast.sat_f16.subnormal_tie_1": {
    "decode": {
-    "id": "cast.sat_f16.subnormal_tie_two",
+    "id": "cast.sat_f16.subnormal_tie_1",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 5.960464477539063e-08
+    }
+   },
+   "encode": {
+    "bytes": "0100",
+    "id": "cast.sat_f16.subnormal_tie_1",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.sat_f16.subnormal_tie_2": {
+   "decode": {
+    "id": "cast.sat_f16.subnormal_tie_2",
     "op": "decode",
     "status": "ok",
     "value": {
@@ -227,23 +243,7 @@
    },
    "encode": {
     "bytes": "0200",
-    "id": "cast.sat_f16.subnormal_tie_two",
-    "op": "encode",
-    "status": "ok"
-   }
-  },
-  "cast.sat_f16.subnormal_tie_zero": {
-   "decode": {
-    "id": "cast.sat_f16.subnormal_tie_zero",
-    "op": "decode",
-    "status": "ok",
-    "value": {
-     "v": 0
-    }
-   },
-   "encode": {
-    "bytes": "0100",
-    "id": "cast.sat_f16.subnormal_tie_zero",
+    "id": "cast.sat_f16.subnormal_tie_2",
     "op": "encode",
     "status": "ok"
    }
@@ -264,25 +264,25 @@
     "status": "ok"
    }
   },
-  "cast.sat_f16.tie_even_down": {
+  "cast.sat_f16.tie_1": {
    "decode": {
-    "id": "cast.sat_f16.tie_even_down",
+    "id": "cast.sat_f16.tie_1",
     "op": "decode",
     "status": "ok",
     "value": {
-     "v": 1
+     "v": 1.0009765625
     }
    },
    "encode": {
     "bytes": "013C",
-    "id": "cast.sat_f16.tie_even_down",
+    "id": "cast.sat_f16.tie_1",
     "op": "encode",
     "status": "ok"
    }
   },
-  "cast.sat_f16.tie_even_up": {
+  "cast.sat_f16.tie_2": {
    "decode": {
-    "id": "cast.sat_f16.tie_even_up",
+    "id": "cast.sat_f16.tie_2",
     "op": "decode",
     "status": "ok",
     "value": {
@@ -291,7 +291,7 @@
    },
    "encode": {
     "bytes": "023C",
-    "id": "cast.sat_f16.tie_even_up",
+    "id": "cast.sat_f16.tie_2",
     "op": "encode",
     "status": "ok"
    }
@@ -912,9 +912,25 @@
     "status": "ok"
    }
   },
-  "cast.trunc_f16.subnormal_tie_two": {
+  "cast.trunc_f16.subnormal_tie_1": {
    "decode": {
-    "id": "cast.trunc_f16.subnormal_tie_two",
+    "id": "cast.trunc_f16.subnormal_tie_1",
+    "op": "decode",
+    "status": "ok",
+    "value": {
+     "v": 5.960464477539063e-08
+    }
+   },
+   "encode": {
+    "bytes": "0100",
+    "id": "cast.trunc_f16.subnormal_tie_1",
+    "op": "encode",
+    "status": "ok"
+   }
+  },
+  "cast.trunc_f16.subnormal_tie_2": {
+   "decode": {
+    "id": "cast.trunc_f16.subnormal_tie_2",
     "op": "decode",
     "status": "ok",
     "value": {
@@ -923,23 +939,7 @@
    },
    "encode": {
     "bytes": "0200",
-    "id": "cast.trunc_f16.subnormal_tie_two",
-    "op": "encode",
-    "status": "ok"
-   }
-  },
-  "cast.trunc_f16.subnormal_tie_zero": {
-   "decode": {
-    "id": "cast.trunc_f16.subnormal_tie_zero",
-    "op": "decode",
-    "status": "ok",
-    "value": {
-     "v": 0
-    }
-   },
-   "encode": {
-    "bytes": "0100",
-    "id": "cast.trunc_f16.subnormal_tie_zero",
+    "id": "cast.trunc_f16.subnormal_tie_2",
     "op": "encode",
     "status": "ok"
    }
@@ -960,25 +960,25 @@
     "status": "ok"
    }
   },
-  "cast.trunc_f16.tie_even_down": {
+  "cast.trunc_f16.tie_1": {
    "decode": {
-    "id": "cast.trunc_f16.tie_even_down",
+    "id": "cast.trunc_f16.tie_1",
     "op": "decode",
     "status": "ok",
     "value": {
-     "v": 1
+     "v": 1.0009765625
     }
    },
    "encode": {
     "bytes": "013C",
-    "id": "cast.trunc_f16.tie_even_down",
+    "id": "cast.trunc_f16.tie_1",
     "op": "encode",
     "status": "ok"
    }
   },
-  "cast.trunc_f16.tie_even_up": {
+  "cast.trunc_f16.tie_2": {
    "decode": {
-    "id": "cast.trunc_f16.tie_even_up",
+    "id": "cast.trunc_f16.tie_2",
     "op": "decode",
     "status": "ok",
     "value": {
@@ -987,7 +987,7 @@
    },
    "encode": {
     "bytes": "023C",
-    "id": "cast.trunc_f16.tie_even_up",
+    "id": "cast.trunc_f16.tie_2",
     "op": "encode",
     "status": "ok"
    }

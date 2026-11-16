@@ -2,6 +2,10 @@
 
 Generated 2026-11-16 by `conformance/run.py`. It measures pydronecan, libcanard with dronecan_dsdlc output, and libuavcan against the [DroneCAN specification](https://dronecan.github.io/Specification/1._Introduction/) and the rules adopted in the design doc where the spec is silent. Vectors are written by hand from those rules (`make_vectors.py`); no expected value comes from an implementation under test.
 
+The last four columns are the new library: the interpreter through its struct tier and its value-list tier, the generated fast path, and fast-path view decoding (decode only, so encode halves show n/a). Its general transport arrives in Phase 3, so transport cases show n/a here; the bootloader transport profile is tested separately in the repository tests.
+
+Receive policy: a receiver accepts a sender's deviation wherever the message can still be stored faithfully (trailing bytes, a partial TAO item, a transfer mixing CAN FD and classic frames), and rejects it otherwise (a union tag or array length out of range, a short payload). Senders never deviate.
+
 | Upstream | Commit |
 | --- | --- |
 | [dronecan/DSDL](https://github.com/dronecan/DSDL/tree/b4653c7abc3c47cb31b16efa24ea755232774756) | `b4653c7abc3c` |
@@ -13,17 +17,17 @@ Generated 2026-11-16 by `conformance/run.py`. It measures pydronecan, libcanard 
 
 ## Summary
 
-| Area | Cases | pydronecan | libcanard + dsdlc | libuavcan |
-| --- | --- | --- | --- | --- |
-| Spec chapter 3 examples | 24 | 24 pass, 0 fail | 23 pass, 1 fail | 24 pass, 0 fail |
-| TAO beyond the examples | 14 | 14 pass, 0 fail | 13 pass, 1 fail | 14 pass, 0 fail |
-| Integer cast modes | 33 | 33 pass, 0 fail | 22 pass, 11 fail | 33 pass, 0 fail |
-| float16 conversion | 32 | 25 pass, 7 fail | 25 pass, 7 fail | 27 pass, 5 fail |
-| float32 / float64 | 11 | 10 pass, 1 fail | 11 pass, 0 fail | 11 pass, 0 fail |
-| Decode rules | 13 | 9 pass, 4 fail | 13 pass, 0 fail | 10 pass, 3 fail |
-| Transmission | 9 | 9 pass, 0 fail | 9 pass, 0 fail | 9 pass, 0 fail |
-| Reception | 16 | 15 pass, 1 fail | 14 pass, 2 fail | 15 pass, 1 fail |
-| Data type signatures | 179 | 177 of 177 match, 2 not loaded | 179 of 179 match | 179 of 179 match |
+| Area | Cases | pydronecan | libcanard + dsdlc | libuavcan | sfwa-dronecan structs | sfwa-dronecan values | sfwa-dronecan fast path | sfwa-dronecan views |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Spec chapter 3 examples | 24 | 24 pass, 0 fail | 23 pass, 1 fail | 24 pass, 0 fail | 24 pass, 0 fail | 24 pass, 0 fail | 24 pass, 0 fail | 24 pass, 0 fail |
+| TAO beyond the examples | 14 | 14 pass, 0 fail | 13 pass, 1 fail | 14 pass, 0 fail | 14 pass, 0 fail | 14 pass, 0 fail | 14 pass, 0 fail | 14 pass, 0 fail |
+| Integer cast modes | 33 | 33 pass, 0 fail | 22 pass, 11 fail | 33 pass, 0 fail | 33 pass, 0 fail | 33 pass, 0 fail | 33 pass, 0 fail | 33 pass, 0 fail |
+| float16 conversion | 32 | 29 pass, 3 fail | 29 pass, 3 fail | 31 pass, 1 fail | 32 pass, 0 fail | 32 pass, 0 fail | 32 pass, 0 fail | 30 pass, 0 fail, 2 n/a |
+| float32 / float64 | 11 | 10 pass, 1 fail | 11 pass, 0 fail | 11 pass, 0 fail | 11 pass, 0 fail | 11 pass, 0 fail | 11 pass, 0 fail | 11 pass, 0 fail |
+| Decode rules | 13 | 10 pass, 3 fail | 10 pass, 3 fail | 13 pass, 0 fail | 13 pass, 0 fail | 13 pass, 0 fail | 13 pass, 0 fail | 13 pass, 0 fail |
+| Transmission | 9 | 9 pass, 0 fail | 9 pass, 0 fail | 9 pass, 0 fail | 0 pass, 0 fail, 9 n/a | 0 pass, 0 fail, 9 n/a | 0 pass, 0 fail, 9 n/a | 0 pass, 0 fail, 9 n/a |
+| Reception | 16 | 14 pass, 2 fail | 15 pass, 1 fail | 16 pass, 0 fail | 0 pass, 0 fail, 16 n/a | 0 pass, 0 fail, 16 n/a | 0 pass, 0 fail, 16 n/a | 0 pass, 0 fail, 16 n/a |
+| Data type signatures | 179 | 177 of 177 match, 2 not loaded | 179 of 179 match | 179 of 179 match | 179 of 179 match | 179 of 179 match | 179 of 179 match | 179 of 179 match |
 
 For 7 cases in libcanard and 7 in libuavcan the input cannot be stored in the native field type (for example -1 in a `uint8_t`, or 1e39 in a `float`), so only the decode half runs and counts.
 
@@ -36,14 +40,13 @@ Each failing case is assigned to a root cause below. A root cause lists only the
 | Saturated integers are masked, not clamped | Ch. 3, Cast mode | libcanard + dsdlc | 11 |
 | Saturated float16 overflows to infinity | Ch. 3, Cast mode | libcanard + dsdlc | 3 |
 | Saturated floats clamp infinity | Ch. 3, Cast mode | pydronecan | 3 |
-| float16 ties round away from zero | Ch. 3, Primitive types (unspecified) | pydronecan, libcanard + dsdlc, libuavcan | 4 |
 | Truncated float16 overflows before rounding | Ch. 3, Cast mode (ambiguous) | pydronecan, libuavcan | 1 |
 | No TAO for the last element of an array of structures | Ch. 3, Dynamic arrays (example X) | libcanard + dsdlc | 2 |
 | Arrays longer than their maximum are accepted | Ch. 3 (silent); design rule 7 | pydronecan | 2 |
-| Trailing bytes on classic CAN are accepted | Ch. 3 (silent); design rule 7 | pydronecan, libuavcan | 2 |
-| A partial TAO item is silently dropped | Ch. 3 (silent); design rule 7 | libuavcan | 1 |
+| Trailing bytes on classic CAN are rejected | Ch. 3 (silent); receive policy | libcanard + dsdlc | 2 |
+| A TAO array ending in a partial item is rejected | Ch. 3 (silent); receive policy | pydronecan, libcanard + dsdlc | 1 |
 | Repeated single-frame transfers are delivered twice | Ch. 4.1, Reception | pydronecan, libcanard + dsdlc | 1 |
-| Transfers mixing CAN FD and classic frames are accepted | Ch. 4.4 (silent); design rule 15 | libcanard + dsdlc, libuavcan | 1 |
+| Transfers mixing CAN FD and classic frames are rejected | Ch. 4.4 (silent); receive policy | pydronecan | 1 |
 
 **Saturated integers are masked, not clamped.** dsdlc never reads the cast mode; `canardEncodeScalar` keeps the low bits, so 200 in a saturated `uint7` encodes as 72 and 32767 in a saturated `int13` as -1.
 
@@ -56,12 +59,6 @@ Each failing case is assigned to a root cause below. A root cause lists only the
 **Saturated floats clamp infinity.** `transport.cast()` clamps any value above the range, including ±inf, to ±max. The spec says infinity is preserved.
 
 - pydronecan: `cast.sat_f16.inf`, `cast.sat_f16.neg_inf`, `cast.sat_f32.inf`
-
-**float16 ties round away from zero.** All three round a value exactly halfway between two float16 values away from zero (1 + 2^-11 encodes as 0x3C01, 2^-25 as 0x0001); the suite expects round-to-nearest-even. The spec names no rounding mode, so this is a spec gap rather than a defect, and the three libraries agree.
-
-- pydronecan: `cast.sat_f16.tie_even_down`, `cast.trunc_f16.tie_even_down`, `cast.sat_f16.subnormal_tie_zero`, `cast.trunc_f16.subnormal_tie_zero`
-- libcanard + dsdlc: `cast.sat_f16.tie_even_down`, `cast.trunc_f16.tie_even_down`, `cast.sat_f16.subnormal_tie_zero`, `cast.trunc_f16.subnormal_tie_zero`
-- libuavcan: `cast.sat_f16.tie_even_down`, `cast.trunc_f16.tie_even_down`, `cast.sat_f16.subnormal_tie_zero`, `cast.trunc_f16.subnormal_tie_zero`
 
 **Truncated float16 overflows before rounding.** Values above 65504 become infinity even when they round down to 65504 (65519 encodes as +inf). The spec says only that "overflow during downcasting" gives infinity.
 
@@ -76,31 +73,30 @@ Each failing case is assigned to a root cause below. A root cause lists only the
 
 - pydronecan: `dec.array_len`, `dec.tao_over_max`
 
-**Trailing bytes on classic CAN are accepted.** Neither library checks that decoding consumed the whole payload. Settled rule: reject.
+**Trailing bytes on classic CAN are rejected.** dsdlc requires the decoded length to equal the payload length exactly on classic CAN. The spec is silent; the receive policy accepts the message.
 
-- pydronecan: `dec.trailing.bit_order`, `dec.trailing.padded`
-- libuavcan: `dec.trailing.bit_order`, `dec.trailing.padded`
+- libcanard + dsdlc: `dec.trailing.bit_order`, `dec.trailing.padded`
 
-**A partial TAO item is silently dropped.** libuavcan stops reading TAO items when fewer bits remain than an item needs, and reports success.
+**A TAO array ending in a partial item is rejected.** Both reject the whole message; the receive policy keeps the complete items and drops the partial one, as libuavcan does.
 
-- libuavcan: `dec.tao_partial`
+- pydronecan: `dec.tao_partial`
+- libcanard + dsdlc: `dec.tao_partial`
 
 **Repeated single-frame transfers are delivered twice.** libcanard delivers single-frame transfers before checking the transfer ID against the receiver state. pydronecan keeps no receiver state at all (its TransferManager only reassembles frames).
 
 - pydronecan: `rx.duplicate`
 - libcanard + dsdlc: `rx.duplicate`
 
-**Transfers mixing CAN FD and classic frames are accepted.** Both reassemble a transfer whose first frame is CAN FD and later frames are classic. The spec is silent; the design rejects such transfers.
+**Transfers mixing CAN FD and classic frames are rejected.** pydronecan switches TAO off for the whole transfer when any frame is CAN FD, so the classic-encoded payload fails to decode. The receive policy accepts such transfers.
 
-- libcanard + dsdlc: `rx.fd.mixed`
-- libuavcan: `rx.fd.mixed`
+- pydronecan: `rx.fd.mixed`
 
 ## Spec issues the suite exposed
 
 | Issue | Evidence | Proposed rule |
 | --- | --- | --- |
 | "Minimum bit length" is never defined. Examples E and X only work if a dynamic array counts as zero bits. | All three libraries count it as zero; every chapter 3 example passes on that basis. | Define it: a dynamic array counts as zero bits for the TAO test. (Replaces the design doc's earlier rule 5 and issue 2.) |
-| No float16 rounding mode. | All three libraries round ties away from zero (cases `*.tie_*`). | Adopt ties away from zero to match every deployed node, or IEEE ties-to-even; decide before Phase 1. |
+| No float16 rounding mode. | All three libraries round ties away from zero (cases `*.tie_*`). | Settled: ties away from zero, matching every deployed node. |
 | "Overflow" for truncated floats is ambiguous: before or after rounding? | pydronecan and libuavcan give +inf for 65519 in a truncated float16; libcanard gives 65504. | Overflow means the rounded result exceeds the range (IEEE behaviour). |
 | `OVERRIDE_SIGNATURE` is not in the spec, but 27 types in the DSDL repository use it. | Their published signature differs from the one their definition produces; all three libraries honour the directive. | Document the directive in chapter 3, or fix the vendor definitions. |
 
@@ -120,163 +116,167 @@ Every library's compiled-in data type signature was compared with an independent
 - pydronecan: 177 checked, 0 mismatches. Not loaded: `mppt.OutputEnable`, `mppt.Stream` (pydronecan's default `load_dsdl` skips the `mppt` namespace).
 - libcanard + dsdlc: 179 checked, 0 mismatches.
 - libuavcan: 179 checked, 0 mismatches.
+- sfwa-dronecan structs: 179 checked, 0 mismatches.
+- sfwa-dronecan values: 179 checked, 0 mismatches.
+- sfwa-dronecan fast path: 179 checked, 0 mismatches.
+- sfwa-dronecan views: 179 checked, 0 mismatches.
 
 ## All cases
 
-| Case | Rule | pydronecan | libcanard + dsdlc | libuavcan |
-| --- | --- | --- | --- | --- |
-| `spec.bit_order` | Scalar bit layout (chapter 3 figure) | pass | pass | pass |
-| `spec.union` | Union encoding (chapter 3 example: 01000001 11000000) | pass | pass | pass |
-| `spec.union.a` | Union encoding | pass | pass | pass |
-| `spec.union.c` | Union encoding | pass | pass | pass |
-| `spec.A.classic` | TAO rule 3 (example A); CAN FD disables TAO | pass | pass | pass |
-| `spec.A.fd` | TAO rule 3 (example A); CAN FD disables TAO | pass | pass | pass |
-| `spec.A.empty.classic` | TAO rule 3 with zero items | pass | pass | pass |
-| `spec.A.empty.fd` | TAO rule 3 with zero items | pass | pass | pass |
-| `spec.B.classic` | Example B: items under 8 bits keep the length field | pass | pass | pass |
-| `spec.B.fd` | Example B: items under 8 bits keep the length field | pass | pass | pass |
-| `spec.C.classic` | Example C: array not last keeps the length field | pass | pass | pass |
-| `spec.C.fd` | Example C: array not last keeps the length field | pass | pass | pass |
-| `spec.D.classic` | Example D: bool items keep the length field | pass | pass | pass |
-| `spec.D.fd` | Example D: bool items keep the length field | pass | pass | pass |
-| `spec.E.classic` | Example E: root.D counts as zero bits, so no TAO | pass | pass | pass |
-| `spec.E.fd` | Example E: root.D counts as zero bits, so no TAO | pass | pass | pass |
-| `spec.Z.classic` | Example Z: outer array TAO, inner arrays keep length fields | pass | pass | pass |
-| `spec.Z.fd` | Example Z: outer array TAO, inner arrays keep length fields | pass | pass | pass |
-| `spec.Y.classic` | Example Y: no TAO anywhere | pass | pass | pass |
-| `spec.Y.fd` | Example Y: no TAO anywhere | pass | pass | pass |
-| `spec.Q.classic` | Example Q: float64 tail array | pass | pass | pass |
-| `spec.Q.fd` | Example Q: float64 tail array | pass | pass | pass |
-| `spec.X.classic` | Example X / TAO rule 4: last item of a length-prefixed array gets TAO | pass | **FAIL** | pass |
-| `spec.X.fd` | Example X / TAO rule 4: last item of a length-prefixed array gets TAO | pass | pass | pass |
-| `tao.static_tail.classic` | TAO rule 2: last element of a static array gets TAO | pass | **FAIL** | pass |
-| `tao.static_tail.fd` | TAO rule 2: last element of a static array gets TAO | pass | pass | pass |
-| `tao.nested_tail.classic` | TAO rule 1: last field that is a structure passes TAO in | pass | pass | pass |
-| `tao.nested_tail.fd` | TAO rule 1: last field that is a structure passes TAO in | pass | pass | pass |
-| `tao.union_tail.classic` | TAO rule 1: union passes TAO to its selected field (spec issue 4) | pass | pass | pass |
-| `tao.union_tail.fd` | TAO rule 1: union passes TAO to its selected field (spec issue 4) | pass | pass | pass |
-| `tao.union_scalar.classic` | Union scalar member | pass | pass | pass |
-| `tao.union_scalar.fd` | Union scalar member | pass | pass | pass |
-| `tao.u16.classic` | TAO rule 3 with 16-bit items | pass | pass | pass |
-| `tao.u16.fd` | TAO rule 3 with 16-bit items | pass | pass | pass |
-| `tao.service_request.classic` | TAO in a service request | pass | pass | pass |
-| `tao.service_request.fd` | TAO in a service request | pass | pass | pass |
-| `tao.service_response.classic` | TAO in a union service response | pass | pass | pass |
-| `tao.service_response.fd` | TAO in a union service response | pass | pass | pass |
-| `cast.sat_u7.max` | Cast mode | pass | pass | pass |
-| `cast.sat_u7.max_plus_1` | Cast mode | pass | **FAIL** | pass |
-| `cast.sat_u7.200` | Cast mode | pass | **FAIL** | pass |
-| `cast.sat_u7.255` | Cast mode | pass | pass | pass |
-| `cast.sat_u7.neg` | Cast mode | pass | pass | pass |
-| `cast.sat_u7.zero` | Cast mode | pass | pass | pass |
-| `cast.trunc_u7.max` | Cast mode | pass | pass | pass |
-| `cast.trunc_u7.max_plus_1` | Cast mode | pass | pass | pass |
-| `cast.trunc_u7.200` | Cast mode | pass | pass | pass |
-| `cast.trunc_u7.255` | Cast mode | pass | pass | pass |
-| `cast.sat_i5.max` | Cast mode | pass | pass | pass |
-| `cast.sat_i5.max_plus_1` | Cast mode | pass | **FAIL** | pass |
-| `cast.sat_i5.100` | Cast mode | pass | **FAIL** | pass |
-| `cast.sat_i5.min` | Cast mode | pass | pass | pass |
-| `cast.sat_i5.min_minus_1` | Cast mode | pass | **FAIL** | pass |
-| `cast.sat_i5.-128` | Cast mode | pass | **FAIL** | pass |
-| `cast.trunc_i5.max_plus_1` | Cast mode | pass | pass | pass |
-| `cast.trunc_i5.100` | Cast mode | pass | pass | pass |
-| `cast.trunc_i5.min_minus_1` | Cast mode | pass | pass | pass |
-| `cast.sat_u12.max` | Cast mode | pass | pass | pass |
-| `cast.sat_u12.max_plus_1` | Cast mode | pass | **FAIL** | pass |
-| `cast.sat_u12.65535` | Cast mode | pass | pass | pass |
-| `cast.sat_i13.max` | Cast mode | pass | pass | pass |
-| `cast.sat_i13.max_plus_1` | Cast mode | pass | **FAIL** | pass |
-| `cast.sat_i13.32767` | Cast mode | pass | **FAIL** | pass |
-| `cast.sat_i13.min` | Cast mode | pass | pass | pass |
-| `cast.sat_i13.min_minus_1` | Cast mode | pass | **FAIL** | pass |
-| `cast.sat_i13.-32768` | Cast mode | pass | **FAIL** | pass |
-| `cast.sat_u32.max` | Cast mode | pass | pass | pass |
-| `cast.sat_u32.max_plus_1` | Cast mode | pass | pass | pass |
-| `cast.bool.true` | Cast mode | pass | pass | pass |
-| `cast.bool.two` | Cast mode: bool (issue 5) | pass | pass | pass |
-| `cast.u64_i64` | Full-width 64-bit scalars | pass | pass | pass |
-| `cast.f64` | float64 | pass | pass | pass |
-| `cast.sat_f16.one` | Cast mode / float16 rounding (issue 6) | pass | pass | pass |
-| `cast.trunc_f16.one` | Cast mode / float16 rounding (issue 6) | pass | pass | pass |
-| `cast.sat_f16.max` | Cast mode / float16 rounding (issue 6) | pass | pass | pass |
-| `cast.trunc_f16.max` | Cast mode / float16 rounding (issue 6) | pass | pass | pass |
-| `cast.sat_f16.65519` | Cast mode / float16 rounding (issue 6) | pass | pass | pass |
-| `cast.trunc_f16.65519` | Cast mode / float16 rounding (issue 6) | **FAIL** | pass | **FAIL** |
-| `cast.sat_f16.65520` | Cast mode / float16 rounding (issue 6) | pass | **FAIL** | pass |
-| `cast.trunc_f16.65520` | Cast mode / float16 rounding (issue 6) | pass | pass | pass |
-| `cast.sat_f16.70000` | Cast mode / float16 rounding (issue 6) | pass | **FAIL** | pass |
-| `cast.trunc_f16.70000` | Cast mode / float16 rounding (issue 6) | pass | pass | pass |
-| `cast.sat_f16.neg70000` | Cast mode / float16 rounding (issue 6) | pass | **FAIL** | pass |
-| `cast.trunc_f16.neg70000` | Cast mode / float16 rounding (issue 6) | pass | pass | pass |
-| `cast.sat_f16.inf` | Cast mode / float16 rounding (issue 6) | **FAIL** | pass | pass |
-| `cast.trunc_f16.inf` | Cast mode / float16 rounding (issue 6) | pass | pass | pass |
-| `cast.sat_f16.neg_inf` | Cast mode / float16 rounding (issue 6) | **FAIL** | pass | pass |
-| `cast.trunc_f16.neg_inf` | Cast mode / float16 rounding (issue 6) | pass | pass | pass |
-| `cast.sat_f16.neg_zero` | Cast mode / float16 rounding (issue 6) | pass | pass | pass |
-| `cast.trunc_f16.neg_zero` | Cast mode / float16 rounding (issue 6) | pass | pass | pass |
-| `cast.sat_f16.tenth` | Cast mode / float16 rounding (issue 6) | pass | pass | pass |
-| `cast.trunc_f16.tenth` | Cast mode / float16 rounding (issue 6) | pass | pass | pass |
-| `cast.sat_f16.tie_even_down` | Cast mode / float16 rounding (issue 6) | **FAIL** | **FAIL** | **FAIL** |
-| `cast.trunc_f16.tie_even_down` | Cast mode / float16 rounding (issue 6) | **FAIL** | **FAIL** | **FAIL** |
-| `cast.sat_f16.tie_even_up` | Cast mode / float16 rounding (issue 6) | pass | pass | pass |
-| `cast.trunc_f16.tie_even_up` | Cast mode / float16 rounding (issue 6) | pass | pass | pass |
-| `cast.sat_f16.subnormal_min` | Cast mode / float16 rounding (issue 6) | pass | pass | pass |
-| `cast.trunc_f16.subnormal_min` | Cast mode / float16 rounding (issue 6) | pass | pass | pass |
-| `cast.sat_f16.subnormal_tie_zero` | Cast mode / float16 rounding (issue 6) | **FAIL** | **FAIL** | **FAIL** |
-| `cast.trunc_f16.subnormal_tie_zero` | Cast mode / float16 rounding (issue 6) | **FAIL** | **FAIL** | **FAIL** |
-| `cast.sat_f16.subnormal_tie_two` | Cast mode / float16 rounding (issue 6) | pass | pass | pass |
-| `cast.trunc_f16.subnormal_tie_two` | Cast mode / float16 rounding (issue 6) | pass | pass | pass |
-| `cast.sat_f16.nan` | NaN passes through (issue 5) | pass | pass | pass |
-| `cast.trunc_f16.nan` | NaN passes through | pass | pass | pass |
-| `cast.sat_f32.one` | Cast mode: float32 (issue 5) | pass | pass | pass |
-| `cast.trunc_f32.one` | Cast mode: float32 | pass | pass | pass |
-| `cast.sat_f32.tenth` | Cast mode: float32 (issue 5) | pass | pass | pass |
-| `cast.trunc_f32.tenth` | Cast mode: float32 | pass | pass | pass |
-| `cast.sat_f32.1e39` | Cast mode: float32 (issue 5) | pass | pass | pass |
-| `cast.trunc_f32.1e39` | Cast mode: float32 | pass | pass | pass |
-| `cast.sat_f32.neg1e39` | Cast mode: float32 (issue 5) | pass | pass | pass |
-| `cast.trunc_f32.neg1e39` | Cast mode: float32 | pass | pass | pass |
-| `cast.sat_f32.inf` | Cast mode: float32 (issue 5) | **FAIL** | pass | pass |
-| `cast.trunc_f32.inf` | Cast mode: float32 | pass | pass | pass |
-| `dec.short.bit_order` | Short payload is an error | pass | pass | pass |
-| `dec.short.f64` | Short payload is an error | pass | pass | pass |
-| `dec.union_tag` | Union tag >= N is an error | pass | pass | pass |
-| `dec.array_len` | Array length above maximum is an error | **FAIL** | pass | pass |
-| `dec.tao_over_max` | TAO array with more items than its maximum is an error | **FAIL** | pass | pass |
-| `dec.tao_partial` | TAO array ending in a partial item is an error | pass | pass | **FAIL** |
-| `dec.trailing.bit_order` | Trailing bytes on classic CAN are an error (settled) | **FAIL** | pass | **FAIL** |
-| `dec.trailing.padded` | Trailing bytes on classic CAN are an error (settled) | **FAIL** | pass | **FAIL** |
-| `dec.void_bits` | Void bits are ignored on decode | pass | pass | pass |
-| `dec.pad_bits` | Final padding bits are ignored on decode | pass | pass | pass |
-| `dec.fd_padding` | CAN FD: trailing DLC padding is ignored | pass | pass | pass |
-| `dec.fd_tail_array` | CAN FD: length field used, padding ignored | pass | pass | pass |
-| `dec.tao_exact` | TAO array filled to its maximum | pass | pass | pass |
-| `tx.single` | Single-frame message (4.1) | pass | pass | pass |
-| `tx.multi` | Multi-frame message: CRC, toggle, tail bytes (4.1) | pass | pass | pass |
-| `tx.multi_exact` | Multi-frame message filling its last frame (4.1) | pass | pass | pass |
-| `tx.request` | Service request CAN ID (4.1) | pass | pass | pass |
-| `tx.response` | Service response CAN ID (4.1) | pass | pass | pass |
-| `tx.anonymous` | Anonymous message: zero source, 2 DTID bits (4.1) | pass | pass | pass |
-| `tx.fd.small` | CAN FD frame up to 8 bytes, no padding (4.4) | pass | pass | pass |
-| `tx.fd.single` | CAN FD single frame with DLC padding (4.4, issue 15) | pass | pass | pass |
-| `tx.fd.multi` | CAN FD multi-frame, padding in CRC (4.4, issue 15) | pass | pass | pass |
-| `rx.single` | Single-frame message (4.1) | pass | pass | pass |
-| `rx.multi` | Multi-frame reassembly and CRC (4.1) | pass | pass | pass |
-| `rx.bad_crc` | Bad transfer CRC is dropped (4.1) | pass | pass | pass |
-| `rx.bad_toggle` | Wrong toggle bit drops the transfer (4.1) | pass | pass | pass |
-| `rx.missed_start` | Transfer without its first frame is dropped (4.1) | pass | pass | pass |
-| `rx.wrong_tid_mid` | Frame with another transfer ID breaks the transfer (4.1) | pass | pass | pass |
-| `rx.duplicate` | Repeated transfer ID within 2 s is dropped (4.1) | **FAIL** | **FAIL** | pass |
-| `rx.tid_wrap` | Transfer ID wraps from 31 to 0 (4.1) | pass | pass | pass |
-| `rx.tid_timeout` | Same transfer ID after the 2 s timeout is accepted (4.1) | pass | pass | pass |
-| `rx.anon_two_senders` | Anonymous transfers bypass receiver state (issue 13) | pass | pass | pass |
-| `rx.service_to_us` | Service request addressed to this node (4.1) | pass | pass | pass |
-| `rx.service_not_us` | Service request for another node is ignored (4.1) | pass | pass | pass |
-| `rx.interleaved` | Concurrent multi-frame transfers from two nodes (4.1) | pass | pass | pass |
-| `rx.fd.single` | CAN FD single frame with padding (4.4) | pass | pass | pass |
-| `rx.fd.multi` | CAN FD multi-frame, padding in CRC (4.4, issue 15) | pass | pass | pass |
-| `rx.fd.mixed` | Transfer mixing CAN FD and classic frames is dropped (issue 15) | pass | **FAIL** | **FAIL** |
+| Case | Rule | pydronecan | libcanard + dsdlc | libuavcan | sfwa-dronecan structs | sfwa-dronecan values | sfwa-dronecan fast path | sfwa-dronecan views |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `spec.bit_order` | Scalar bit layout (chapter 3 figure) | pass | pass | pass | pass | pass | pass | pass |
+| `spec.union` | Union encoding (chapter 3 example: 01000001 11000000) | pass | pass | pass | pass | pass | pass | pass |
+| `spec.union.a` | Union encoding | pass | pass | pass | pass | pass | pass | pass |
+| `spec.union.c` | Union encoding | pass | pass | pass | pass | pass | pass | pass |
+| `spec.A.classic` | TAO rule 3 (example A); CAN FD disables TAO | pass | pass | pass | pass | pass | pass | pass |
+| `spec.A.fd` | TAO rule 3 (example A); CAN FD disables TAO | pass | pass | pass | pass | pass | pass | pass |
+| `spec.A.empty.classic` | TAO rule 3 with zero items | pass | pass | pass | pass | pass | pass | pass |
+| `spec.A.empty.fd` | TAO rule 3 with zero items | pass | pass | pass | pass | pass | pass | pass |
+| `spec.B.classic` | Example B: items under 8 bits keep the length field | pass | pass | pass | pass | pass | pass | pass |
+| `spec.B.fd` | Example B: items under 8 bits keep the length field | pass | pass | pass | pass | pass | pass | pass |
+| `spec.C.classic` | Example C: array not last keeps the length field | pass | pass | pass | pass | pass | pass | pass |
+| `spec.C.fd` | Example C: array not last keeps the length field | pass | pass | pass | pass | pass | pass | pass |
+| `spec.D.classic` | Example D: bool items keep the length field | pass | pass | pass | pass | pass | pass | pass |
+| `spec.D.fd` | Example D: bool items keep the length field | pass | pass | pass | pass | pass | pass | pass |
+| `spec.E.classic` | Example E: root.D counts as zero bits, so no TAO | pass | pass | pass | pass | pass | pass | pass |
+| `spec.E.fd` | Example E: root.D counts as zero bits, so no TAO | pass | pass | pass | pass | pass | pass | pass |
+| `spec.Z.classic` | Example Z: outer array TAO, inner arrays keep length fields | pass | pass | pass | pass | pass | pass | pass |
+| `spec.Z.fd` | Example Z: outer array TAO, inner arrays keep length fields | pass | pass | pass | pass | pass | pass | pass |
+| `spec.Y.classic` | Example Y: no TAO anywhere | pass | pass | pass | pass | pass | pass | pass |
+| `spec.Y.fd` | Example Y: no TAO anywhere | pass | pass | pass | pass | pass | pass | pass |
+| `spec.Q.classic` | Example Q: float64 tail array | pass | pass | pass | pass | pass | pass | pass |
+| `spec.Q.fd` | Example Q: float64 tail array | pass | pass | pass | pass | pass | pass | pass |
+| `spec.X.classic` | Example X / TAO rule 4: last item of a length-prefixed array gets TAO | pass | **FAIL** | pass | pass | pass | pass | pass |
+| `spec.X.fd` | Example X / TAO rule 4: last item of a length-prefixed array gets TAO | pass | pass | pass | pass | pass | pass | pass |
+| `tao.static_tail.classic` | TAO rule 2: last element of a static array gets TAO | pass | **FAIL** | pass | pass | pass | pass | pass |
+| `tao.static_tail.fd` | TAO rule 2: last element of a static array gets TAO | pass | pass | pass | pass | pass | pass | pass |
+| `tao.nested_tail.classic` | TAO rule 1: last field that is a structure passes TAO in | pass | pass | pass | pass | pass | pass | pass |
+| `tao.nested_tail.fd` | TAO rule 1: last field that is a structure passes TAO in | pass | pass | pass | pass | pass | pass | pass |
+| `tao.union_tail.classic` | TAO rule 1: union passes TAO to its selected field (spec issue 4) | pass | pass | pass | pass | pass | pass | pass |
+| `tao.union_tail.fd` | TAO rule 1: union passes TAO to its selected field (spec issue 4) | pass | pass | pass | pass | pass | pass | pass |
+| `tao.union_scalar.classic` | Union scalar member | pass | pass | pass | pass | pass | pass | pass |
+| `tao.union_scalar.fd` | Union scalar member | pass | pass | pass | pass | pass | pass | pass |
+| `tao.u16.classic` | TAO rule 3 with 16-bit items | pass | pass | pass | pass | pass | pass | pass |
+| `tao.u16.fd` | TAO rule 3 with 16-bit items | pass | pass | pass | pass | pass | pass | pass |
+| `tao.service_request.classic` | TAO in a service request | pass | pass | pass | pass | pass | pass | pass |
+| `tao.service_request.fd` | TAO in a service request | pass | pass | pass | pass | pass | pass | pass |
+| `tao.service_response.classic` | TAO in a union service response | pass | pass | pass | pass | pass | pass | pass |
+| `tao.service_response.fd` | TAO in a union service response | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_u7.max` | Cast mode | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_u7.max_plus_1` | Cast mode | pass | **FAIL** | pass | pass | pass | pass | pass |
+| `cast.sat_u7.200` | Cast mode | pass | **FAIL** | pass | pass | pass | pass | pass |
+| `cast.sat_u7.255` | Cast mode | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_u7.neg` | Cast mode | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_u7.zero` | Cast mode | pass | pass | pass | pass | pass | pass | pass |
+| `cast.trunc_u7.max` | Cast mode | pass | pass | pass | pass | pass | pass | pass |
+| `cast.trunc_u7.max_plus_1` | Cast mode | pass | pass | pass | pass | pass | pass | pass |
+| `cast.trunc_u7.200` | Cast mode | pass | pass | pass | pass | pass | pass | pass |
+| `cast.trunc_u7.255` | Cast mode | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_i5.max` | Cast mode | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_i5.max_plus_1` | Cast mode | pass | **FAIL** | pass | pass | pass | pass | pass |
+| `cast.sat_i5.100` | Cast mode | pass | **FAIL** | pass | pass | pass | pass | pass |
+| `cast.sat_i5.min` | Cast mode | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_i5.min_minus_1` | Cast mode | pass | **FAIL** | pass | pass | pass | pass | pass |
+| `cast.sat_i5.-128` | Cast mode | pass | **FAIL** | pass | pass | pass | pass | pass |
+| `cast.trunc_i5.max_plus_1` | Cast mode | pass | pass | pass | pass | pass | pass | pass |
+| `cast.trunc_i5.100` | Cast mode | pass | pass | pass | pass | pass | pass | pass |
+| `cast.trunc_i5.min_minus_1` | Cast mode | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_u12.max` | Cast mode | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_u12.max_plus_1` | Cast mode | pass | **FAIL** | pass | pass | pass | pass | pass |
+| `cast.sat_u12.65535` | Cast mode | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_i13.max` | Cast mode | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_i13.max_plus_1` | Cast mode | pass | **FAIL** | pass | pass | pass | pass | pass |
+| `cast.sat_i13.32767` | Cast mode | pass | **FAIL** | pass | pass | pass | pass | pass |
+| `cast.sat_i13.min` | Cast mode | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_i13.min_minus_1` | Cast mode | pass | **FAIL** | pass | pass | pass | pass | pass |
+| `cast.sat_i13.-32768` | Cast mode | pass | **FAIL** | pass | pass | pass | pass | pass |
+| `cast.sat_u32.max` | Cast mode | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_u32.max_plus_1` | Cast mode | pass | pass | pass | pass | pass | pass | pass |
+| `cast.bool.true` | Cast mode | pass | pass | pass | pass | pass | pass | pass |
+| `cast.bool.two` | Cast mode: bool (issue 5) | pass | pass | pass | pass | pass | pass | pass |
+| `cast.u64_i64` | Full-width 64-bit scalars | pass | pass | pass | pass | pass | pass | pass |
+| `cast.f64` | float64 | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_f16.one` | Cast mode / float16 rounding: ties away from zero (settled) | pass | pass | pass | pass | pass | pass | pass |
+| `cast.trunc_f16.one` | Cast mode / float16 rounding: ties away from zero (settled) | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_f16.max` | Cast mode / float16 rounding: ties away from zero (settled) | pass | pass | pass | pass | pass | pass | pass |
+| `cast.trunc_f16.max` | Cast mode / float16 rounding: ties away from zero (settled) | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_f16.65519` | Cast mode / float16 rounding: ties away from zero (settled) | pass | pass | pass | pass | pass | pass | pass |
+| `cast.trunc_f16.65519` | Cast mode / float16 rounding: ties away from zero (settled) | **FAIL** | pass | **FAIL** | pass | pass | pass | pass |
+| `cast.sat_f16.65520` | Cast mode / float16 rounding: ties away from zero (settled) | pass | **FAIL** | pass | pass | pass | pass | pass |
+| `cast.trunc_f16.65520` | Cast mode / float16 rounding: ties away from zero (settled) | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_f16.70000` | Cast mode / float16 rounding: ties away from zero (settled) | pass | **FAIL** | pass | pass | pass | pass | pass |
+| `cast.trunc_f16.70000` | Cast mode / float16 rounding: ties away from zero (settled) | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_f16.neg70000` | Cast mode / float16 rounding: ties away from zero (settled) | pass | **FAIL** | pass | pass | pass | pass | pass |
+| `cast.trunc_f16.neg70000` | Cast mode / float16 rounding: ties away from zero (settled) | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_f16.inf` | Cast mode / float16 rounding: ties away from zero (settled) | **FAIL** | pass | pass | pass | pass | pass | pass |
+| `cast.trunc_f16.inf` | Cast mode / float16 rounding: ties away from zero (settled) | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_f16.neg_inf` | Cast mode / float16 rounding: ties away from zero (settled) | **FAIL** | pass | pass | pass | pass | pass | pass |
+| `cast.trunc_f16.neg_inf` | Cast mode / float16 rounding: ties away from zero (settled) | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_f16.neg_zero` | Cast mode / float16 rounding: ties away from zero (settled) | pass | pass | pass | pass | pass | pass | pass |
+| `cast.trunc_f16.neg_zero` | Cast mode / float16 rounding: ties away from zero (settled) | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_f16.tenth` | Cast mode / float16 rounding: ties away from zero (settled) | pass | pass | pass | pass | pass | pass | pass |
+| `cast.trunc_f16.tenth` | Cast mode / float16 rounding: ties away from zero (settled) | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_f16.tie_1` | Cast mode / float16 rounding: ties away from zero (settled) | pass | pass | pass | pass | pass | pass | pass |
+| `cast.trunc_f16.tie_1` | Cast mode / float16 rounding: ties away from zero (settled) | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_f16.tie_2` | Cast mode / float16 rounding: ties away from zero (settled) | pass | pass | pass | pass | pass | pass | pass |
+| `cast.trunc_f16.tie_2` | Cast mode / float16 rounding: ties away from zero (settled) | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_f16.subnormal_min` | Cast mode / float16 rounding: ties away from zero (settled) | pass | pass | pass | pass | pass | pass | pass |
+| `cast.trunc_f16.subnormal_min` | Cast mode / float16 rounding: ties away from zero (settled) | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_f16.subnormal_tie_1` | Cast mode / float16 rounding: ties away from zero (settled) | pass | pass | pass | pass | pass | pass | pass |
+| `cast.trunc_f16.subnormal_tie_1` | Cast mode / float16 rounding: ties away from zero (settled) | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_f16.subnormal_tie_2` | Cast mode / float16 rounding: ties away from zero (settled) | pass | pass | pass | pass | pass | pass | pass |
+| `cast.trunc_f16.subnormal_tie_2` | Cast mode / float16 rounding: ties away from zero (settled) | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_f16.nan` | NaN passes through (issue 5) | pass | pass | pass | pass | pass | pass | n/a |
+| `cast.trunc_f16.nan` | NaN passes through | pass | pass | pass | pass | pass | pass | n/a |
+| `cast.sat_f32.one` | Cast mode: float32 (issue 5) | pass | pass | pass | pass | pass | pass | pass |
+| `cast.trunc_f32.one` | Cast mode: float32 | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_f32.tenth` | Cast mode: float32 (issue 5) | pass | pass | pass | pass | pass | pass | pass |
+| `cast.trunc_f32.tenth` | Cast mode: float32 | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_f32.1e39` | Cast mode: float32 (issue 5) | pass | pass | pass | pass | pass | pass | pass |
+| `cast.trunc_f32.1e39` | Cast mode: float32 | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_f32.neg1e39` | Cast mode: float32 (issue 5) | pass | pass | pass | pass | pass | pass | pass |
+| `cast.trunc_f32.neg1e39` | Cast mode: float32 | pass | pass | pass | pass | pass | pass | pass |
+| `cast.sat_f32.inf` | Cast mode: float32 (issue 5) | **FAIL** | pass | pass | pass | pass | pass | pass |
+| `cast.trunc_f32.inf` | Cast mode: float32 | pass | pass | pass | pass | pass | pass | pass |
+| `dec.short.bit_order` | Short payload is an error | pass | pass | pass | pass | pass | pass | pass |
+| `dec.short.f64` | Short payload is an error | pass | pass | pass | pass | pass | pass | pass |
+| `dec.union_tag` | Union tag >= N is an error | pass | pass | pass | pass | pass | pass | pass |
+| `dec.array_len` | Array length above maximum is an error | **FAIL** | pass | pass | pass | pass | pass | pass |
+| `dec.tao_over_max` | TAO array with more items than its maximum is an error | **FAIL** | pass | pass | pass | pass | pass | pass |
+| `dec.tao_partial` | TAO array ending in a partial item: accepted, partial item dropped (receive policy) | **FAIL** | **FAIL** | pass | pass | pass | pass | pass |
+| `dec.trailing.bit_order` | Trailing bytes on classic CAN are accepted (receive policy) | pass | **FAIL** | pass | pass | pass | pass | pass |
+| `dec.trailing.padded` | Trailing bytes on classic CAN are accepted (receive policy) | pass | **FAIL** | pass | pass | pass | pass | pass |
+| `dec.void_bits` | Void bits are ignored on decode | pass | pass | pass | pass | pass | pass | pass |
+| `dec.pad_bits` | Final padding bits are ignored on decode | pass | pass | pass | pass | pass | pass | pass |
+| `dec.fd_padding` | CAN FD: trailing DLC padding is ignored | pass | pass | pass | pass | pass | pass | pass |
+| `dec.fd_tail_array` | CAN FD: length field used, padding ignored | pass | pass | pass | pass | pass | pass | pass |
+| `dec.tao_exact` | TAO array filled to its maximum | pass | pass | pass | pass | pass | pass | pass |
+| `tx.single` | Single-frame message (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
+| `tx.multi` | Multi-frame message: CRC, toggle, tail bytes (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
+| `tx.multi_exact` | Multi-frame message filling its last frame (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
+| `tx.request` | Service request CAN ID (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
+| `tx.response` | Service response CAN ID (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
+| `tx.anonymous` | Anonymous message: zero source, 2 DTID bits (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
+| `tx.fd.small` | CAN FD frame up to 8 bytes, no padding (4.4) | pass | pass | pass | n/a | n/a | n/a | n/a |
+| `tx.fd.single` | CAN FD single frame with DLC padding (4.4, issue 15) | pass | pass | pass | n/a | n/a | n/a | n/a |
+| `tx.fd.multi` | CAN FD multi-frame, padding in CRC (4.4, issue 15) | pass | pass | pass | n/a | n/a | n/a | n/a |
+| `rx.single` | Single-frame message (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
+| `rx.multi` | Multi-frame reassembly and CRC (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
+| `rx.bad_crc` | Bad transfer CRC is dropped (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
+| `rx.bad_toggle` | Wrong toggle bit drops the transfer (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
+| `rx.missed_start` | Transfer without its first frame is dropped (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
+| `rx.wrong_tid_mid` | Frame with another transfer ID breaks the transfer (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
+| `rx.duplicate` | Repeated transfer ID within 2 s is dropped (4.1) | **FAIL** | **FAIL** | pass | n/a | n/a | n/a | n/a |
+| `rx.tid_wrap` | Transfer ID wraps from 31 to 0 (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
+| `rx.tid_timeout` | Same transfer ID after the 2 s timeout is accepted (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
+| `rx.anon_two_senders` | Anonymous transfers bypass receiver state (issue 13) | pass | pass | pass | n/a | n/a | n/a | n/a |
+| `rx.service_to_us` | Service request addressed to this node (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
+| `rx.service_not_us` | Service request for another node is ignored (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
+| `rx.interleaved` | Concurrent multi-frame transfers from two nodes (4.1) | pass | pass | pass | n/a | n/a | n/a | n/a |
+| `rx.fd.single` | CAN FD single frame with padding (4.4) | pass | pass | pass | n/a | n/a | n/a | n/a |
+| `rx.fd.multi` | CAN FD multi-frame, padding in CRC (4.4, issue 15) | pass | pass | pass | n/a | n/a | n/a | n/a |
+| `rx.fd.mixed` | Transfer mixing CAN FD and classic frames is accepted (receive policy) | **FAIL** | pass | pass | n/a | n/a | n/a | n/a |
 
 ### Failure details
 
@@ -300,34 +300,19 @@ Every library's compiled-in data type signature was compared with an independent
 - `cast.sat_f16.neg70000`, libcanard + dsdlc: encoded 00FC, expected FFFB
 - `cast.sat_f16.inf`, pydronecan: encoded FF7B, expected 007C
 - `cast.sat_f16.neg_inf`, pydronecan: encoded FFFB, expected 00FC
-- `cast.sat_f16.tie_even_down`, pydronecan: encoded 013C, expected 003C
-- `cast.sat_f16.tie_even_down`, libcanard + dsdlc: encoded 013C, expected 003C
-- `cast.sat_f16.tie_even_down`, libuavcan: encoded 013C, expected 003C
-- `cast.trunc_f16.tie_even_down`, pydronecan: encoded 013C, expected 003C
-- `cast.trunc_f16.tie_even_down`, libcanard + dsdlc: encoded 013C, expected 003C
-- `cast.trunc_f16.tie_even_down`, libuavcan: encoded 013C, expected 003C
-- `cast.sat_f16.subnormal_tie_zero`, pydronecan: encoded 0100, expected 0000
-- `cast.sat_f16.subnormal_tie_zero`, libcanard + dsdlc: encoded 0100, expected 0000
-- `cast.sat_f16.subnormal_tie_zero`, libuavcan: encoded 0100, expected 0000
-- `cast.trunc_f16.subnormal_tie_zero`, pydronecan: encoded 0100, expected 0000
-- `cast.trunc_f16.subnormal_tie_zero`, libcanard + dsdlc: encoded 0100, expected 0000
-- `cast.trunc_f16.subnormal_tie_zero`, libuavcan: encoded 0100, expected 0000
 - `cast.sat_f32.inf`, pydronecan: encoded FFFF7F7F, expected 0000807F
 - `dec.array_len`, pydronecan: accepted, decoded {"foo": 1.0, "array": [0, 0, 0, 0, 0, 0, 0, 0, 0]}
 - `dec.tao_over_max`, pydronecan: accepted, decoded {"foo": 1, "array": [2, 2, 2, 2, 2, 2, 2, 2, 2]}
-- `dec.tao_partial`, libuavcan: accepted, decoded {"items": [4660]}
-- `dec.trailing.bit_order`, pydronecan: accepted, decoded {"a": 3802, "b": -1, "c": -5, "d": -1, "e": 8}
-- `dec.trailing.bit_order`, libuavcan: accepted, decoded {"a": 3802, "b": -1, "c": -5, "d": -1, "e": 8}
-- `dec.trailing.padded`, pydronecan: accepted, decoded {"a": 10}
-- `dec.trailing.padded`, libuavcan: accepted, decoded {"a": 10}
+- `dec.tao_partial`, pydronecan: rejected: ValueError: Not enough bits; need 16 but got 8
+- `dec.tao_partial`, libcanard + dsdlc: rejected: decode returned true
+- `dec.trailing.bit_order`, libcanard + dsdlc: rejected: decode returned true
+- `dec.trailing.padded`, libcanard + dsdlc: rejected: decode returned true
 - `rx.duplicate`, pydronecan: delivered 2 transfer(s) src 10 tid 3, src 10 tid 3, expected 1
 - `rx.duplicate`, libcanard + dsdlc: delivered 2 transfer(s) src 10 tid 3, src 10 tid 3, expected 1
-- `rx.fd.mixed`, libcanard + dsdlc: delivered 1 transfer(s) src 10 tid 1, expected 0
-- `rx.fd.mixed`, libuavcan: delivered 1 transfer(s) src 10 tid 1, expected 0
+- `rx.fd.mixed`, pydronecan: delivered 0 transfer(s) , expected 1
 
 ### Notes on passing cases
 
-- `rx.fd.mixed`, pydronecan: Dropped only because decoding failed (TAO switched off by the FD frame), not by a frame-type check.
 - `rx.missed_start`, pydronecan: Dropped because TransferManager ignores frames without a start; it keeps no transfer ID state.
 
 ## Method and limits

@@ -1,0 +1,292 @@
+/*
+ * sfwa-dronecan core API.  MIT licence.
+ *
+ * This header is copied verbatim into every generated dronecan.h.  It needs only
+ * <stdint.h>, <stdbool.h> and <stddef.h>.  The full profile also uses memcpy and memset;
+ * the bootloader profile uses no C library functions at all.
+ *
+ * The generated dronecan.h defines the DC_PROFILE_*, DC_FRAME_* and DC_FEATURE_* switches
+ * below from the configured message types before this header; the defaults here turn
+ * everything on.
+ */
+#ifndef DRONECAN_CORE_H
+#define DRONECAN_CORE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define DC_VERSION_MAJOR 0
+#define DC_VERSION_MINOR 2
+
+/* ---- Build switches ---------------------------------------------------------------------- */
+
+#ifndef DC_PROFILE_BOOTLOADER
+#define DC_PROFILE_BOOTLOADER 0      /* minimal transport, no interpreter, no C library */
+#endif
+#ifndef DC_FRAME_CLASSIC
+#define DC_FRAME_CLASSIC 1           /* classic CAN frames (TAO on) */
+#endif
+#ifndef DC_FRAME_FD
+#define DC_FRAME_FD 1                /* CAN FD frames (TAO off) */
+#endif
+#ifndef DC_FEATURE_INTERPRETER
+#define DC_FEATURE_INTERPRETER (!DC_PROFILE_BOOTLOADER)
+#endif
+#ifndef DC_FEATURE_VALUES
+#define DC_FEATURE_VALUES DC_FEATURE_INTERPRETER   /* value-list tier */
+#endif
+#ifndef DC_FEATURE_ENCODE
+#define DC_FEATURE_ENCODE 1
+#endif
+#ifndef DC_FEATURE_DECODE
+#define DC_FEATURE_DECODE 1
+#endif
+#ifndef DC_FEATURE_WIDE
+#define DC_FEATURE_WIDE 1            /* fields wider than 32 bits */
+#endif
+#ifndef DC_FEATURE_FLOAT16
+#define DC_FEATURE_FLOAT16 1
+#endif
+#ifndef DC_FEATURE_UNION
+#define DC_FEATURE_UNION 1
+#endif
+#ifndef DC_FEATURE_STRUCT_ARRAYS
+#define DC_FEATURE_STRUCT_ARRAYS 1   /* arrays whose items are structures */
+#endif
+#ifndef DC_FEATURE_TAO_OPEN
+#define DC_FEATURE_TAO_OPEN 1        /* decoding TAO arrays of structures */
+#endif
+
+/* Interpreter stack depth.  A schema deeper than this is rejected by dc_schema_check(). */
+#ifndef DC_MAX_DEPTH
+#define DC_MAX_DEPTH 16
+#endif
+
+/* Results.  Functions that produce a length return it (>= 0) or one of these (< 0). */
+#define DC_OK                 0
+#define DC_ERR_ARGUMENT     (-1)   /* bad argument, e.g. unknown type index */
+#define DC_ERR_SCHEMA       (-2)   /* schema blob is malformed or needs a feature this build left out */
+#define DC_ERR_SHORT        (-3)   /* payload ended before the message did */
+#define DC_ERR_UNION_TAG    (-4)   /* union tag out of range */
+#define DC_ERR_ARRAY_LENGTH (-5)   /* array length above its maximum */
+#define DC_ERR_BUFFER       (-6)   /* output buffer or value list too small */
+#define DC_ERR_VALUE        (-7)   /* value list does not match the type */
+#define DC_ERR_DEPTH        (-8)   /* nesting deeper than DC_MAX_DEPTH */
+#define DC_ERR_NO_LAYOUT    (-9)   /* struct tier used with a schema that has no layout */
+
+/* ---- Helpers shared by generated code ------------------------------------------------------ */
+
+#if DC_FEATURE_WIDE
+typedef uint64_t dc_raw_t;
+#else
+typedef uint32_t dc_raw_t;
+#endif
+
+/* Write or read n bits (1..64, or 1..32 without DC_FEATURE_WIDE) at a bit offset, using the
+ * chapter 3 scalar layout.  Writing clears each byte it enters, so output needs no clearing. */
+void dc_wr(uint8_t* buffer, int32_t bit, dc_raw_t value, unsigned n);
+dc_raw_t dc_rd(const uint8_t* buffer, int32_t bit, unsigned n);
+
+static inline int32_t dc_sext32(uint32_t v, unsigned n)
+{
+    const uint32_t m = 1U << (n - 1U);
+    return (int32_t)((v ^ m) - m);
+}
+static inline int64_t dc_sext64(uint64_t v, unsigned n)
+{
+    const uint64_t m = (uint64_t)1 << (n - 1U);
+    return (int64_t)((v ^ m) - m);
+}
+static inline uint32_t dc_f32_bits(float f) { union { float f; uint32_t u; } x; x.f = f; return x.u; }
+static inline float dc_f32_from_bits(uint32_t u) { union { float f; uint32_t u; } x; x.u = u; return x.f; }
+static inline uint64_t dc_f64_bits(double d) { union { double d; uint64_t u; } x; x.d = d; return x.u; }
+static inline double dc_f64_from_bits(uint64_t u) { union { double d; uint64_t u; } x; x.u = u; return x.d; }
+
+#if DC_PROFILE_BOOTLOADER
+/* Byte loops instead of the C library; the bootloader links no libc. */
+void dc_copy(void* dst, const void* src, size_t n);
+void dc_zero(void* dst, size_t n);
+#else
+#include <string.h>
+#define dc_copy(dst, src, n) memcpy((dst), (src), (n))
+#define dc_zero(dst, n) memset((dst), 0, (n))
+#endif
+
+#if DC_FEATURE_FLOAT16
+/* float16 conversions (round to nearest, ties away from zero; saturate or overflow to inf). */
+uint16_t dc_float_to_half(float value, bool saturate);
+float dc_half_to_float(uint16_t half);
+#endif
+
+/* Transfer CRC (CRC-16-CCITT-FALSE), resumable: start from a type's CRC seed. */
+uint16_t dc_crc16(uint16_t crc, const uint8_t* data, size_t n);
+
+#if DC_FEATURE_INTERPRETER
+typedef enum { DC_KIND_MESSAGE = 0, DC_KIND_SERVICE = 1 } dc_kind_t;
+typedef enum { DC_PART_MESSAGE = 0, DC_PART_REQUEST = 0, DC_PART_RESPONSE = 1 } dc_part_t;
+
+/* ---- Memory layout of generated structs (struct tier) ------------------------------------ */
+
+typedef struct {
+    uint32_t offset;       /* offsetof() of the field in its struct */
+    uint32_t data_offset;  /* dynamic arrays: offset of .data from the field start */
+    uint32_t stride;       /* arrays: sizeof one element */
+} dc_field_layout_t;
+
+typedef struct {
+    const dc_field_layout_t* fields;   /* one entry per schema field, voids included */
+    uint32_t size;                     /* sizeof the struct */
+    uint32_t tag_offset;               /* unions: offsetof(union_tag) */
+    uint8_t tag_size;                  /* unions: sizeof(union_tag) */
+} dc_part_layout_t;
+
+/* ---- Schema ------------------------------------------------------------------------------ */
+
+typedef struct {
+    const uint8_t* blob;                 /* schema blob, usable in place from flash */
+    uint32_t size;
+    const dc_part_layout_t* layout;      /* indexed by type * 2 + part; NULL if no struct tier */
+} dc_schema_t;
+
+/* Full structural check of an untrusted blob (bounds, indices, depth, content hash, and the
+ * features this build includes). */
+int dc_schema_check(const uint8_t* blob, size_t size);
+
+uint16_t dc_type_count(const dc_schema_t* s);
+/* Type index for (kind, data type ID), or DC_ERR_ARGUMENT if the schema has no such type. */
+int32_t dc_type_find(const dc_schema_t* s, dc_kind_t kind, uint16_t data_type_id);
+uint64_t dc_type_signature(const dc_schema_t* s, uint16_t type);
+/* Transfer CRC state after feeding the signature; a multi-frame transfer's CRC resumes from it. */
+uint16_t dc_type_crc_seed(const dc_schema_t* s, uint16_t type);
+/* Default data type ID, or -1 if the type has none. */
+int32_t dc_type_id(const dc_schema_t* s, uint16_t type);
+dc_kind_t dc_type_kind(const dc_schema_t* s, uint16_t type);
+/* Largest encoded size of one part in bytes (TAO off, which is never smaller than TAO on). */
+uint32_t dc_type_max_size(const dc_schema_t* s, uint16_t type, dc_part_t part);
+/* Full name, or NULL if the blob carries no names. */
+const char* dc_type_name(const dc_schema_t* s, uint16_t type);
+
+/* ---- Struct tier ------------------------------------------------------------------------- */
+
+/* Encode a generated struct.  `tao` is true on classic CAN and false on CAN FD.
+ * Returns the payload length in bytes, or a negative DC_ERR_*.  Never emits a spec violation:
+ * saturated fields are clamped, and over-long arrays or bad union tags are errors. */
+int32_t dc_encode(const dc_schema_t* s, uint16_t type, dc_part_t part, const void* msg,
+                  uint8_t* out, size_t capacity, bool tao);
+
+/* Decode into a generated struct.  Returns the number of payload bytes the message used
+ * (trailing bytes are accepted), or a negative DC_ERR_*.  A TAO array ending in a partial
+ * item keeps its complete items. */
+int32_t dc_decode(const dc_schema_t* s, uint16_t type, dc_part_t part, const uint8_t* in, size_t length,
+                  void* msg, bool tao);
+
+#if DC_FEATURE_VALUES
+/* ---- Reflective tier --------------------------------------------------------------------- */
+
+/* A message as a flat list of values in schema order: each primitive field gives one value,
+ * each dynamic array gives a DC_VALUE_COUNT followed by its items, each union gives a
+ * DC_VALUE_TAG followed by the selected field.  Void fields give nothing. */
+typedef enum {
+    DC_VALUE_BOOL = 1,
+    DC_VALUE_UINT = 2,
+    DC_VALUE_INT = 3,
+    DC_VALUE_FLOAT = 4,
+    DC_VALUE_COUNT = 5,
+    DC_VALUE_TAG = 6
+} dc_value_kind_t;
+
+typedef struct {
+    uint8_t kind;          /* dc_value_kind_t */
+    union {
+        uint64_t u;        /* BOOL, UINT, COUNT, TAG */
+        int64_t i;         /* INT */
+        double f;          /* FLOAT */
+    } v;
+} dc_value_t;
+
+/* Encode from a value list.  Integer values of either sign are accepted for integer fields
+ * and cast as the field's cast mode says. */
+int32_t dc_encode_values(const dc_schema_t* s, uint16_t type, dc_part_t part,
+                         const dc_value_t* values, size_t count,
+                         uint8_t* out, size_t capacity, bool tao);
+
+/* Decode to a value list.  Returns payload bytes used; *out_count receives the values written. */
+int32_t dc_decode_values(const dc_schema_t* s, uint16_t type, dc_part_t part,
+                         const uint8_t* in, size_t length,
+                         dc_value_t* values, size_t capacity, size_t* out_count, bool tao);
+#endif /* DC_FEATURE_VALUES */
+#endif /* DC_FEATURE_INTERPRETER */
+
+#if DC_PROFILE_BOOTLOADER
+/* ---- Bootloader transport -----------------------------------------------------------------
+ * One transfer reassembled at a time, frames handed straight to the driver, one frame
+ * format, a fixed accept list, 16-bit CRC seeds.  Not re-entrant. */
+
+#if DC_FRAME_FD
+#define DC_FRAME_MAX 64U
+#else
+#define DC_FRAME_MAX 8U
+#endif
+#ifndef DC_TINY_TIMEOUT_MS
+#define DC_TINY_TIMEOUT_MS 2000U     /* transfer ID timeout, chapter 4.1 */
+#endif
+
+enum { DC_TRANSFER_RESPONSE = 0, DC_TRANSFER_REQUEST = 1, DC_TRANSFER_MESSAGE = 2 };
+
+typedef struct {
+    uint32_t id;                     /* 29-bit extended CAN ID */
+    uint8_t len;                     /* data bytes, tail byte included */
+    uint8_t data[DC_FRAME_MAX];
+} dc_frame_t;
+
+/* One accepted (transfer kind, data type ID) pair; generated from the configured types. */
+typedef struct {
+    uint16_t data_type_id;
+    uint16_t crc_seed;
+    uint8_t transfer;                /* DC_TRANSFER_* */
+} dc_accept_t;
+
+extern const dc_accept_t dc_accept_table[];
+extern const uint8_t dc_accept_count;
+
+/* Provided by the application: transmit one frame (block until a mailbox is free). */
+void dc_frame_send(const dc_frame_t* frame);
+
+typedef struct {
+    uint8_t* buffer;                 /* multi-frame reassembly, at least DC_TINY_BUFFER_SIZE bytes */
+    uint16_t capacity;
+    uint8_t node_id;                 /* 0 while anonymous */
+    uint8_t active, toggle, tid;
+    uint16_t length, crc, expected;
+    uint32_t key, started;
+    uint32_t last_key, last_time;    /* last completed transfer, to drop repeats */
+    uint8_t last_tid, last_valid;
+} dc_tiny_t;
+
+typedef struct {
+    const uint8_t* payload;          /* frame data (single frame) or the reassembly buffer */
+    uint16_t length;                 /* may include CAN FD padding */
+    uint16_t data_type_id;
+    uint8_t transfer, source, transfer_id, priority;
+} dc_transfer_t;
+
+void dc_tiny_init(dc_tiny_t* t, uint8_t node_id, uint8_t* buffer, uint16_t capacity);
+/* Feed one received frame.  Returns true and fills *out when a transfer completes; a single-frame
+ * transfer's payload points into `frame`, so use it before the frame is overwritten. */
+bool dc_tiny_receive(dc_tiny_t* t, const dc_frame_t* frame, uint32_t now_ms, dc_transfer_t* out);
+/* Send a transfer as frames through dc_frame_send.  Anonymous when the node ID is 0. */
+void dc_tiny_send(const dc_tiny_t* t, uint8_t transfer, uint16_t data_type_id, uint16_t crc_seed,
+                  uint8_t destination, uint8_t priority, uint8_t transfer_id,
+                  const uint8_t* payload, uint16_t length);
+#endif /* DC_PROFILE_BOOTLOADER */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* DRONECAN_CORE_H */

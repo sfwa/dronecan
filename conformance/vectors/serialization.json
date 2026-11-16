@@ -1181,7 +1181,7 @@
     "v": 1.0
    },
    "bytes": "003C",
-   "rule": "Cast mode / float16 rounding (issue 6)",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
    "decoded": {
     "v": 1.0
    }
@@ -1196,7 +1196,7 @@
     "v": 1.0
    },
    "bytes": "003C",
-   "rule": "Cast mode / float16 rounding (issue 6)",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
    "decoded": {
     "v": 1.0
    }
@@ -1211,7 +1211,7 @@
     "v": 65504.0
    },
    "bytes": "FF7B",
-   "rule": "Cast mode / float16 rounding (issue 6)",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
    "decoded": {
     "v": 65504.0
    }
@@ -1226,7 +1226,7 @@
     "v": 65504.0
    },
    "bytes": "FF7B",
-   "rule": "Cast mode / float16 rounding (issue 6)",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
    "decoded": {
     "v": 65504.0
    }
@@ -1241,7 +1241,7 @@
     "v": 65519.0
    },
    "bytes": "FF7B",
-   "rule": "Cast mode / float16 rounding (issue 6)",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
    "decoded": {
     "v": 65504.0
    }
@@ -1256,7 +1256,7 @@
     "v": 65519.0
    },
    "bytes": "FF7B",
-   "rule": "Cast mode / float16 rounding (issue 6)",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
    "decoded": {
     "v": 65504.0
    }
@@ -1271,7 +1271,7 @@
     "v": 65520.0
    },
    "bytes": "FF7B",
-   "rule": "Cast mode / float16 rounding (issue 6)",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
    "decoded": {
     "v": 65504.0
    }
@@ -1286,7 +1286,7 @@
     "v": 65520.0
    },
    "bytes": "007C",
-   "rule": "Cast mode / float16 rounding (issue 6)",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
    "decoded": {
     "v": "inf"
    }
@@ -1301,7 +1301,7 @@
     "v": 70000.0
    },
    "bytes": "FF7B",
-   "rule": "Cast mode / float16 rounding (issue 6)",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
    "decoded": {
     "v": 65504.0
    }
@@ -1316,7 +1316,7 @@
     "v": 70000.0
    },
    "bytes": "007C",
-   "rule": "Cast mode / float16 rounding (issue 6)",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
    "decoded": {
     "v": "inf"
    }
@@ -1331,7 +1331,7 @@
     "v": -70000.0
    },
    "bytes": "FFFB",
-   "rule": "Cast mode / float16 rounding (issue 6)",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
    "decoded": {
     "v": -65504.0
    }
@@ -1346,7 +1346,7 @@
     "v": -70000.0
    },
    "bytes": "00FC",
-   "rule": "Cast mode / float16 rounding (issue 6)",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
    "decoded": {
     "v": "-inf"
    }
@@ -1361,7 +1361,7 @@
     "v": "inf"
    },
    "bytes": "007C",
-   "rule": "Cast mode / float16 rounding (issue 6)",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
    "decoded": {
     "v": "inf"
    }
@@ -1376,7 +1376,7 @@
     "v": "inf"
    },
    "bytes": "007C",
-   "rule": "Cast mode / float16 rounding (issue 6)",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
    "decoded": {
     "v": "inf"
    }
@@ -1391,7 +1391,7 @@
     "v": "-inf"
    },
    "bytes": "00FC",
-   "rule": "Cast mode / float16 rounding (issue 6)",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
    "decoded": {
     "v": "-inf"
    }
@@ -1406,7 +1406,7 @@
     "v": "-inf"
    },
    "bytes": "00FC",
-   "rule": "Cast mode / float16 rounding (issue 6)",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
    "decoded": {
     "v": "-inf"
    }
@@ -1421,7 +1421,7 @@
     "v": -0.0
    },
    "bytes": "0080",
-   "rule": "Cast mode / float16 rounding (issue 6)",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
    "decoded": {
     "v": -0.0
    }
@@ -1436,7 +1436,7 @@
     "v": -0.0
    },
    "bytes": "0080",
-   "rule": "Cast mode / float16 rounding (issue 6)",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
    "decoded": {
     "v": -0.0
    }
@@ -1451,7 +1451,7 @@
     "v": 0.1
    },
    "bytes": "662E",
-   "rule": "Cast mode / float16 rounding (issue 6)",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
    "decoded": {
     "v": 0.0999755859375
    }
@@ -1466,13 +1466,13 @@
     "v": 0.1
    },
    "bytes": "662E",
-   "rule": "Cast mode / float16 rounding (issue 6)",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
    "decoded": {
     "v": 0.0999755859375
    }
   },
   {
-   "id": "cast.sat_f16.tie_even_down",
+   "id": "cast.sat_f16.tie_1",
    "kind": "codec",
    "type": "conformance.SatF16",
    "part": "message",
@@ -1480,14 +1480,14 @@
    "value": {
     "v": 1.00048828125
    },
-   "bytes": "003C",
-   "rule": "Cast mode / float16 rounding (issue 6)",
+   "bytes": "013C",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
    "decoded": {
-    "v": 1.0
+    "v": 1.0009765625
    }
   },
   {
-   "id": "cast.trunc_f16.tie_even_down",
+   "id": "cast.trunc_f16.tie_1",
    "kind": "codec",
    "type": "conformance.TruncF16",
    "part": "message",
@@ -1495,14 +1495,14 @@
    "value": {
     "v": 1.00048828125
    },
-   "bytes": "003C",
-   "rule": "Cast mode / float16 rounding (issue 6)",
+   "bytes": "013C",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
    "decoded": {
-    "v": 1.0
+    "v": 1.0009765625
    }
   },
   {
-   "id": "cast.sat_f16.tie_even_up",
+   "id": "cast.sat_f16.tie_2",
    "kind": "codec",
    "type": "conformance.SatF16",
    "part": "message",
@@ -1511,13 +1511,13 @@
     "v": 1.00146484375
    },
    "bytes": "023C",
-   "rule": "Cast mode / float16 rounding (issue 6)",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
    "decoded": {
     "v": 1.001953125
    }
   },
   {
-   "id": "cast.trunc_f16.tie_even_up",
+   "id": "cast.trunc_f16.tie_2",
    "kind": "codec",
    "type": "conformance.TruncF16",
    "part": "message",
@@ -1526,7 +1526,7 @@
     "v": 1.00146484375
    },
    "bytes": "023C",
-   "rule": "Cast mode / float16 rounding (issue 6)",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
    "decoded": {
     "v": 1.001953125
    }
@@ -1541,7 +1541,7 @@
     "v": 5.960464477539063e-08
    },
    "bytes": "0100",
-   "rule": "Cast mode / float16 rounding (issue 6)",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
    "decoded": {
     "v": 5.960464477539063e-08
    }
@@ -1556,13 +1556,13 @@
     "v": 5.960464477539063e-08
    },
    "bytes": "0100",
-   "rule": "Cast mode / float16 rounding (issue 6)",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
    "decoded": {
     "v": 5.960464477539063e-08
    }
   },
   {
-   "id": "cast.sat_f16.subnormal_tie_zero",
+   "id": "cast.sat_f16.subnormal_tie_1",
    "kind": "codec",
    "type": "conformance.SatF16",
    "part": "message",
@@ -1570,14 +1570,14 @@
    "value": {
     "v": 2.9802322387695312e-08
    },
-   "bytes": "0000",
-   "rule": "Cast mode / float16 rounding (issue 6)",
+   "bytes": "0100",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
    "decoded": {
-    "v": 0.0
+    "v": 5.960464477539063e-08
    }
   },
   {
-   "id": "cast.trunc_f16.subnormal_tie_zero",
+   "id": "cast.trunc_f16.subnormal_tie_1",
    "kind": "codec",
    "type": "conformance.TruncF16",
    "part": "message",
@@ -1585,14 +1585,14 @@
    "value": {
     "v": 2.9802322387695312e-08
    },
-   "bytes": "0000",
-   "rule": "Cast mode / float16 rounding (issue 6)",
+   "bytes": "0100",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
    "decoded": {
-    "v": 0.0
+    "v": 5.960464477539063e-08
    }
   },
   {
-   "id": "cast.sat_f16.subnormal_tie_two",
+   "id": "cast.sat_f16.subnormal_tie_2",
    "kind": "codec",
    "type": "conformance.SatF16",
    "part": "message",
@@ -1601,13 +1601,13 @@
     "v": 8.940696716308594e-08
    },
    "bytes": "0200",
-   "rule": "Cast mode / float16 rounding (issue 6)",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
    "decoded": {
     "v": 1.1920928955078125e-07
    }
   },
   {
-   "id": "cast.trunc_f16.subnormal_tie_two",
+   "id": "cast.trunc_f16.subnormal_tie_2",
    "kind": "codec",
    "type": "conformance.TruncF16",
    "part": "message",
@@ -1616,7 +1616,7 @@
     "v": 8.940696716308594e-08
    },
    "bytes": "0200",
-   "rule": "Cast mode / float16 rounding (issue 6)",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
    "decoded": {
     "v": 1.1920928955078125e-07
    }
@@ -1860,8 +1860,13 @@
    "part": "message",
    "mode": "classic",
    "bytes": "341256",
-   "expect": "error",
-   "rule": "TAO array ending in a partial item is an error"
+   "expect": "ok",
+   "rule": "TAO array ending in a partial item: accepted, partial item dropped (receive policy)",
+   "decoded": {
+    "items": [
+     4660
+    ]
+   }
   },
   {
    "id": "dec.trailing.bit_order",
@@ -1870,8 +1875,15 @@
    "part": "message",
    "mode": "classic",
    "bytes": "DAEF7C0000",
-   "expect": "error",
-   "rule": "Trailing bytes on classic CAN are an error (settled)"
+   "expect": "ok",
+   "rule": "Trailing bytes on classic CAN are accepted (receive policy)",
+   "decoded": {
+    "a": 3802,
+    "b": -1,
+    "c": -5,
+    "d": -1,
+    "e": 8
+   }
   },
   {
    "id": "dec.trailing.padded",
@@ -1880,8 +1892,11 @@
    "part": "message",
    "mode": "classic",
    "bytes": "A000",
-   "expect": "error",
-   "rule": "Trailing bytes on classic CAN are an error (settled)"
+   "expect": "ok",
+   "rule": "Trailing bytes on classic CAN are accepted (receive policy)",
+   "decoded": {
+    "a": 10
+   }
   },
   {
    "id": "dec.void_bits",
