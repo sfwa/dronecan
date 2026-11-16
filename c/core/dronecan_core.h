@@ -225,25 +225,27 @@ typedef struct {
     } v;
 } dc_value_t;
 
+#if DC_FEATURE_ENCODE
 /* Encode from a value list.  Integer values of either sign are accepted for integer fields
  * and cast as the field's cast mode says. */
 int32_t dc_encode_values(const dc_schema_t* s, uint16_t type, dc_part_t part,
                          const dc_value_t* values, size_t count,
                          uint8_t* out, size_t capacity, bool tao);
-
+/* As above, also giving the exact number of bits written (tools that show bit layouts). */
+int32_t dc_encode_values_bits(const dc_schema_t* s, uint16_t type, dc_part_t part,
+                              const dc_value_t* values, size_t count,
+                              uint8_t* out, size_t capacity, bool tao, size_t* bits);
+#endif
+#if DC_FEATURE_DECODE
 /* Decode to a value list.  Returns payload bytes used; *out_count receives the values written. */
 int32_t dc_decode_values(const dc_schema_t* s, uint16_t type, dc_part_t part,
                          const uint8_t* in, size_t length,
                          dc_value_t* values, size_t capacity, size_t* out_count, bool tao);
-
-/* As above, also giving the exact number of bits written or read (tools that show bit
- * layouts; the byte results round it up). */
-int32_t dc_encode_values_bits(const dc_schema_t* s, uint16_t type, dc_part_t part,
-                              const dc_value_t* values, size_t count,
-                              uint8_t* out, size_t capacity, bool tao, size_t* bits);
+/* As above, also giving the exact number of bits read. */
 int32_t dc_decode_values_bits(const dc_schema_t* s, uint16_t type, dc_part_t part,
                               const uint8_t* in, size_t length,
                               dc_value_t* values, size_t capacity, size_t* out_count, bool tao, size_t* bits);
+#endif
 #endif /* DC_FEATURE_VALUES */
 #endif /* DC_FEATURE_INTERPRETER */
 

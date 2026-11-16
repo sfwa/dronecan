@@ -59,9 +59,13 @@ def sfwa_main(types):
     return '\n'.join(lines) + '\n'
 
 
+REFLECTIVE = [True]
+
+
 def sfwa_build(ns, types, codec, out):
     cfg = config.Config('full', 'both', False, {t.full_name: config.parse_spec('both') for t in types},
-                        {t.full_name: codec for t in types} if codec != 'fast' else None)
+                        {t.full_name: codec for t in types} if codec != 'fast' else None,
+                        reflective=REFLECTIVE[0])
     header, source = cgen.generate(ns, config.Plan(ns, cfg))
     cgen.write(out, header, source)
     with open(os.path.join(out, 'main.c'), 'w') as f:
@@ -97,9 +101,12 @@ def main():
     ap.add_argument('--toolchain', default=os.path.join(ROOT, '..', 'toolchains',
                                                          'arm-gnu-toolchain-14.3.rel1-darwin-arm64-arm-none-eabi', 'bin'))
     ap.add_argument('--types', nargs='*', default=None)
+    ap.add_argument('--no-reflective', action='store_true',
+                    help='leave out the value-list API and data type ID index (firmware using generated functions)')
     ap.add_argument('--preset', choices=['small', 'periph'], default='small',
                     help='small: 6 node types; periph: 20 types typical of an AP_Periph node')
     args = ap.parse_args()
+    REFLECTIVE[0] = not args.no_reflective
     if args.types is None:
         args.types = DEFAULT_TYPES if args.preset == 'small' else PERIPH_TYPES
     gcc = shutil.which('arm-none-eabi-gcc', path=args.toolchain) or shutil.which('arm-none-eabi-gcc')

@@ -1,0 +1,240 @@
+"""Regression tests for review findings: each case failed before its fix.
+
+- transport: a restarted multi-frame transfer, and a continuation frame with no transfer in
+  progress, through the dynamic (shared pool) reassembly path;
+- outgoing transfer ID descriptors are not evicted while in use (4.1);
+- bootloader transport: priority, start-frame toggle, anonymous limits, transmit metadata;
+- interpreter: non-negative INT values in a narrow build, value-list API per direction;
+- generator: service parts with nested types; a full TAO structure array followed by a
+  partial item (interpreter and fast path); integer literals as DSDL array sizes.
+"""
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, 'python'))
+os.environ.setdefault('SFWA_DRONECAN_CACHE', os.path.join(tempfile.gettempdir(), 'sfwa_dronecan_test_cache'))
+
+from sfwa_dronecan import cgen, config, dsdl  # noqa: E402
+
+UAVCAN = os.path.join(ROOT, 'conformance', 'build', 'upstream', 'DSDL', 'uavcan')
+CC = os.environ.get('CC', 'cc')
+WARN = ['-std=c11', '-Wall', '-Wextra', '-Werror']
+
+
+def generate(tmp, types, **kw):
+    ns = dsdl.load([UAVCAN])
+    cfg = config.Config(kw.pop('profile', 'full'), kw.pop('frame', 'classic'), False,
+                        {n: config.parse_spec(s) for n, s in types.items()}, kw.pop('codecs', None), **kw)
+    header, source = cgen.generate(ns, config.Plan(ns, cfg))
+    cgen.write(tmp, header, source)
+    return header
+
+
+def run_c(tmp, program, extra=()):
+    src = os.path.join(tmp, 't.c')
+    with open(src, 'w') as f:
+        f.write(program)
+    exe = os.path.join(tmp, 't')
+    subprocess.check_call([CC] + WARN + list(extra) + ['-I' + tmp, src, os.path.join(tmp, 'dronecan.c'), '-o', exe])
+    return subprocess.run([exe], capture_output=True, text=True, check=True).stdout
+
+
+class Transport(unittest.TestCase):
+    SEED = 0x1234
+
+    def frames(self, payload, tid):
+        from sfwa_dronecan.runtime.transport import Transport as T, MESSAGE
+        tx = T(lambda *a: None, node_id=10)
+        tx.send(MESSAGE, 16383, self.SEED, payload, tid, priority=16)
+        return [(f.id, f.data) for f in tx.drain()]
+
+    def receiver(self):
+        from sfwa_dronecan.runtime.transport import Transport as T
+        return T(lambda t, d, s: self.SEED, node_id=1)
+
+    def test_restarted_transfer(self):
+        payload = bytes(range(40))
+        fr = self.frames(payload, 3)
+        rx, got, now = self.receiver(), [], 1000
+        for cid, data in fr[:2] + fr:            # two frames, then the whole transfer again
+            now += 100
+            got += rx.rx(cid, data, now)[1]
+        self.assertEqual([t.payload for t in got], [payload])
+
+    def test_continuation_without_start(self):
+        fr = self.frames(bytes(range(40)), 3)
+        rx, now = self.receiver(), 1000
+        for cid, data in fr:
+            now += 100
+            rx.rx(cid, data, now)
+        r, got = rx.rx(fr[0][0], bytes([0x40 | 4]), now + 100)   # lone end frame, next transfer ID
+        self.assertEqual(got, [])
+        self.assertEqual(r, -23)                                  # DC_RX_MISSED_START
+
+
+class TransferIds(unittest.TestCase):
+    def test_busy_descriptor_not_evicted(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, {'uavcan.protocol.NodeStatus': 'both'})
+        out = run_c(tmp, r'''
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+static uint8_t arena[8192] __attribute__((aligned(8)));
+int main(void) {
+    dc_node_t n; dc_node_config_t c; memset(&c, 0, sizeof c);
+    c.node_id = 10; c.tx_capacity = 16; c.tid_slots = 1;
+    if (dc_node_init(&n, &c, arena, sizeof arena) != DC_OK) return 2;
+    const uint8_t p[7] = {0};
+    int32_t a = dc_publish(&n, 341, 0x1111, 16, p, 7, 1000000);
+    int32_t b = dc_publish(&n, 342, 0x2222, 16, p, 7, 1500000);     /* slot busy: refused */
+    int32_t c2 = dc_publish(&n, 342, 0x2222, 16, p, 7, 3100000);    /* idle 2.1 s: reused */
+    printf("%d %d %d\n", (int)a, (int)b, (int)c2);
+    return 0;
+}
+''')
+        self.assertEqual(out.split(), ['1', '-10', '1'])
+
+
+class Bootloader(unittest.TestCase):
+    def test_metadata_toggle_and_anonymous(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, {'uavcan.protocol.NodeStatus': 'both', 'uavcan.protocol.debug.LogMessage': 'both'},
+                 profile='bootloader')
+        out = run_c(tmp, r'''
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+static dc_frame_t sent[8]; static int nsent;
+void dc_frame_send(const dc_frame_t* f) { if (nsent < 8) sent[nsent++] = *f; }
+int main(void) {
+    static uint8_t buf[DC_TINY_BUFFER_SIZE];
+    dc_tiny_t t; dc_transfer_t x;
+    /* Priority of a received single-frame transfer. */
+    dc_tiny_init(&t, 20, buf, sizeof buf);
+    dc_frame_t f; memset(&f, 0, sizeof f);
+    f.id = (16UL << 24) | (341UL << 8) | 10U; f.len = 8; f.data[7] = 0xC0 | 1;
+    x.priority = 165;
+    int ok1 = dc_tiny_receive(&t, &f, 100, &x);
+    printf("prio %d %d\n", ok1, x.priority);
+    /* A multi-frame transfer whose start frame has toggle 1 is not received. */
+    uint8_t pl[10] = {0, 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'};
+    uint16_t crc = dc_crc16(UAVCAN_PROTOCOL_DEBUG_LOGMESSAGE_CRC_SEED, pl, sizeof pl);
+    dc_frame_t a; memset(&a, 0, sizeof a);
+    a.id = (16UL << 24) | ((uint32_t)UAVCAN_PROTOCOL_DEBUG_LOGMESSAGE_ID << 8) | 11U; a.len = 8;
+    a.data[0] = (uint8_t)crc; a.data[1] = (uint8_t)(crc >> 8); memcpy(&a.data[2], pl, 5); a.data[7] = 0x80 | 0x20 | 2;
+    dc_frame_t b = a; b.len = 6; memcpy(b.data, &pl[5], 5); b.data[5] = 0x40 | 0x20 | 2;
+    int r1 = dc_tiny_receive(&t, &a, 200, &x);
+    int r2 = dc_tiny_receive(&t, &b, 201, &x);
+    printf("toggle %d %d\n", r1, r2);
+    /* Anonymous: no multi-frame messages, no services; single frames flagged anonymous. */
+    dc_tiny_init(&t, 0, buf, sizeof buf);
+    uint8_t big[20] = {0};
+    dc_tiny_send(&t, DC_TRANSFER_MESSAGE, 1, 0x1234, 0, 16, 0, big, sizeof big);
+    dc_tiny_send(&t, DC_TRANSFER_REQUEST, 1, 0x1234, 5, 16, 0, big, 3);
+    printf("anon-refused %d\n", nsent);
+    dc_tiny_send(&t, DC_TRANSFER_MESSAGE, 1, 0x1234, 0, 16, 0, big, 5);
+    printf("anon-single %d %d %d\n", nsent, sent[0].iface, sent[0].flags);
+    return 0;
+}
+''')
+        lines = dict(line.split(' ', 1) for line in out.strip().splitlines())
+        self.assertEqual(lines['prio'], '1 16')
+        self.assertEqual(lines['toggle'], '0 0')
+        self.assertEqual(lines['anon-refused'], '0')
+        self.assertEqual(lines['anon-single'], '1 1 2')       # iface 1, DC_FRAME_FLAG_ANONYMOUS
+
+
+class Interpreter(unittest.TestCase):
+    def test_nonnegative_int_in_narrow_build(self):
+        tmp = tempfile.mkdtemp()
+        h = generate(tmp, {'uavcan.protocol.NodeStatus': 'both'}, codecs={'uavcan.protocol.NodeStatus': 'interpreter'})
+        self.assertIn('#define DC_FEATURE_WIDE 0', h)
+        out = run_c(tmp, r'''
+#include <stdio.h>
+#include "dronecan.h"
+int main(void) {
+    dc_value_t v[5] = {{DC_VALUE_INT, {.i = 3000000000LL}}, {DC_VALUE_UINT, {.u = 0}}, {DC_VALUE_UINT, {.u = 0}},
+                       {DC_VALUE_UINT, {.u = 0}}, {DC_VALUE_UINT, {.u = 0}}};
+    uint8_t out[16];
+    dc_encode_values(&dronecan_schema, 0, DC_PART_MESSAGE, v, 5, out, sizeof out, true);
+    printf("%u\n", (unsigned)(out[0] | (out[1] << 8) | (out[2] << 16) | ((uint32_t)out[3] << 24)));
+    return 0;
+}
+''')
+        self.assertEqual(out.strip(), '3000000000')
+
+    def test_value_api_per_direction(self):
+        for direction, present, absent in (('encode', 'dc_encode_values', 'dc_decode_values'),
+                                           ('decode', 'dc_decode_values', 'dc_encode_values')):
+            tmp = tempfile.mkdtemp()
+            h = generate(tmp, {'uavcan.protocol.NodeStatus': direction},
+                         codecs={'uavcan.protocol.NodeStatus': 'interpreter'})
+            body = h[h.index('#if DC_FEATURE_VALUES'):]
+            subprocess.check_call([CC] + WARN + ['-c', os.path.join(tmp, 'dronecan.c'), '-o',
+                                                 os.path.join(tmp, 'x.o')])
+            nm = subprocess.run(['nm', os.path.join(tmp, 'x.o')], capture_output=True, text=True).stdout
+            self.assertIn(present, nm, direction)
+            self.assertNotIn(absent + '\n', nm.replace('_bits', ''), direction)
+            self.assertIn(absent, body)                  # declared, but only under its direction's switch
+
+    def test_reflective_switch(self):
+        tmp = tempfile.mkdtemp()
+        h = generate(tmp, {'uavcan.protocol.NodeStatus': 'both'}, codecs={'uavcan.protocol.NodeStatus': 'interpreter'},
+                     reflective=False)
+        self.assertIn('#define DC_FEATURE_VALUES 0', h)
+        subprocess.check_call([CC] + WARN + ['-c', os.path.join(tmp, 'dronecan.c'), '-o', os.path.join(tmp, 'x.o')])
+
+
+class Generator(unittest.TestCase):
+    def test_service_parts(self):
+        for spec in ('request:encode', 'response:decode', 'request:decode+view'):
+            for codecs in (None, {'uavcan.protocol.file.Read': 'interpreter'}):
+                tmp = tempfile.mkdtemp()
+                generate(tmp, {'uavcan.protocol.file.Read': spec}, codecs=codecs)
+                subprocess.check_call([CC] + WARN + ['-c', os.path.join(tmp, 'dronecan.c'), '-o',
+                                                     os.path.join(tmp, 'x.o')])
+
+    def test_tao_partial_item_at_maximum(self):
+        for codecs in (None, {'uavcan.equipment.actuator.ArrayCommand': 'interpreter'}):
+            tmp = tempfile.mkdtemp()
+            generate(tmp, {'uavcan.equipment.actuator.ArrayCommand': 'both'}, codecs=codecs)
+            out = run_c(tmp, r'''
+#include <stdio.h>
+#include "dronecan.h"
+int main(void) {
+    uint8_t b[64];
+    for (int i = 0; i < 64; i++) b[i] = (uint8_t)i;
+    const int lens[] = {60, 61, 63, 64};
+    for (int k = 0; k < 4; k++) {
+        struct uavcan_equipment_actuator_ArrayCommand m;
+        int32_t r = dc_decode_uavcan_equipment_actuator_ArrayCommand(b, (size_t)lens[k], &m, true);
+        printf("%d ", r >= 0 ? (int)m.commands.len : (int)r);
+    }
+    return 0;
+}
+''')
+            self.assertEqual(out.split(), ['15', '15', '15', '-5'], codecs)
+
+    def test_array_size_literals(self):
+        tmp = tempfile.mkdtemp()
+        os.makedirs(os.path.join(tmp, 'ns'))
+        with open(os.path.join(tmp, 'ns', 'T.uavcan'), 'w') as f:
+            f.write('uint8[0x10] a\nuint8[0b10] b\nuint8[+2] c\nuint8[<=0o7] d\nuint8[<0x10] e\n')
+        with open(os.path.join(tmp, 'ns', 'Bad.uavcan'), 'w') as f:
+            f.write('uint8[1.5] a\n')
+        ns = dsdl.Namespace()
+        ns.add_root(os.path.join(tmp, 'ns'))
+        t = ns.get('ns.T')
+        self.assertEqual([(f.type.mode, f.type.max_size) for f in t.request.fields],
+                         [('static', 16), ('static', 2), ('static', 2), ('dynamic', 7), ('dynamic', 15)])
+        with self.assertRaises(dsdl.DsdlError):
+            ns.get('ns.Bad')
+
+
+if __name__ == '__main__':
+    unittest.main()

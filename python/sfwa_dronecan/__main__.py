@@ -22,7 +22,7 @@ def load(args):
         cfg = config.Config.from_json(args.config)
     else:
         cfg = config.Config.from_args(args.profile, args.frame, args.names, args.types, args.codecs, args.dsdlc,
-                                      args.services, args.canard_shim)
+                                      args.services, args.canard_shim, args.reflective)
     return ns, cfg
 
 
@@ -122,6 +122,10 @@ def add_config_args(g):
                    help='built-in node services: node (NodeStatus, GetNodeInfo), allocation (ID allocation client)')
     g.add_argument('--dsdlc', action='store_true',
                    help='also emit dronecan_dsdlc-compatible functions, headers and libcanard C++ wrappers')
+    g.add_argument('--reflective', dest='reflective', action='store_true', default=None,
+                   help='keep the value-list API and data type ID index (default, except with --dsdlc)')
+    g.add_argument('--no-reflective', dest='reflective', action='store_false',
+                   help='leave out the value-list API and data type ID index (firmware using generated functions)')
     g.add_argument('--canard-shim', action='store_true',
                    help='with --dsdlc: provide libcanard\'s API (canard.h) on this transport instead of libcanard')
 

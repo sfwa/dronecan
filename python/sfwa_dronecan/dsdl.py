@@ -329,7 +329,7 @@ def check_constant(ptype, value):
 # Parser
 
 PRIM_RE = re.compile(r'^(bool|uint([0-9]+)|int([0-9]+)|float([0-9]+)|void([0-9]+))$')
-ARRAY_RE = re.compile(r'^([^\[\]]+)\[(<=|<)?([0-9]+)\]$')
+ARRAY_RE = re.compile(r'^([^\[\]]+)\[(<=|<)?([^\[\]<=]+)\]$')     # size: any integer literal (chapter 3)
 
 
 class Namespace:
@@ -413,7 +413,10 @@ class Namespace:
     def _type(self, token, cast, ns, path, line):
         m = ARRAY_RE.match(token)
         if m:
-            base, op, n = m.group(1), m.group(2), int(m.group(3))
+            base, op, spec = m.group(1), m.group(2), m.group(3)
+            if not INT_RE.match(spec):
+                raise DsdlError('array size %r is not an integer literal' % spec, path, line)
+            n = parse_literal(spec)
             el = self._type(base, cast, ns, path, line)
             if el.category in ('void', 'array'):
                 raise DsdlError('arrays of %s are not allowed' % el.category, path, line)

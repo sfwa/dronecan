@@ -175,7 +175,7 @@ def feature_defines(plan):
         ('DC_FRAME_CLASSIC', cfg.frame in ('classic', 'both')),
         ('DC_FRAME_FD', cfg.frame in ('fd', 'both')),
         ('DC_FEATURE_INTERPRETER', interp),
-        ('DC_FEATURE_VALUES', interp),
+        ('DC_FEATURE_VALUES', interp and cfg.reflective),
         ('DC_FEATURE_ENCODE', f['encode']),
         ('DC_FEATURE_DECODE', f['decode']),
         ('DC_FEATURE_WIDE', f['wide']),
@@ -226,7 +226,7 @@ def generate(ns, plan_or_types, names=False, symbol='dronecan_schema'):
     pub_decl, pub_defs = fp.public()
     view_decls = fp.view_struct_decls()
     has_interp = not boot and bool(types)      # a transport-only build has no types to interpret
-    blob = schema_mod.build(types, names=names) if has_interp else None
+    blob = schema_mod.build(types, names=names, ids=plan.config.reflective) if has_interp else None
     max_depth = max((t.depth() for t in types), default=1)
     selection = ', '.join(t.full_name for t in types) if len(types) <= 12 else '%d types' % len(types)
     interp = sorted(n for n, c in cfg.codecs.items() if c == 'interpreter')

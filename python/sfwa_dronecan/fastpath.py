@@ -81,6 +81,19 @@ def both(fn, tao):
 
 # ---------------------------------------------------------------------------
 
+
+def encoded_min_bits(t):
+    """Fewest bits a type takes with TAO off (dynamic arrays: just their length field)."""
+    if t.category in ('primitive', 'void'):
+        return t.bitlen
+    if t.category == 'array':
+        return t.length_bits() if t.mode == 'dynamic' else t.max_size * encoded_min_bits(t.element)
+    part = t.request
+    sizes = [encoded_min_bits(f.type) for f in part.fields]
+    if part.union:
+        return part.tag_bits() + min(sizes)
+    return sum(sizes)
+
 class FastPath:
     def __init__(self, plan, symbol='dronecan_schema'):
         self.symbol = symbol
@@ -604,7 +617,11 @@ class Emitter:
         r = self.var('r')
         self.line('uint32_t %s = 0U;' % n)
         self.open('while (nbits - bit >= 8) {')
-        self.line('if (%s == %dU) return DC_ERR_ARRAY_LENGTH;' % (n, ft.max_size))
+        # Full: a trailing partial item is dropped (receive policy), a further item is too many.
+        self.open('if (%s == %dU) {' % (n, ft.max_size))
+        self.line('if (nbits - bit < %d) break;' % encoded_min_bits(el))
+        self.line('return DC_ERR_ARRAY_LENGTH;')
+        self.close()
         self.line('const int32_t %s = %s(b, nbits, bit, &%s.data[%s]);' % (r, w, lv, n))
         self.line('if (%s == DC_ERR_SHORT) break;' % r)
         self.line('if (%s < 0) return %s;' % (r, r))

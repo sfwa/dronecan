@@ -70,7 +70,7 @@ def parse_dirs(text):
 
 class Config:
     def __init__(self, profile='full', frame=None, names=False, types=None, codecs=None, dsdlc=False,
-                 selection=None, services=(), canard_shim=False):
+                 selection=None, services=(), canard_shim=False, reflective=None):
         if profile not in PROFILES:
             raise ConfigError('profile must be one of %s' % ', '.join(PROFILES))
         frame = frame or ('classic' if profile == 'bootloader' else 'both')
@@ -100,6 +100,10 @@ class Config:
             raise ConfigError('the allocation service needs the node service')
         if self.services and profile == 'bootloader':
             raise ConfigError('the built-in services need the full profile')
+        # The value-list API (dc_encode_values, dc_decode_values) and the schema's data type ID
+        # index (dc_type_find, dc_type_id), for tools and reflective clients.  Firmware calling
+        # generated per-type functions needs neither; dsdlc's API never uses them.
+        self.reflective = (not self.dsdlc) if reflective is None else bool(reflective)
         self.selection = selection      # size-selection report, recorded in the generated banner
         # full name -> {part name or '*': set of modes}; None means "every type, all directions"
         self.requested = types
@@ -113,6 +117,8 @@ class Config:
             out['services'] = list(self.services)
         if self.canard_shim:
             out['canard_shim'] = True
+        if self.reflective != (not self.dsdlc):
+            out['reflective'] = self.reflective
         if self.requested is not None:
             types = {}
             for name, spec in sorted(self.requested.items()):
@@ -139,11 +145,12 @@ class Config:
             types[name] = parse_spec(spec)
         return cls(data.get('profile', 'full'), data.get('frame'), bool(data.get('names', False)),
                    types if 'types' in data else None, data.get('codecs'), bool(data.get('dsdlc', False)),
-                   data.get('selection'), data.get('services', ()), bool(data.get('canard_shim', False)))
+                   data.get('selection'), data.get('services', ()), bool(data.get('canard_shim', False)),
+                   data.get('reflective'))
 
     @classmethod
     def from_args(cls, profile, frame, names, type_args, codec_args=None, dsdlc=False, services=None,
-                  canard_shim=False):
+                  canard_shim=False, reflective=None):
         types = None
         if type_args:
             types = {}
@@ -155,7 +162,7 @@ class Config:
             name, _, codec = arg.partition('=')
             codecs[name.strip()] = codec.strip()
         svc = [x.strip() for x in (services or '').split(',') if x.strip()]
-        return cls(profile or 'full', frame, names, types, codecs, dsdlc, None, svc, canard_shim)
+        return cls(profile or 'full', frame, names, types, codecs, dsdlc, None, svc, canard_shim, reflective)
 
 
 def parse_spec(spec):
@@ -208,6 +215,10 @@ class Plan:
                         raise ConfigError('%s has no part %r (parts: %s)' % (name, p, ', '.join(parts)))
                     self._add(t, p, modes)
         self.requested = None if config.requested is None and not config.services else requested
+        # Every part of a selected type is declared (structs, schema fields), so the types nested
+        # in an unselected service part are needed too, though no codec is generated for them.
+        for name in list(self.modes):
+            self._declare(ns.types[name])
         self.types = [ns.types[n] for n in sorted(self.modes)]
         self.features = self._features()
 
@@ -222,6 +233,14 @@ class Plan:
             ft = f.type.element if f.type.category == 'array' else f.type
             if ft.category == 'compound':
                 self._add(ft, 'message', new)
+
+    def _declare(self, t):
+        for _, part in t.parts():
+            for f in part.fields:
+                ft = f.type.element if f.type.category == 'array' else f.type
+                if ft.category == 'compound' and ft.full_name not in self.modes:
+                    self.modes[ft.full_name] = {}
+                    self._declare(ft)
 
     def part_modes(self, t, part_name):
         return self.modes.get(t.full_name, {}).get(part_name, set())

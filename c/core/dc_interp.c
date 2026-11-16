@@ -115,6 +115,7 @@ static dc_raw_t load_u(const uint8_t* p, unsigned size)
     }
 }
 
+#if DC_FEATURE_ENCODE
 static dc_sraw_t load_i(const uint8_t* p, unsigned size)
 {
     switch (size) {
@@ -128,6 +129,7 @@ static dc_sraw_t load_i(const uint8_t* p, unsigned size)
 #endif
     }
 }
+#endif
 
 static void store_u(uint8_t* p, unsigned size, dc_raw_t x)
 {
@@ -147,6 +149,7 @@ static unsigned len_size(unsigned length_bits) { return length_bits <= 8U ? 1U :
 
 /* ---- Casts ---------------------------------------------------------------------------------- */
 
+#if DC_FEATURE_ENCODE
 static dc_raw_t cast_int(uint8_t code, unsigned bits, bool truncated, bool is_signed, dc_raw_t u, dc_sraw_t i)
 {
     const dc_raw_t mask = bits >= sizeof(dc_raw_t) * 8U ? ~(dc_raw_t)0 : (((dc_raw_t)1 << bits) - 1U);
@@ -173,7 +176,9 @@ static dc_raw_t cast_int(uint8_t code, unsigned bits, bool truncated, bool is_si
     }
     return (dc_raw_t)x & mask;
 }
+#endif
 
+#if DC_FEATURE_DECODE
 static dc_raw_t sign_extend(dc_raw_t raw, unsigned bits)
 {
     if (bits < sizeof(dc_raw_t) * 8U && ((raw >> (bits - 1U)) & 1U)) {
@@ -181,6 +186,7 @@ static dc_raw_t sign_extend(dc_raw_t raw, unsigned bits)
     }
     return raw;
 }
+#endif
 
 /* Struct tier scalars: no double arithmetic, so firmware that never uses the value-list tier
  * does not link a soft-float double library. */
@@ -282,6 +288,7 @@ static int push_value(ctx_t* c, uint8_t kind, uint64_t bits)
     return DC_OK;
 }
 
+#if DC_FEATURE_DECODE
 static int push_float(ctx_t* c, double d)
 {
     if (c->vpos >= c->vout_cap) {
@@ -294,6 +301,9 @@ static int push_float(ctx_t* c, double d)
 }
 
 /* double -> float as chapter 3 casts it.  Only the value-list tier converts from double. */
+#endif
+
+#if DC_FEATURE_ENCODE
 static float f32_from_double(double d, bool truncated)
 {
     /* FLT_MAX plus half an ulp, built from its bits: a literal would become a float under
@@ -336,15 +346,17 @@ static int enc_scalar_value(ctx_t* c, const uint8_t* f)
 #endif
         return put(c, dc_f32_bits(fl), bits);
     }
-    if (v->kind == DC_VALUE_UINT || v->kind == DC_VALUE_BOOL) {
+    /* A non-negative INT is the same number as a UINT: cast it from the unsigned side, so a
+     * narrow build does not clamp it to the signed range first. */
+    if (v->kind == DC_VALUE_UINT || v->kind == DC_VALUE_BOOL || (v->kind == DC_VALUE_INT && v->v.i >= 0)) {
+        const uint64_t u = v->kind == DC_VALUE_INT ? (uint64_t)v->v.i : v->v.u;
 #if !DC_FEATURE_WIDE
-        if (v->v.u > 0xFFFFFFFFU) {
+        if (u > 0xFFFFFFFFU) {
             /* Clamping to 32 bits first gives the same saturated result; truncation keeps low bits. */
-            return put(c, cast_int(code, bits, truncated, false,
-                                   truncated ? (dc_raw_t)v->v.u : 0xFFFFFFFFU, 0), bits);
+            return put(c, cast_int(code, bits, truncated, false, truncated ? (dc_raw_t)u : 0xFFFFFFFFU, 0), bits);
         }
 #endif
-        return put(c, cast_int(code, bits, truncated, false, (dc_raw_t)v->v.u, 0), bits);
+        return put(c, cast_int(code, bits, truncated, false, (dc_raw_t)u, 0), bits);
     }
     if (v->kind == DC_VALUE_INT) {
 #if !DC_FEATURE_WIDE
@@ -357,6 +369,9 @@ static int enc_scalar_value(ctx_t* c, const uint8_t* f)
     return DC_ERR_VALUE;
 }
 
+#endif
+
+#if DC_FEATURE_DECODE
 static int dec_scalar_value(ctx_t* c, const uint8_t* f, dc_raw_t raw)
 {
     const uint8_t code = f[0], bits = f[1];
@@ -378,6 +393,7 @@ static int dec_scalar_value(ctx_t* c, const uint8_t* f, dc_raw_t raw)
         return push_float(c, (double)dc_f32_from_bits((uint32_t)raw));
     }
 }
+#endif
 #endif /* DC_FEATURE_VALUES */
 
 static int scalar(ctx_t* c, const uint8_t* f, uint8_t* p)
@@ -518,6 +534,22 @@ static int do_field(ctx_t* c, frame_t* fr, uint16_t fi)
     }
 
     if (code != DC_CODE_STRUCT) {
+        /* Struct tier, 8-bit integers stored a byte each at a byte boundary (strings, byte
+         * blobs): copy the run whole.  8-bit storage holds exactly the field's range, so no
+         * cast applies; the bounds checks are put()'s and get()'s. */
+        if (data != NULL && bits == 8U && stride == 1U && (code == DC_CODE_UINT || code == DC_CODE_INT) &&
+            (c->bit & 7U) == 0U) {
+            const size_t n = (size_t)count * 8U;
+            if (c->encode) {
+                if (n > c->cap_bits - c->bit) return DC_ERR_BUFFER;
+                dc_copy(c->out + (c->bit >> 3), data, count);
+            } else {
+                if (n > c->in_bits - c->bit) return DC_ERR_SHORT;
+                dc_copy(data, c->in + (c->bit >> 3), count);
+            }
+            c->bit += n;
+            return DC_OK;
+        }
         for (uint32_t i = 0; i < count; i++) {
             r = scalar(c, f, data ? data + i * stride : NULL);
             if (r != DC_OK) return r;
@@ -553,6 +585,28 @@ static int do_field(ctx_t* c, frame_t* fr, uint16_t fi)
 }
 
 #if DC_FEATURE_STRUCT_ARRAYS
+#if DC_FEATURE_TAO_OPEN
+/* Fewest bits a structure (TAO off, as items of a TAO array are) can take: whatever is left in
+ * the payload below this is a partial item, never a further one. */
+static uint32_t min_bits(const dc_schema_t* s, uint16_t type, unsigned depth)
+{
+    const uint8_t* e = dc_type_entry(s, type);
+    const uint32_t first = dc_rd16(e + DC_T_FIRST);
+    const unsigned count = e[DC_T_COUNT];
+    const bool is_union = (e[DC_T_UNION] & 1U) != 0U;
+    uint32_t total = 0, least = 0xFFFFFFFFU;
+    for (unsigned i = 0; i < count; i++) {
+        const uint8_t* f = dc_field_entry(s, first + i);
+        uint32_t el = f[1];
+        if (f[0] == DC_CODE_STRUCT) el = depth ? min_bits(s, dc_rd16(f + 6), depth - 1U) : 0U;
+        const uint32_t m = (f[2] & DC_FF_DYNAMIC) ? f[3] : (f[2] & DC_FF_STATIC) ? dc_rd16(f + 4) * el : el;
+        if (m < least) least = m;
+        total += m;
+    }
+    return is_union ? (e[DC_T_TAGS] & 0xFU) + least : total;
+}
+#endif
+
 static int step_array(ctx_t* c, frame_t* a)
 {
 #if DC_FEATURE_TAO_OPEN
@@ -566,7 +620,12 @@ static int step_array(ctx_t* c, frame_t* a)
             c->sp--;
             return DC_OK;
         }
-        if (a->idx >= a->max) return DC_ERR_ARRAY_LENGTH;
+        if (a->idx >= a->max) {
+            /* Full: a trailing partial item is dropped (receive policy), a further item is too many. */
+            if (c->in_bits - c->bit >= min_bits(c->s, a->type, DC_MAX_DEPTH)) return DC_ERR_ARRAY_LENGTH;
+            a->stop = 1;
+            return DC_OK;
+        }
         a->restart_bit = c->bit;
         a->restart_value = c->vpos;
         const uint32_t i = a->idx++;
@@ -665,6 +724,7 @@ int32_t dc_decode(const dc_schema_t* s, uint16_t type, dc_part_t part, const uin
 #endif
 
 #if DC_FEATURE_VALUES
+#if DC_FEATURE_ENCODE
 int32_t dc_encode_values_bits(const dc_schema_t* s, uint16_t type, dc_part_t part,
                               const dc_value_t* values, size_t count,
                               uint8_t* out, size_t capacity, bool tao, size_t* bits)
@@ -691,7 +751,9 @@ int32_t dc_encode_values(const dc_schema_t* s, uint16_t type, dc_part_t part,
 {
     return dc_encode_values_bits(s, type, part, values, count, out, capacity, tao, NULL);
 }
+#endif
 
+#if DC_FEATURE_DECODE
 int32_t dc_decode_values_bits(const dc_schema_t* s, uint16_t type, dc_part_t part,
                               const uint8_t* in, size_t length,
                               dc_value_t* values, size_t capacity, size_t* out_count, bool tao, size_t* bits)
@@ -718,4 +780,5 @@ int32_t dc_decode_values(const dc_schema_t* s, uint16_t type, dc_part_t part,
 {
     return dc_decode_values_bits(s, type, part, in, length, values, capacity, out_count, tao, NULL);
 }
+#endif
 #endif

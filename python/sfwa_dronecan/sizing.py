@@ -78,7 +78,7 @@ class Measurer:
         c = self.cfg
         return config.Config(c.profile, c.frame, c.names, {k: {p: set(m) for p, m in v.items()}
                                                            for k, v in c.requested.items()}, codecs, False,
-                             None, c.services)
+                             None, c.services, reflective=c.reflective)
 
     def cost(self, codecs):
         plan = config.Plan(self.ns, self._config(codecs))

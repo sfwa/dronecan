@@ -499,8 +499,11 @@ int dc_rx_frame(dc_node_t* n, const dc_frame_t* f, uint64_t now)
     }
     if (m.iface != s->iface) return DC_RX_OTHER_IFACE;
     if (sot && !eot && f->len < 3U) return rx_error(n, DC_RX_BAD_FRAME);
-    if (toggle != s->toggle || (sot && toggle != 0U)) return rx_error(n, DC_RX_WRONG_TOGGLE);
+    /* A start frame always has toggle 0 and may restart the current transfer; any other frame
+     * continues one that is in progress, with the expected toggle. */
+    if (sot ? toggle != 0U : toggle != s->toggle) return rx_error(n, DC_RX_WRONG_TOGGLE);
     if (m.tid != s->tid) return rx_error(n, DC_RX_UNEXPECTED_TID);
+    if (!sot && (s->state & ST_ACTIVE) == 0U) return rx_error(n, DC_RX_MISSED_START);
 
     if (sot) s->ts_us = now;
     if (sot && eot) {
@@ -511,9 +514,11 @@ int dc_rx_frame(dc_node_t* n, const dc_frame_t* f, uint64_t now)
     const uint8_t* chunk = sot ? &f->data[2] : f->data;
     const uint16_t len = (uint16_t)(f->len - (sot ? 3U : 1U));
     if (sot) {
+        end_reassembly(n, dynamic, s);      /* a restart drops everything received so far */
         s->expected_crc = (uint16_t)(f->data[0] | (f->data[1] << 8));
         s->crc = seed;
         s->length = 0;
+        s->toggle = 0;
         s->state |= ST_ACTIVE;
     }
     const int r = append(n, dynamic ? NULL : p, s, chunk, len);
@@ -712,8 +717,10 @@ static uint8_t* next_tid(dc_node_t* n, uint32_t key, uint64_t now)
         if (pick == NULL || (pick->key != 0U && (s->key == 0U || s->used_us < pick->used_us))) pick = s;
     }
     if (pick == NULL) return NULL;
-    /* Evicting a descriptor restarts its transfer ID at 0, which receivers accept once the
-     * entry has been idle for the 2 s transfer ID timeout (4.1); size tid_slots to avoid it. */
+    /* Evicting a descriptor restarts its transfer ID at 0, which receivers accept only once it
+     * has been idle for the transfer ID timeout (4.1): a busier one is never evicted, and the
+     * caller gets DC_ERR_FULL (size tid_slots for the streams the node sends). */
+    if (pick->key != 0U && now - pick->used_us < DC_TID_TIMEOUT_US) return NULL;
     pick->key = key;
     pick->tid = 0;
     pick->used_us = now;

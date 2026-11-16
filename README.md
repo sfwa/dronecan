@@ -34,6 +34,10 @@ Directions are `encode`, `decode` and `view` (decode with byte arrays pointing i
 instead of copied), joined with `+`, or `both`/`all`. `--config file.json` takes the same
 settings as JSON (see `python/sfwa_dronecan/config.py`). `--profile bootloader` drops the
 interpreter and schema, adds the minimal transport (`dc_tiny_*`), and uses no C library.
+`--no-reflective` leaves out the value-list API (`dc_encode_values`, `dc_decode_values`) and the
+schema's data type ID index (`dc_type_find`), which firmware calling the generated per-type
+functions does not need: 448 B less for 20 types on the interpreter (Cortex-M0). It is the default
+with `--dsdlc`, whose API never uses them.
 
 ```c
 #include "dronecan.h"
@@ -91,7 +95,9 @@ The full profile includes the transport (`dc_node_*`): a state machine that take
 with timestamps and fills a transmit queue the application drains per interface. It does no I/O,
 reads no clock and never allocates; everything lives in one arena sized from the subscriptions.
 `--services node[,allocation]` adds NodeStatus publishing, a GetNodeInfo server and the dynamic node
-ID allocation client.
+ID allocation client. `tid_slots` holds the transfer ID of each stream the node sends; a slot is
+reused only after its stream has been idle for the 2 s transfer ID timeout (4.1), so
+`dc_publish` and `dc_request` return `DC_ERR_FULL` when every slot is busy.
 
 ```c
 static dc_services_t svc;                       /* fill svc.info: name, versions, unique ID */

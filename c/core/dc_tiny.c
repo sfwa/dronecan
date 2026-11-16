@@ -60,6 +60,7 @@ bool dc_tiny_receive(dc_tiny_t* t, const dc_frame_t* f, uint32_t now, dc_transfe
     uint8_t transfer;
     uint16_t dtid;
     if (f->len == 0U || f->len > DC_FRAME_MAX) return false;
+    out->priority = (uint8_t)((id >> 24) & 0x1FU);     /* only meaningful when true is returned */
     if (id & 0x80U) {
         if (((id >> 8) & 0x7FU) != t->node_id) return false;
         transfer = (id & 0x8000U) ? DC_TRANSFER_REQUEST : DC_TRANSFER_RESPONSE;
@@ -87,12 +88,12 @@ bool dc_tiny_receive(dc_tiny_t* t, const dc_frame_t* f, uint32_t now, dc_transfe
 
     if (t->active && now - t->started > DC_TINY_TIMEOUT_MS) t->active = 0;
     if (sot) {
+        if (toggle != 0U) return false;                     /* every start frame has toggle 0 */
         if (src != 0U && t->last_valid && t->last_key == key && t->last_tid == tid &&
             now - t->last_time <= DC_TINY_TIMEOUT_MS) {
             return false;                                   /* repeat of the last transfer */
         }
         if (eot) {
-            if (toggle != 0U) return false;
             deliver(t, out, f->data, (uint16_t)(f->len - 1U), key, tid, now);
             return true;
         }
@@ -132,6 +133,10 @@ void dc_tiny_send(const dc_tiny_t* t, uint8_t transfer, uint16_t dtid, uint16_t 
 {
     dc_frame_t f;
     const uint8_t cap = (uint8_t)(DC_FRAME_MAX - 1U);
+    /* An anonymous node sends only single-frame messages (4.1). */
+    if (t->node_id == 0U && (transfer != DC_TRANSFER_MESSAGE || length > cap)) return;
+    f.iface = 1U;                        /* the one interface */
+    f.flags = (uint8_t)((DC_FRAME_FD ? DC_FRAME_FLAG_FD : 0U) | (t->node_id == 0U ? DC_FRAME_FLAG_ANONYMOUS : 0U));
     uint32_t id = ((uint32_t)(priority & 0x1FU) << 24) | t->node_id;
     if (transfer == DC_TRANSFER_MESSAGE) {
         if (t->node_id != 0U) {
