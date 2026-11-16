@@ -235,6 +235,15 @@ int32_t dc_encode_values(const dc_schema_t* s, uint16_t type, dc_part_t part,
 int32_t dc_decode_values(const dc_schema_t* s, uint16_t type, dc_part_t part,
                          const uint8_t* in, size_t length,
                          dc_value_t* values, size_t capacity, size_t* out_count, bool tao);
+
+/* As above, also giving the exact number of bits written or read (tools that show bit
+ * layouts; the byte results round it up). */
+int32_t dc_encode_values_bits(const dc_schema_t* s, uint16_t type, dc_part_t part,
+                              const dc_value_t* values, size_t count,
+                              uint8_t* out, size_t capacity, bool tao, size_t* bits);
+int32_t dc_decode_values_bits(const dc_schema_t* s, uint16_t type, dc_part_t part,
+                              const uint8_t* in, size_t length,
+                              dc_value_t* values, size_t capacity, size_t* out_count, bool tao, size_t* bits);
 #endif /* DC_FEATURE_VALUES */
 #endif /* DC_FEATURE_INTERPRETER */
 
@@ -401,6 +410,9 @@ typedef struct {
     void* accept_user;
     uint16_t dynamic_blocks;
     uint16_t dynamic_buffer_size;
+    /* Also receive service transfers addressed to other nodes (bus monitors, tools).  They go
+     * only to the accept hook, never to subscriptions or pending requests. */
+    bool promiscuous;
 } dc_node_config_t;
 
 typedef struct {

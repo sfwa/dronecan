@@ -157,6 +157,14 @@ def execute():
          ser, py_ser] + TEST_DSDL)
     run([sys.executable, os.path.join(HERE, 'harness', 'pydronecan_transport.py'), os.path.join(UP, 'pydronecan'),
          tra, py_tra])
+    log('running pydronecan harnesses on sfwa-dronecan\'s Python package')
+    sp_ser = os.path.join(BUILD, 'sfwa_python.serialization.json')
+    sp_tra = os.path.join(BUILD, 'sfwa_python.transport.json')
+    py_env = dict(os.environ, SFWA_DRONECAN_DSDL=os.path.join(UP, 'DSDL'))
+    run([sys.executable, os.path.join(HERE, 'harness', 'pydronecan_harness.py'), os.path.join(ROOT, 'python'),
+         ser, sp_ser] + TEST_DSDL, env=py_env)
+    run([sys.executable, os.path.join(HERE, 'harness', 'compat_transport.py'), os.path.join(ROOT, 'python'),
+         tra, sp_tra], env=py_env)
     log('running native harnesses')
     raw = {}
     for name in ('canard_harness', 'uavcan_harness', 'canard_transport', 'uavcan_transport', 'sfwa_harness',
@@ -183,6 +191,11 @@ def execute():
     for impl in ('libcanard', 'libuavcan'):
         results[impl]['serialization'] = results[impl].pop('cases')
     results.update(split_sfwa(compare.load_jsonl(raw['sfwa_harness']), transport_from_jsonl(raw['sfwa_transport'])))
+    with open(sp_ser) as f:
+        spser = json.load(f)
+    with open(sp_tra) as f:
+        results['sfwa_python'] = {'serialization': spser['cases'], 'signatures': spser['signatures'],
+                                  'transport': json.load(f)['cases']}
     for impl, data in results.items():
         with open(os.path.join(RESULTS, impl + '.json'), 'w') as f:
             json.dump(data, f, indent=1, sort_keys=True)

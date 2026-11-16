@@ -5,6 +5,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -14,6 +15,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -23,6 +25,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -32,6 +35,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -41,6 +45,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -50,6 +55,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -59,6 +65,7 @@
    "libuavcan": "pass",
    "pydronecan": "fail",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -68,6 +75,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -77,6 +85,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "n/a"
@@ -86,6 +95,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -95,6 +105,7 @@
    "libuavcan": "pass",
    "pydronecan": "fail",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -104,6 +115,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -113,6 +125,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -122,6 +135,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -131,6 +145,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -140,6 +155,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -149,6 +165,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -158,6 +175,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -167,6 +185,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -176,6 +195,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -185,6 +205,7 @@
    "libuavcan": "pass",
    "pydronecan": "fail",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -194,6 +215,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -203,6 +225,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -212,6 +235,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -221,6 +245,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -230,6 +255,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -239,6 +265,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -248,6 +275,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -257,6 +285,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -266,6 +295,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -275,6 +305,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -284,6 +315,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -293,6 +325,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -302,6 +335,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -311,6 +345,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -320,6 +355,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -329,6 +365,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -338,6 +375,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -347,6 +385,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -356,6 +395,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -365,6 +405,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -374,6 +415,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -383,6 +425,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -392,6 +435,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -401,6 +445,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -410,6 +455,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -419,6 +465,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -428,6 +475,7 @@
    "libuavcan": "fail",
    "pydronecan": "fail",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -437,6 +485,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -446,6 +495,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -455,6 +505,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -464,6 +515,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -473,6 +525,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "n/a"
@@ -482,6 +535,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -491,6 +545,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -500,6 +555,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -509,6 +565,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -518,6 +575,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -527,6 +585,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -536,6 +595,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -545,6 +605,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -554,6 +615,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -563,6 +625,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -572,6 +635,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -581,6 +645,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -590,6 +655,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -599,6 +665,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -608,6 +675,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -617,6 +685,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -626,6 +695,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -635,6 +705,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -644,6 +715,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -653,6 +725,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -662,6 +735,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -671,6 +745,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -680,6 +755,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -689,6 +765,7 @@
    "libuavcan": "pass",
    "pydronecan": "fail",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -698,6 +775,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -707,6 +785,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -716,6 +795,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -725,6 +805,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -734,6 +815,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -743,6 +825,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -752,6 +835,7 @@
    "libuavcan": "pass",
    "pydronecan": "fail",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -761,6 +845,7 @@
    "libuavcan": "pass",
    "pydronecan": "fail",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -770,6 +855,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -779,6 +865,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -788,6 +875,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -797,6 +885,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -806,6 +895,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -815,6 +905,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -824,6 +915,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -833,6 +925,7 @@
    "libuavcan": "pass",
    "pydronecan": "fail",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -842,6 +935,7 @@
    "libuavcan": "pass",
    "pydronecan": "fail",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -851,6 +945,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -860,6 +955,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -869,6 +965,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -878,6 +975,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -887,6 +985,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -896,6 +995,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -905,6 +1005,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -914,6 +1015,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -923,6 +1025,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -932,6 +1035,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -941,6 +1045,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -950,6 +1055,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -959,6 +1065,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -968,6 +1075,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -977,6 +1085,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -986,6 +1095,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -995,6 +1105,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1004,6 +1115,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1013,6 +1125,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1022,6 +1135,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1031,6 +1145,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1040,6 +1155,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1049,6 +1165,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1058,6 +1175,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1067,6 +1185,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1076,6 +1195,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1085,6 +1205,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1094,6 +1215,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1103,6 +1225,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1112,6 +1235,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1121,6 +1245,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1130,6 +1255,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1139,6 +1265,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1148,6 +1275,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1157,6 +1285,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1166,6 +1295,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1175,6 +1305,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1184,6 +1315,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1193,6 +1325,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1202,6 +1335,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1211,6 +1345,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1220,6 +1355,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1229,6 +1365,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1238,6 +1375,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1247,6 +1385,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1256,6 +1395,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1265,6 +1405,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1274,6 +1415,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1283,6 +1425,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1292,6 +1435,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1301,6 +1445,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1310,6 +1455,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1319,6 +1465,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1328,6 +1475,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1337,6 +1485,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1346,6 +1495,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1355,6 +1505,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1364,6 +1515,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1373,6 +1525,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1382,6 +1535,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1391,6 +1545,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1400,6 +1555,7 @@
    "libuavcan": "pass",
    "pydronecan": "pass",
    "sfwa_fast": "pass",
+   "sfwa_python": "pass",
    "sfwa_struct": "pass",
    "sfwa_values": "pass",
    "sfwa_view": "pass"
@@ -1523,7 +1679,7 @@
   ],
   "types": 126
  },
- "generated": "2026-11-16",
+ "generated": "2026-11-17",
  "signatures": {
   "libcanard": {
    "checked": 179,
@@ -1547,6 +1703,14 @@
    "checked": 179,
    "mismatch": [],
    "missing": []
+  },
+  "sfwa_python": {
+   "checked": 177,
+   "mismatch": [],
+   "missing": [
+    "mppt.OutputEnable",
+    "mppt.Stream"
+   ]
   },
   "sfwa_struct": {
    "checked": 179,
@@ -1692,6 +1856,48 @@
    }
   },
   "sfwa_fast": {
+   "Decode rules": {
+    "fail": 0,
+    "n/a": 0,
+    "pass": 13
+   },
+   "Integer cast modes": {
+    "fail": 0,
+    "n/a": 0,
+    "pass": 33
+   },
+   "Reception": {
+    "fail": 0,
+    "n/a": 0,
+    "pass": 16
+   },
+   "Spec chapter 3 examples": {
+    "fail": 0,
+    "n/a": 0,
+    "pass": 26
+   },
+   "TAO beyond the examples": {
+    "fail": 0,
+    "n/a": 0,
+    "pass": 16
+   },
+   "Transmission": {
+    "fail": 0,
+    "n/a": 0,
+    "pass": 9
+   },
+   "float16 conversion": {
+    "fail": 0,
+    "n/a": 0,
+    "pass": 32
+   },
+   "float32 / float64": {
+    "fail": 0,
+    "n/a": 0,
+    "pass": 11
+   }
+  },
+  "sfwa_python": {
    "Decode rules": {
     "fail": 0,
     "n/a": 0,

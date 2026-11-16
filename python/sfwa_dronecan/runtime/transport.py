@@ -1,0 +1,133 @@
+"""The C transport (chapter 4.1) driven from Python.
+
+A Transport wraps one dc_node_t that receives every transfer its `accept` callback takes, through
+the transport's shared block pool, optionally including service transfers addressed to other
+nodes (`promiscuous`, for monitors).  Completed transfers are returned from rx(); frames to send
+are taken with pop().
+"""
+import collections
+import ctypes
+import threading
+
+from . import native
+
+MESSAGE, REQUEST, RESPONSE = 2, 1, 0       # DC_TRANSFER_*
+IFACE_ALL = 0xFF
+FLAG_FD = 0x01
+
+RX_RESULTS = {
+    1: 'delivered', 0: 'accepted', -20: 'not wanted', -21: 'wrong address', -22: 'bad frame',
+    -23: 'missed start', -24: 'wrong toggle', -25: 'unexpected transfer ID', -26: 'bad CRC',
+    -27: 'no memory', -28: 'too long', -29: 'other interface',
+}
+
+ReceivedTransfer = collections.namedtuple(
+    'ReceivedTransfer', 'payload data_type_id transfer source destination transfer_id priority iface canfd timestamp_us')
+TxFrame = collections.namedtuple('TxFrame', 'id data fd iface_mask')
+Stats = collections.namedtuple(
+    'Stats', 'rx_frames rx_transfers rx_errors rx_no_memory rx_too_long tx_frames tx_full tx_expired '
+             'responses_unmatched request_timeouts pool_blocks pool_free pool_peak')
+
+
+class TransportError(RuntimeError):
+    pass
+
+
+class Transport:
+    def __init__(self, accept, node_id=0, fd=False, interfaces=1, tx_capacity=1024, blocks=4096,
+                 buffer_size=8192, promiscuous=True):
+        """accept(transfer, data_type_id, source) returns the type's CRC seed, or None to decline."""
+        self._lib = native.lib()
+        self._accept_py = accept
+        self._delivered = []
+        self._lock = threading.RLock()
+        self._accept_cb = native.ACCEPT_FN(self._on_accept)
+        self._deliver_cb = native.DELIVER_FN(self._on_deliver)
+        self._node = self._lib.dcpy_node_new(node_id or 0, 1 if fd else 0, interfaces, tx_capacity, blocks,
+                                             min(buffer_size, 0xFFFF), 1 if promiscuous else 0, self._accept_cb,
+                                             self._deliver_cb, None)
+        if not self._node:
+            raise TransportError('could not create the transport (out of memory or bad configuration)')
+        self._buf_id = ctypes.c_uint32()
+        self._buf_data = (ctypes.c_uint8 * 64)()
+        self._buf_flags = ctypes.c_uint8()
+        self._buf_mask = ctypes.c_uint8()
+        self.node_id = node_id or 0
+
+    def close(self):
+        if self._node:
+            self._lib.dcpy_node_free(self._node)
+            self._node = None
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
+
+    # Callbacks run inside the C call; they never raise into C.
+    def _on_accept(self, _user, transfer, data_type_id, source):
+        try:
+            seed = self._accept_py(transfer, data_type_id, source)
+        except Exception:
+            return -1
+        return -1 if seed is None else int(seed)
+
+    def _on_deliver(self, _user, payload, length, dtid, transfer, source, dest, tid, prio, iface, canfd, ts):
+        self._delivered.append(ReceivedTransfer(ctypes.string_at(payload, length), dtid, transfer, source, dest, tid,
+                                                prio, iface, bool(canfd), ts))
+
+    def set_node_id(self, node_id):
+        with self._lock:
+            self._lib.dcpy_node_set_id(self._node, node_id)
+            self.node_id = node_id
+
+    def rx(self, can_id, data, now_us, iface=0, fd=False):
+        """Feed one frame.  Returns (result code, list of completed transfers)."""
+        data = bytes(data)
+        with self._lock:
+            r = self._lib.dcpy_rx(self._node, can_id & 0x1FFFFFFF, data, len(data), iface, 1 if fd else 0,
+                                  int(now_us))
+            out, self._delivered = self._delivered, []
+        return r, out
+
+    def send(self, transfer, data_type_id, crc_seed, payload, transfer_id, priority=16, destination=0, fd=False,
+             iface_mask=0, deadline_us=0, now_us=0):
+        """Queue a transfer.  Returns the number of frames queued."""
+        payload = bytes(payload)
+        with self._lock:
+            r = self._lib.dcpy_send(self._node, transfer, data_type_id, crc_seed, destination, priority,
+                                    transfer_id & 0x1F, 1 if fd else 0, iface_mask, payload, len(payload),
+                                    int(deadline_us), int(now_us))
+        if r < 0:
+            raise TransportError({-1: 'bad argument', -10: 'transmit queue full',
+                                  -11: 'not allowed while anonymous'}.get(r, 'send failed (%d)' % r))
+        return r
+
+    def pop(self, iface=IFACE_ALL, now_us=0):
+        """Next frame to transmit, or None."""
+        with self._lock:
+            n = self._lib.dcpy_tx_pop(self._node, iface, int(now_us), ctypes.byref(self._buf_id), self._buf_data,
+                                      ctypes.byref(self._buf_flags), ctypes.byref(self._buf_mask))
+            if n <= 0:
+                return None
+            return TxFrame(self._buf_id.value, bytes(self._buf_data[:n]), bool(self._buf_flags.value & FLAG_FD),
+                           self._buf_mask.value)
+
+    def drain(self, iface=IFACE_ALL, now_us=0):
+        out = []
+        while True:
+            f = self.pop(iface, now_us)
+            if f is None:
+                return out
+            out.append(f)
+
+    def tick(self, now_us):
+        with self._lock:
+            self._lib.dcpy_node_tick(self._node, int(now_us))
+
+    def stats(self):
+        arr = (ctypes.c_uint32 * 13)()
+        with self._lock:
+            self._lib.dcpy_node_stats(self._node, arr)
+        return Stats(*arr)

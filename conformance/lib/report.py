@@ -10,7 +10,8 @@ import fetch_upstream
 
 IMPLS = [('pydronecan', 'pydronecan'), ('libcanard', 'libcanard + dsdlc'), ('libuavcan', 'libuavcan'),
          ('sfwa_struct', 'sfwa-dronecan structs'), ('sfwa_values', 'sfwa-dronecan values'),
-         ('sfwa_fast', 'sfwa-dronecan fast path'), ('sfwa_view', 'sfwa-dronecan views')]
+         ('sfwa_fast', 'sfwa-dronecan fast path'), ('sfwa_view', 'sfwa-dronecan views'),
+         ('sfwa_python', 'sfwa-dronecan Python')]
 
 AREAS = [
     ('Spec chapter 3 examples', lambda c: c['id'].startswith('spec.')),
@@ -237,12 +238,14 @@ def write(here, results, dsdl_dirs):
              'and the rules adopted in the design doc where the spec is silent. Vectors are written by hand from those '
              'rules (`make_vectors.py`); no expected value comes from an implementation under test.' % today)
     L.append('')
-    L.append('The last four columns are the new library: the interpreter through its struct tier and its value-list '
+    L.append('The last five columns are the new library: the interpreter through its struct tier and its value-list '
              'tier, the generated fast path, and fast-path view decoding (decode only, so encode halves show n/a). '
              'Transport cases run the libcanard transport harness unchanged against the new library\'s libcanard '
              'shim (no libcanard sources linked), so they test its transport; every tier shares it, so the four '
-             'columns show the same transport results. The bootloader transport profile is tested separately in '
-             'the repository tests.')
+             'C columns show the same transport results. The bootloader transport profile is tested separately in '
+             'the repository tests. The Python column is the pydronecan-compatible `dronecan` package: '
+             'pydronecan\'s own harness run unchanged on it for serialization, and its Node (receiving through the C '
+             'transport) for transport.')
     L.append('')
     L.append('Receive policy: a receiver accepts a sender\'s deviation wherever the message can still be stored '
              'faithfully (trailing bytes, a partial TAO item, a transfer mixing CAN FD and classic frames), and rejects '

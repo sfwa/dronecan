@@ -665,9 +665,9 @@ int32_t dc_decode(const dc_schema_t* s, uint16_t type, dc_part_t part, const uin
 #endif
 
 #if DC_FEATURE_VALUES
-int32_t dc_encode_values(const dc_schema_t* s, uint16_t type, dc_part_t part,
-                         const dc_value_t* values, size_t count,
-                         uint8_t* out, size_t capacity, bool tao)
+int32_t dc_encode_values_bits(const dc_schema_t* s, uint16_t type, dc_part_t part,
+                              const dc_value_t* values, size_t count,
+                              uint8_t* out, size_t capacity, bool tao, size_t* bits)
 {
     ctx_t c;
     dc_zero(&c, sizeof c);
@@ -680,12 +680,21 @@ int32_t dc_encode_values(const dc_schema_t* s, uint16_t type, dc_part_t part,
     c.vin_count = count;
     c.out = out;
     c.cap_bits = to_bits(capacity);
-    return run(&c, type, part, tao, NULL);
+    const int32_t r = run(&c, type, part, tao, NULL);
+    if (bits != NULL) *bits = r >= 0 ? c.bit : 0;
+    return r;
 }
 
-int32_t dc_decode_values(const dc_schema_t* s, uint16_t type, dc_part_t part,
-                         const uint8_t* in, size_t length,
-                         dc_value_t* values, size_t capacity, size_t* out_count, bool tao)
+int32_t dc_encode_values(const dc_schema_t* s, uint16_t type, dc_part_t part,
+                         const dc_value_t* values, size_t count,
+                         uint8_t* out, size_t capacity, bool tao)
+{
+    return dc_encode_values_bits(s, type, part, values, count, out, capacity, tao, NULL);
+}
+
+int32_t dc_decode_values_bits(const dc_schema_t* s, uint16_t type, dc_part_t part,
+                              const uint8_t* in, size_t length,
+                              dc_value_t* values, size_t capacity, size_t* out_count, bool tao, size_t* bits)
 {
     ctx_t c;
     dc_zero(&c, sizeof c);
@@ -699,6 +708,14 @@ int32_t dc_decode_values(const dc_schema_t* s, uint16_t type, dc_part_t part,
     c.vout_cap = capacity;
     const int32_t r = run(&c, type, part, tao, NULL);
     if (out_count != NULL) *out_count = r >= 0 ? c.vpos : 0;
+    if (bits != NULL) *bits = r >= 0 ? c.bit : 0;
     return r;
+}
+
+int32_t dc_decode_values(const dc_schema_t* s, uint16_t type, dc_part_t part,
+                         const uint8_t* in, size_t length,
+                         dc_value_t* values, size_t capacity, size_t* out_count, bool tao)
+{
+    return dc_decode_values_bits(s, type, part, in, length, values, capacity, out_count, tao, NULL);
 }
 #endif

@@ -379,7 +379,7 @@ static int deliver(dc_node_t* n, const rx_meta_t* m, const uint8_t* payload, uin
     t.timed_out = false;
     t.timestamp_us = ts;
     n->stats.rx_transfers++;
-    if (t.transfer == DC_TRANSFER_RESPONSE) {
+    if (t.transfer == DC_TRANSFER_RESPONSE && n->node_id != 0U && t.destination == n->node_id) {
         dc_handler_t ph = NULL;
         void* pu = NULL;
         match_pending(n, &t, &ph, &pu);
@@ -407,9 +407,13 @@ int dc_rx_frame(dc_node_t* n, const dc_frame_t* f, uint64_t now)
     m.source = (uint8_t)(m.id & 0x7FU);
     m.destination = 0;
     m.iface = f->iface;
+    bool foreign = false;            /* a service transfer for another node, seen promiscuously */
     if (m.id & 0x80U) {
         m.destination = (uint8_t)((m.id >> 8) & 0x7FU);
-        if (n->node_id == 0U || m.destination != n->node_id) return DC_RX_WRONG_ADDRESS;
+        if (n->node_id == 0U || m.destination != n->node_id) {
+            if (!n->cfg.promiscuous || !DYN(&n->cfg)) return DC_RX_WRONG_ADDRESS;
+            foreign = true;
+        }
         if (m.source == 0U) return rx_error(n, DC_RX_BAD_FRAME);
         m.transfer = (m.id & 0x8000U) ? DC_TRANSFER_REQUEST : DC_TRANSFER_RESPONSE;
         m.dtid = (uint16_t)((m.id >> 16) & 0xFFU);
@@ -428,7 +432,7 @@ int dc_rx_frame(dc_node_t* n, const dc_frame_t* f, uint64_t now)
     dc_handler_t h = NULL;
     void* user = NULL;
     uint16_t seed = 0;
-    for (uint16_t i = 0; i < n->cfg.subscription_count; i++) {
+    for (uint16_t i = 0; i < (foreign ? 0U : n->cfg.subscription_count); i++) {
         const dc_subscription_t* sub = &n->cfg.subscriptions[i];
         if (sub->transfer == m.transfer && sub->data_type_id == m.dtid) {
             p = &n->pools[i];
@@ -438,7 +442,10 @@ int dc_rx_frame(dc_node_t* n, const dc_frame_t* f, uint64_t now)
             break;
         }
     }
-    const uint32_t key = ((uint32_t)m.transfer << 24) | ((uint32_t)m.dtid << 8) | m.source;
+    /* Services carry the destination too (their IDs are 8 bits), so promiscuous sessions for
+     * different servers stay apart. */
+    const uint32_t key = ((uint32_t)m.transfer << 24) | ((uint32_t)m.destination << 16) | ((uint32_t)m.dtid << 8) |
+                         m.source;
     const bool dynamic = p == NULL;
     dc_session_t* s = NULL;
     if (dynamic) {

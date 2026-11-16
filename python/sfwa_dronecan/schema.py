@@ -71,11 +71,13 @@ def _check(what, value, limit):
         raise SchemaLimitError('%s is %d; the schema blob allows at most %d' % (what, value, limit))
 
 
-def build(types, names=True):
+def build(types, names=True, ids=True):
     """Return the blob for `types` (an ordered list of dsdl.Compound).
 
     `names` adds the metadata section: type signatures and type and field names, for tools.
-    Firmware has the signatures as generated macros and needs neither."""
+    Firmware has the signatures as generated macros and needs neither.  `ids=False` leaves out
+    data type IDs and their lookup index (for a runtime that addresses types by index and may
+    hold several definitions of one ID)."""
     _check('type count', len(types), 0x3FFF)
     index_of = {t.full_name: i for i, t in enumerate(types)}
     strings = bytearray()
@@ -120,13 +122,13 @@ def build(types, names=True):
             max_payload = max(max_payload, maxes[-1])
         _check('total field count', field_count, 0xFFFF)
         _check('%s depth' % t.full_name, t.depth(), 0xFF)
-        dtid = 0xFFFF if t.default_id is None else t.default_id
+        dtid = 0xFFFF if t.default_id is None or not ids else t.default_id
         type_bytes += struct.pack('<HHHBBHHBBBB', dtid, t.crc_seed(), first, counts[0], counts[1], maxes[0], maxes[1],
                                   0 if t.kind == 'message' else 1, flags, tags[0] | (tags[1] << 4), t.depth())
         type_meta += struct.pack('<QI', t.data_type_signature(), name(t.full_name))
 
     index = sorted(((0 if t.kind == 'message' else 1, t.default_id, i) for i, t in enumerate(types)
-                    if t.default_id is not None))
+                    if t.default_id is not None and ids))
     index_bytes = b''.join(struct.pack('<BBHH', k, 0, d, i) for k, d, i in index)
 
     off_types = HEADER_SIZE

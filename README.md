@@ -5,8 +5,8 @@ down once and tested against the specification. MIT licence.
 
 Status: DSDL compiler, schema blob, interpreter, generated fast path with views, size-based codec
 selection, dronecan_dsdlc compatibility mode, the transport (chapter 4.1, CAN FD, redundant
-interfaces), built-in node services, a libcanard compatibility shim, and a bootloader transport
-profile. The Python binding follows.
+interfaces), built-in node services, a libcanard compatibility shim, a bootloader transport
+profile, and the Python package (a pydronecan-compatible `dronecan` API on the C core).
 
 ## Generating the library
 
@@ -134,13 +134,67 @@ which is where most of the difference there comes from.
 `python3 -m sfwa_dronecan compat --old OLD_DIRS --new NEW_DIRS` reports changed signatures,
 IDs and maximum sizes between two DSDL trees.
 
+## Python
+
+```bash
+pip install .            # builds the C core into the wheel; extras: [serial], [python-can], [mavlink]
+```
+
+The package installs `dronecan`, with pydronecan's API, so existing tools and scripts run
+unchanged:
+
+```python
+import dronecan
+node = dronecan.make_node('mcast:0', node_id=100)          # or slcan:/dev/ttyACM0, can0, mavcan:..., vbus:name
+node.add_handler(dronecan.uavcan.protocol.NodeStatus, lambda e: print(e.transfer.source_node_id, e.message))
+node.request(dronecan.uavcan.protocol.GetNodeInfo.Request(), 42, lambda e: print(dronecan.to_yaml(e)))
+node.spin()
+```
+
+There is no Python serializer: every encode, decode and cast runs in the C interpreter through
+`ctypes` (the value-list API), and the node frames and reassembles transfers with the C transport,
+so Python and firmware share one implementation of the wire format. DSDL is parsed by the same
+frontend the generator uses; vendor DSDL loads at run time with `dronecan.load_dsdl(path)` and
+nothing in a definition is evaluated as code. A wheel ships the library prebuilt (one binary for
+every Python version); from a checkout it is compiled on first use with the system C compiler
+into a per-user cache.
+
+What changes against pydronecan:
+
+- Values are cast exactly as in C (pydronecan saturates int64 to 2^63, for example), received
+  transfers pass the chapter 4.1 checks (a repeated single-frame transfer is dropped), and a
+  transfer mixing CAN FD and classic frames is accepted. Messages compare equal by content.
+- `msg._payload(tao, strict=True)` raises instead of saturating or truncating.
+- Nodes accept `clock=` (simulated time) and report `transport_stats()`.
+- SLCAN needs no pyserial on Linux and macOS (termios); `vbus:` and `sfwa_dronecan.vbus` give
+  an in-process bus with a simulated clock, seeded frame loss, duplication, reordering and bus
+  errors, and attach C nodes built as shared libraries (`CNodeLibrary`).
+- `dronecan.app` adds `param_client` and `firmware_update` to pydronecan's node monitor,
+  allocator, file server and collectors; `sfwa_dronecan.aio` wraps a node for asyncio.
+
+- The multicast driver (`mcast:`) honours `SITL_MULTICAST_IF_ADDR` as ArduPilot SITL does.
+
+Checks:
+
+- pydronecan's own tests: all pass except one that asserts pydronecan's int64 saturation.
+- The conformance vectors (`conformance/REPORT.md`, column "sfwa-dronecan Python"): every case
+  passes, where pydronecan fails 7 serialization and 2 transport cases.
+- dronecan_dsdlc parsing DSDL with this package generates all 382 of ArduPilot's files
+  byte-identical to its output on pydronecan.
+- ArduPilot SITL (copter and AP_Periph built with this package in place of pydronecan):
+  CANGPSCopterMission, TestLogDownloadMAVProxyCAN, BattCANReplaceRuntime and BattCANSplitAuxInfo
+  pass. DroneCANCompass fails on the test machine (macOS) the same way with stock pydronecan.
+- The DroneCAN GUI tool runs on it unchanged: over multicast it lists a node, fetches its
+  GetNodeInfo, and its bus monitor decodes multi-frame transfers.
+
 ## Layout
 
 | Path | Contents |
 | --- | --- |
 | `c/core/` | The hand-written core: public API, schema access, float16, interpreter, transport, node services, libcanard shim, bootloader transport |
-| `python/sfwa_dronecan/` | DSDL frontend, schema blob and amalgamation emitters, value-list conversion, CLI |
-| `tests/` | Compiler and configuration tests, round trips, fast path vs interpreter, bootloader transport, sanitizer robustness, dsdlc compatibility (libcanard examples and C++ wrapper loopback, on libcanard and on the shim; byte-for-byte against dsdlc), size selection, transport vectors and virtual-bus scenarios, node services |
+| `python/sfwa_dronecan/` | DSDL frontend, schema blob and amalgamation emitters, value-list conversion, CLI; `runtime/` the ctypes binding (codec, transport), `vbus.py`, `aio.py` |
+| `python/dronecan/` | The pydronecan-compatible package: `dsdl`, `transport`, `node`, `driver`, `app`, `introspect` |
+| `tests/` | Python package (pydronecan's suite, conformance vectors, virtual-bus nodes with a C node, apps, asyncio), compiler and configuration tests, round trips, fast path vs interpreter, bootloader transport, sanitizer robustness, dsdlc compatibility (libcanard examples and C++ wrapper loopback, on libcanard and on the shim; byte-for-byte against dsdlc), size selection, transport vectors and virtual-bus scenarios, node services |
 | `tools/measure_size.py` | Cortex-M0/M4 flash: interpreter, fast path, and dsdlc + libcanard |
 | `tools/measure_speed.py` | Host encode/decode time: interpreter, fast path, views, and dsdlc + libcanard |
 | `tools/measure_node.py` | Cortex-M0/M4 flash of the transport (against libcanard) and of a node with the services |

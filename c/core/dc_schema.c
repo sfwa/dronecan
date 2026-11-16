@@ -77,7 +77,7 @@ static bool field_ok(const uint8_t* f, uint16_t type_count)
     const bool is_static = (flags & DC_FF_STATIC) != 0, is_dynamic = (flags & DC_FF_DYNAMIC) != 0;
     switch (code) {
     case DC_CODE_BOOL: if (bits != 1) return false; break;
-    case DC_CODE_UINT:
+    case DC_CODE_UINT: if (bits < 1 || bits > 64) return false; break;   /* uint1: built in code, not DSDL */
     case DC_CODE_INT: if (bits < 2 || bits > 64) return false; break;
     case DC_CODE_FLOAT: if (bits != 16 && bits != 32 && bits != 64) return false; break;
     case DC_CODE_VOID: if (bits < 1 || bits > 64 || is_static || is_dynamic) return false; break;
