@@ -35,6 +35,8 @@ class Robustness(unittest.TestCase):
         print('\n%s' % stats, file=sys.stderr)
         self.assertGreater(stats['decoded'], 0)
         self.assertGreater(stats['blobs_rejected'], 0)
+        # Half the mutated blobs get a recomputed hash; enough must pass the checker to be fuzzed.
+        self.assertGreater(stats['blobs_accepted'], int(ITERATIONS) // 10 // 50)
 
 
 if __name__ == '__main__':

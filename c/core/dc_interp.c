@@ -29,6 +29,7 @@ typedef struct {
     uint8_t tao;        /* PART: TAO state of this part. ARRAY: TAO state for the last element. */
     uint8_t open;       /* ARRAY: decoding a TAO array whose length comes from the payload */
     uint8_t stop;       /* ARRAY: a partial element was dropped; finish now */
+    uint8_t probe;      /* ARRAY: full, and trial-decoding one more element (stores nothing) */
     uint8_t len_size;   /* ARRAY: bytes of the struct's len field (struct tier, open arrays) */
     uint16_t type;      /* PART: the type. ARRAY: the element type. */
     uint16_t next;      /* PART: next field to visit */
@@ -63,6 +64,7 @@ struct ctx {
     size_t bit;
     size_t vpos;
     unsigned sp;
+    bool probing;       /* decoding without storing (an open TAO array's trial element) */
     frame_t stack[DC_MAX_DEPTH];
 };
 
@@ -233,7 +235,7 @@ static int dec_scalar(ctx_t* c, const uint8_t* f, uint8_t* p)
     const uint8_t code = f[0], bits = f[1];
     dc_raw_t raw;
     const int r = get(c, bits, &raw);
-    if (r != DC_OK) return r;
+    if (r != DC_OK || c->probing) return r;
 #if DC_FEATURE_VALUES
     if (c->values) return c->vdec(c, f, raw);
 #endif
@@ -452,6 +454,8 @@ static int push_part(ctx_t* c, uint16_t type, unsigned part, bool tao, uint8_t* 
         r = get(c, tag_bits, &tag);
         if (r != DC_OK) return r;
         if (tag >= fr->end) return DC_ERR_UNION_TAG;
+        if (c->probing) {
+        } else
 #if DC_FEATURE_VALUES
         if (c->values) r = push_value(c, DC_VALUE_TAG, tag);
         else
@@ -522,6 +526,8 @@ static int do_field(ctx_t* c, frame_t* fr, uint16_t fi)
                 if (n > max) return DC_ERR_ARRAY_LENGTH;
                 count = (uint32_t)n;
             }
+            if (c->probing) {
+            } else
 #if DC_FEATURE_VALUES
             if (c->values) {
                 if ((r = push_value(c, DC_VALUE_COUNT, count)) != DC_OK) return r;
@@ -545,7 +551,7 @@ static int do_field(ctx_t* c, frame_t* fr, uint16_t fi)
                 dc_copy(c->out + (c->bit >> 3), data, count);
             } else {
                 if (n > c->in_bits - c->bit) return DC_ERR_SHORT;
-                dc_copy(data, c->in + (c->bit >> 3), count);
+                if (!c->probing) dc_copy(data, c->in + (c->bit >> 3), count);
             }
             c->bit += n;
             return DC_OK;
@@ -565,6 +571,7 @@ static int do_field(ctx_t* c, frame_t* fr, uint16_t fi)
     a->tao = (tao_applies ? false : ftao) ? 1U : 0U;
     a->open = open ? 1U : 0U;
     a->stop = 0;
+    a->probe = 0;
     a->idx = 0;
     a->count = count;
     a->max = max;
@@ -585,32 +592,12 @@ static int do_field(ctx_t* c, frame_t* fr, uint16_t fi)
 }
 
 #if DC_FEATURE_STRUCT_ARRAYS
-#if DC_FEATURE_TAO_OPEN
-/* Fewest bits a structure (TAO off, as items of a TAO array are) can take: whatever is left in
- * the payload below this is a partial item, never a further one. */
-static uint32_t min_bits(const dc_schema_t* s, uint16_t type, unsigned depth)
-{
-    const uint8_t* e = dc_type_entry(s, type);
-    const uint32_t first = dc_rd16(e + DC_T_FIRST);
-    const unsigned count = e[DC_T_COUNT];
-    const bool is_union = (e[DC_T_UNION] & 1U) != 0U;
-    uint32_t total = 0, least = 0xFFFFFFFFU;
-    for (unsigned i = 0; i < count; i++) {
-        const uint8_t* f = dc_field_entry(s, first + i);
-        uint32_t el = f[1];
-        if (f[0] == DC_CODE_STRUCT) el = depth ? min_bits(s, dc_rd16(f + 6), depth - 1U) : 0U;
-        const uint32_t m = (f[2] & DC_FF_DYNAMIC) ? f[3] : (f[2] & DC_FF_STATIC) ? dc_rd16(f + 4) * el : el;
-        if (m < least) least = m;
-        total += m;
-    }
-    return is_union ? (e[DC_T_TAGS] & 0xFU) + least : total;
-}
-#endif
-
 static int step_array(ctx_t* c, frame_t* a)
 {
 #if DC_FEATURE_TAO_OPEN
     if (a->open) {
+        /* Back from a trial element that decoded completely: there are too many items. */
+        if (a->probe) return DC_ERR_ARRAY_LENGTH;
         if (a->stop || c->in_bits - c->bit < 8U) {
 #if DC_FEATURE_VALUES
             if (c->values) c->vout[a->count_slot].v.u = a->idx;
@@ -620,14 +607,16 @@ static int step_array(ctx_t* c, frame_t* a)
             c->sp--;
             return DC_OK;
         }
-        if (a->idx >= a->max) {
-            /* Full: a trailing partial item is dropped (receive policy), a further item is too many. */
-            if (c->in_bits - c->bit >= min_bits(c->s, a->type, DC_MAX_DEPTH)) return DC_ERR_ARRAY_LENGTH;
-            a->stop = 1;
-            return DC_OK;
-        }
         a->restart_bit = c->bit;
         a->restart_value = c->vpos;
+        if (a->idx >= a->max) {
+            /* Full: decode one more element without storing it.  A short payload inside it
+             * makes it a partial item to drop (recover_short); a complete one is too many. */
+            a->probe = 1;
+            c->probing = true;
+            a->idx++;
+            return push_part(c, a->type, 0, false, a->base);
+        }
         const uint32_t i = a->idx++;
         return push_part(c, a->type, 0, false, a->base ? a->base + i * a->stride : NULL);
     }
@@ -651,6 +640,8 @@ static int recover_short(ctx_t* c)
             c->sp = k + 1U;
             a->idx--;
             a->stop = 1;
+            a->probe = 0;
+            c->probing = false;
             c->bit = a->restart_bit;
             c->vpos = a->restart_value;
             return DC_OK;

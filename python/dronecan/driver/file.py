@@ -57,7 +57,7 @@ class file(AbstractDriver):
         self.first_receive = False
 
     def close(self):
-        if self.file is not None:
+        if self.file is not None and not self.file.closed:
             self.file.flush()
             self.file.close()
 
@@ -157,6 +157,13 @@ class file(AbstractDriver):
                 time.sleep(time_to_next_frame)
             else:
                 return None
+        # Deliver on the playback timeline too: receivers time transfers by these stamps, against
+        # their own clock (as fast as possible: the delivery time).
+        if self.speedup == -1:
+            self.curr_frame.ts_monotonic = curr_time
+        elif self.speedup != 1:
+            offset = self.curr_frame.ts_monotonic - self.start_monotonic_ts
+            self.curr_frame.ts_monotonic = self.start_monotonic_ts + offset / self.speedup
         self.curr_frame.ts_real = time.time()
         frame = self.curr_frame
         self.curr_frame = None

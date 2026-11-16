@@ -65,9 +65,9 @@ nothing. On Cortex-M0 (`tools/measure_size.py`: encode and decode every part):
 
 | Types | Generated code | Interpreter | Interpreter, `--no-reflective` |
 | --- | --- | --- | --- |
-| 6 node types | 3,094 B | 4,007 B | 3,795 B |
-| 20 peripheral types | 11,000 B | 6,837 B | 6,389 B |
-| All 126 standard types with IDs | 49,086 B | 17,813 B | 16,729 B |
+| 6 node types | 3,094 B | 4,043 B | 3,803 B |
+| 20 peripheral types | 11,156 B | 6,773 B | 6,273 B |
+| All 126 standard types with IDs | 49,390 B | 17,749 B | 16,613 B |
 
 The interpreter's tables cost 16 B per type, 1 B per field plus 8 B per distinct field shape in
 the blob (fields repeat a few shapes: 116 serve the 719 fields of the standard set), and 6 B per

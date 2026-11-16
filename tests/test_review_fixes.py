@@ -24,6 +24,7 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'python'))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # test_python's helpers
 os.environ.setdefault('SFWA_DRONECAN_CACHE', os.path.join(tempfile.gettempdir(), 'sfwa_dronecan_test_cache'))
 
 from sfwa_dronecan import cgen, config, dsdl  # noqa: E402
@@ -71,6 +72,16 @@ class Transport(unittest.TestCase):
         for cid, data in fr[:2] + fr:            # two frames, then the whole transfer again
             now += 100
             got += rx.rx(cid, data, now)[1]
+        self.assertEqual([t.payload for t in got], [payload])
+
+    def test_delayed_duplicate_start(self):
+        payload = bytes(range(40))
+        fr = self.frames(payload, 3)
+        rx, got, now = self.receiver(), [], 1000
+        for k in (0, 1, 2, 0, 3, 4, 5):             # a late copy of the start frame mid-transfer
+            now += 100
+            got += rx.rx(fr[k][0], fr[k][1], now)[1]
+        self.assertEqual(len(fr), 6)
         self.assertEqual([t.payload for t in got], [payload])
 
     def test_continuation_without_start(self):
@@ -207,6 +218,60 @@ class Generator(unittest.TestCase):
                 subprocess.check_call([CC] + WARN + ['-c', os.path.join(tmp, 'dronecan.c'), '-o',
                                                      os.path.join(tmp, 'x.o')])
 
+    def test_service_part_schema_passes_check(self):
+        for spec in ('request:encode', 'response:decode'):
+            tmp = tempfile.mkdtemp()
+            generate(tmp, {'uavcan.protocol.file.Read': spec}, codecs={'uavcan.protocol.file.Read': 'interpreter'})
+            out = run_c(tmp, r'''
+#include <stdio.h>
+#include "dronecan.h"
+int main(void) { printf("%d\n", dc_schema_check(dronecan_schema.blob, dronecan_schema.size)); return 0; }
+''')
+            self.assertEqual(out.strip(), '0', spec)
+
+    def test_tao_variable_partial_item(self):
+        """Fix2 with one ECEF item (maximum 1) and most of a second, variable-length one."""
+        from sfwa_dronecan import values as V
+        from sfwa_dronecan.runtime.codec import Codec, CodecError
+        ns = dsdl.load([UAVCAN])
+        fix2, ecef = ns.types['uavcan.equipment.gnss.Fix2'], ns.types['uavcan.equipment.gnss.ECEFPositionVelocity']
+
+        def zero(part):
+            out = {}
+            for f in part.fields:
+                t = f.type
+                if f.name is None:
+                    continue
+                if t.category == 'compound':
+                    out[f.name] = zero(t.request)
+                elif t.category == 'array':
+                    el = 0.0 if t.element.category == 'primitive' and t.element.kind == 'float' else 0
+                    out[f.name] = [] if t.mode == 'dynamic' else [el] * t.max_size
+                else:
+                    out[f.name] = 0.0 if t.kind == 'float' else (False if t.kind == 'bool' else 0)
+            return out
+
+        m, e = zero(fix2.request), zero(ecef.request)
+        e['covariance'] = [1.0, 2.0, 3.0]
+        m['ecef_position_velocity'] = [e]
+        c = Codec([fix2])
+        base, _ = c.encode(fix2, 0, V.to_values(fix2, 'message', m), True)
+        item, _ = Codec([ecef]).encode(ecef, 0, V.to_values(ecef, 'message', e), False)
+        partial, extra = base + item[:-2], base + item     # partial: longer than the item's minimum size
+        got = V.from_values(fix2, 'message', c.decode(fix2, 0, partial, True)[0])
+        self.assertEqual(len(got['ecef_position_velocity']), 1)
+        with self.assertRaises(CodecError):
+            c.decode(fix2, 0, extra, True)
+        tmp = tempfile.mkdtemp()
+        generate(tmp, {'uavcan.equipment.gnss.Fix2': 'decode'})
+        prog = ['#include <stdio.h>', '#include "dronecan.h"', 'int main(void) {']
+        for name, p in (('partial', partial), ('extra', extra)):
+            prog.append('  { static const uint8_t b[] = {%s}; struct uavcan_equipment_gnss_Fix2 m;' % ', '.join(map(str, p)))
+            prog.append('    int32_t r = dc_decode_uavcan_equipment_gnss_Fix2(b, sizeof b, &m, true);')
+            prog.append('    printf("%d ", r >= 0 ? (int)m.ecef_position_velocity.len : (int)r); }')
+        prog += ['  return 0;', '}']
+        self.assertEqual(run_c(tmp, '\n'.join(prog) + '\n').split(), ['1', '-5'])
+
     def test_tao_partial_item_at_maximum(self):
         for codecs in (None, {'uavcan.equipment.actuator.ArrayCommand': 'interpreter'}):
             tmp = tempfile.mkdtemp()
@@ -288,7 +353,8 @@ class NodeAndApps(unittest.TestCase):
         from dronecan.node import Node
         from sfwa_dronecan.vbus import VirtualBus, VirtualClock, CNodeLibrary
         from test_python import sim_node_library
-        for low, high in ((5, 5), (1, 1)):
+        # (range, preferred ID, expected): both ends usable; a preference outside the range is not
+        for low, high, preferred, expected in ((5, 5, 0, 5), (1, 1, 0, 1), (100, 125, 1, 100), (100, 125, 0, 125)):
             tmp = tempfile.mkdtemp()
             lib = sim_node_library(tmp)
             clock = VirtualClock()
@@ -297,9 +363,11 @@ class NodeAndApps(unittest.TestCase):
             monitor = dronecan.app.node_monitor.NodeMonitor(server)
             dronecan.app.dynamic_node_id.CentralizedServer(server, monitor, dynamic_node_id_range=(low, high))
             c = CNodeLibrary(bus, lib)
+            c.lib.sim_set_preferred.argtypes = [ctypes.c_uint8]
+            c.lib.sim_set_preferred(preferred)
             bus.run(6.0, nodes=[server])
             c.lib.sim_node_id.restype = ctypes.c_uint8
-            self.assertEqual(c.lib.sim_node_id(), low, (low, high))
+            self.assertEqual(c.lib.sim_node_id(), expected, (low, high, preferred))
 
 
 class Drivers(unittest.TestCase):
@@ -367,6 +435,57 @@ class Drivers(unittest.TestCase):
         finally:
             filedrv.time = real_time
         self.assertEqual(emitted, [0.0, 5.0, 10.0])
+
+    def test_file_playback_through_node(self):
+        import importlib
+        import struct
+        import dronecan
+        from dronecan import transport
+        from dronecan.dsdl import common
+        from dronecan.node import Node
+        filedrv = importlib.import_module('dronecan.driver.file')
+        tmp = tempfile.mkdtemp()
+        path = os.path.join(tmp, 'log.bin')
+        with open(path, 'wb') as f:
+            for k in range(2):                         # two multi-frame transfers, 1 s apart
+                msg = dronecan.uavcan.protocol.debug.LogMessage(source='rec', text='recorded message %d' % k)
+                frames = transport.Transfer(payload=msg, source_node_id=10, transfer_id=k, transfer_priority=16).to_frames()
+                for i, fr in enumerate(frames):
+                    data = bytes(fr.bytes)
+                    t = 100.0 + k + 0.005 * i
+                    f.write(struct.pack('<HQHHHL', filedrv.FILE_MAGIC, int(t * 1e6), common.crc16_from_bytes(data),
+                                        len(data), 0, fr.message_id | (1 << 31)) + data)
+
+        class FakeTime:
+            now = 500.0
+
+            @staticmethod
+            def monotonic():
+                return FakeTime.now
+
+            @staticmethod
+            def time():
+                return FakeTime.now
+
+            @staticmethod
+            def sleep(dt):
+                FakeTime.now += dt
+
+        real_time = filedrv.time
+        filedrv.time = FakeTime
+        try:
+            for speedup in (1, 2, -1):
+                FakeTime.now = 500.0
+                node = Node(filedrv.file(path, readonly=True, speedup=speedup), clock=FakeTime.monotonic)
+                got = []
+                node.add_handler(dronecan.uavcan.protocol.debug.LogMessage, lambda e: got.append(str(e.message.text)))
+                while FakeTime.now < 504.0:
+                    node.spin(0)
+                    FakeTime.now += 0.001
+                node.close()
+                self.assertEqual(got, ['recorded message 0', 'recorded message 1'], speedup)
+        finally:
+            filedrv.time = real_time
 
     def test_python_can_standard_frames(self):
         from dronecan.driver import python_can

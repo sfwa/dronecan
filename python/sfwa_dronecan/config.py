@@ -281,4 +281,19 @@ class Plan:
                 f['max_payload'] = max(f['max_payload'], part.max_bytes(tao=False))
         if f['canard_shim']:
             f['float16'] = True       # canardConvertNativeFloatToFloat16 and friends
+        if self.config.profile != 'bootloader':
+            # The schema blob carries every part of every type, selected or not, and the
+            # checker refuses fields needing a switch the build left out: turn those on.
+            for t in self.types:
+                for _, part in t.parts():
+                    f['union'] |= part.union
+                    for fld in part.fields:
+                        ft = fld.type
+                        el = ft.element if ft.category == 'array' else ft
+                        if ft.category == 'array' and el.category == 'compound':
+                            f['struct_arrays'] = True
+                        if el.category in ('primitive', 'void') and el.bitlen > 32:
+                            f['wide'] = True
+                        if el.category == 'primitive' and el.kind == 'float' and el.bitlen == 16:
+                            f['float16'] = True
         return f

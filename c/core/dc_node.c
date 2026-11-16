@@ -499,9 +499,10 @@ int dc_rx_frame(dc_node_t* n, const dc_frame_t* f, uint64_t now)
     }
     if (m.iface != s->iface) return DC_RX_OTHER_IFACE;
     if (sot && !eot && f->len < 3U) return rx_error(n, DC_RX_BAD_FRAME);
-    /* A start frame always has toggle 0 and may restart the current transfer; any other frame
-     * continues one that is in progress, with the expected toggle. */
-    if (sot ? toggle != 0U : toggle != s->toggle) return rx_error(n, DC_RX_WRONG_TOGGLE);
+    /* Every frame carries the expected toggle (4.1), so a delayed copy of a start frame cannot
+     * reset a transfer in progress; a start frame also has toggle 0.  A start frame that does
+     * line up restarts the transfer from scratch (below). */
+    if (toggle != s->toggle || (sot && toggle != 0U)) return rx_error(n, DC_RX_WRONG_TOGGLE);
     if (m.tid != s->tid) return rx_error(n, DC_RX_UNEXPECTED_TID);
     if (!sot && (s->state & ST_ACTIVE) == 0U) return rx_error(n, DC_RX_MISSED_START);
 

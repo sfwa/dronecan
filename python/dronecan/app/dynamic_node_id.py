@@ -195,7 +195,8 @@ class CentralizedServer(object):
             # If an ID was requested but not allocated yet, allocate the first
             # ID equal to or higher than the one that was requested
             if node_requested_id and not node_allocated_id:
-                for node_id in range(node_requested_id, self._dynamic_node_id_range[1] + 1):   # both ends
+                low, high = self._dynamic_node_id_range
+                for node_id in range(max(node_requested_id, low), high + 1):   # within the range, both ends
                     if not self._allocation_table.is_known_node_id(node_id):
                         node_allocated_id = node_id
                         break

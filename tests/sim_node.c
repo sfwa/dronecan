@@ -12,6 +12,7 @@ static dc_services_t svc;
 static dc_node_t node;
 static uint8_t arena[32768] __attribute__((aligned(8)));
 static int started;
+static uint8_t preferred;
 static uint32_t seed = 0x2545F491U;
 
 static uint32_t rnd(void* user)
@@ -35,7 +36,7 @@ static void start(uint64_t now)
     svc.info.status.mode = 0;     /* operational */
     svc.random = rnd;
     svc.status_period_ms = 500;
-    svc.preferred_node_id = 0;
+    svc.preferred_node_id = preferred;
     static const dc_subscription_t subs[] = { DC_SERVICES_SUBSCRIPTIONS(&svc) };
     dc_node_config_t c;
     memset(&c, 0, sizeof c);
@@ -83,3 +84,4 @@ EXPORT void sim_tick(uint64_t now_us)
 }
 
 EXPORT uint8_t sim_node_id(void) { return node.node_id; }
+EXPORT void sim_set_preferred(uint8_t node_id) { preferred = node_id; }     /* before the first tick */

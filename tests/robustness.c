@@ -21,6 +21,9 @@ static uint64_t rnd(void)
     return rng_state;
 }
 
+/* Schema format 4 header size (dc_internal.h's DC_HDR_SIZE): the hash covers what follows. */
+#define SCHEMA_HEADER 64U
+
 static uint64_t crc64we(const uint8_t* d, size_t n)
 {
     uint64_t c = ~0ULL;
@@ -86,8 +89,8 @@ int main(int argc, char** argv)
         const int flips = 1 + (int)(rnd() % 4);
         for (int k = 0; k < flips; k++) blob[rnd() % size] ^= (uint8_t)(1U << (rnd() % 8));
         if (rnd() % 8 == 0) size = (size_t)(rnd() % size);                     /* truncation */
-        if (size >= 56 && (rnd() & 1)) {                                       /* defeat the hash */
-            const uint64_t h = crc64we(blob + 56, size - 56);
+        if (size >= SCHEMA_HEADER && (rnd() & 1)) {                            /* defeat the hash */
+            const uint64_t h = crc64we(blob + SCHEMA_HEADER, size - SCHEMA_HEADER);
             for (int k = 0; k < 8; k++) blob[16 + k] = (uint8_t)(h >> (8 * k));
             if (rnd() & 1) for (int k = 0; k < 4; k++) blob[8 + k] = (uint8_t)(size >> (8 * k));
         }
