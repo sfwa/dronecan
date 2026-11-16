@@ -296,12 +296,14 @@ static int push_float(ctx_t* c, double d)
 /* double -> float as chapter 3 casts it.  Only the value-list tier converts from double. */
 static float f32_from_double(double d, bool truncated)
 {
-    const double threshold = 3.4028235677973366e38;   /* FLT_MAX plus half an ulp */
+    /* FLT_MAX plus half an ulp, built from its bits: a literal would become a float under
+     * -fsingle-precision-constant (ArduPilot builds with it). */
+    const double threshold = dc_f64_from_bits(0x47EFFFFFF0000000ULL);
     if (d != d) {
         return dc_f32_from_bits(0x7FC00000U);
     }
     if (d >= threshold || d <= -threshold) {
-        const bool inf = d > 1.7976931348623157e308 || d < -1.7976931348623157e308;
+        const bool inf = d - d != 0.0;      /* inf - inf is NaN; finite - itself is 0 */
         const uint32_t sign = d < 0 ? 0x80000000U : 0U;
         return dc_f32_from_bits(sign | ((inf || truncated) ? 0x7F800000U : 0x7F7FFFFFU));
     }

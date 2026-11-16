@@ -242,6 +242,24 @@ class Examples(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr[-2000:])
 
 
+class Shim(unittest.TestCase):
+    def test_shim_scenarios(self):
+        """Concurrent reassembly in a 4000-byte pool, seed cache, peek cache, pool statistics."""
+        for canfd in (False, True):
+            with self.subTest(canfd=canfd):
+                tmp = tempfile.mkdtemp()
+                generate(tmp, EXAMPLE_TYPES, frame='both' if canfd else 'classic', shim=True)
+                exe = os.path.join(tmp, 'shim')
+                defs = ['-DCANARD_ENABLE_CANFD=1'] if canfd else []
+                subprocess.check_call([CC, '-std=c11', '-g', '-O1', '-Wall', '-Wextra', '-Werror',
+                                       '-fsanitize=address,undefined', '-fno-sanitize-recover=all'] + defs +
+                                      ['-I' + tmp, os.path.join(HERE, 'shim_scenarios.c'), os.path.join(tmp, 'dronecan.c'),
+                                       '-o', exe])
+                r = subprocess.run([exe], capture_output=True, text=True)
+                print('\n' + r.stdout.strip(), file=sys.stderr)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr[-3000:])
+
+
 def compare_source(cases, headers):
     out = ['#include <stdio.h>', '#include <string.h>', '#include <stdbool.h>', '#include <canard.h>']
     out += ['#include <%s>' % h for h in headers]

@@ -58,6 +58,9 @@ extern "C" {
 #ifndef DC_FEATURE_STRUCT_ARRAYS
 #define DC_FEATURE_STRUCT_ARRAYS 1   /* arrays whose items are structures */
 #endif
+#ifndef DC_FEATURE_DYNAMIC
+#define DC_FEATURE_DYNAMIC 1         /* the transport's accept hook and shared block pool (the libcanard shim) */
+#endif
 #ifndef DC_FEATURE_TAO_OPEN
 #define DC_FEATURE_TAO_OPEN 1        /* decoding TAO arrays of structures */
 #endif
@@ -89,8 +92,15 @@ typedef uint32_t dc_raw_t;
 
 /* Write or read n bits (1..64, or 1..32 without DC_FEATURE_WIDE) at a bit offset, using the
  * chapter 3 scalar layout.  Writing clears each byte it enters, so output needs no clearing. */
+void dc_wr_u32(uint8_t* buffer, int32_t bit, uint32_t value, unsigned n);      /* n 1..32 */
+uint32_t dc_rd_u32(const uint8_t* buffer, int32_t bit, unsigned n);
+#if DC_FEATURE_WIDE
 void dc_wr(uint8_t* buffer, int32_t bit, dc_raw_t value, unsigned n);
 dc_raw_t dc_rd(const uint8_t* buffer, int32_t bit, unsigned n);
+#else
+#define dc_wr(buffer, bit, value, n) dc_wr_u32((buffer), (bit), (value), (n))
+#define dc_rd(buffer, bit, n) dc_rd_u32((buffer), (bit), (n))
+#endif
 
 static inline int32_t dc_sext32(uint32_t v, unsigned n)
 {
@@ -113,8 +123,14 @@ void dc_copy(void* dst, const void* src, size_t n);
 void dc_zero(void* dst, size_t n);
 #else
 #include <string.h>
+#if defined(__GNUC__)
+/* The builtins let small constant-size copies inline even under -ffreestanding/-fno-builtin. */
+#define dc_copy(dst, src, n) __builtin_memcpy((dst), (src), (n))
+#define dc_zero(dst, n) __builtin_memset((dst), 0, (n))
+#else
 #define dc_copy(dst, src, n) memcpy((dst), (src), (n))
 #define dc_zero(dst, n) memset((dst), 0, (n))
+#endif
 #endif
 
 #if DC_FEATURE_FLOAT16
@@ -240,6 +256,7 @@ typedef struct {
     uint8_t len;                     /* data bytes, tail byte included */
     uint8_t iface;                   /* received: interface index; to send: mask of interfaces */
     uint8_t flags;                   /* DC_FRAME_FLAG_* */
+    uint8_t reserved;                /* keeps data word-aligned (free: the struct is padded anyway) */
     uint8_t data[DC_FRAME_MAX];
 #if !DC_PROFILE_BOOTLOADER
     uint64_t deadline_us;            /* to send: drop after this time; 0 means never */
@@ -375,11 +392,14 @@ typedef struct {
     uint16_t tx_capacity;            /* frames in the transmit queue */
     uint8_t tid_slots;               /* outgoing transfer IDs kept by dc_publish/dc_request */
     uint8_t pending_requests;        /* outstanding dc_request calls */
-    dc_accept_fn_t accept;           /* optional, with the pool below */
+    /* Dynamic acceptance (the libcanard shim).  Transfers no subscription names are offered to
+     * `accept`; their sessions and reassembly come from `dynamic_blocks` more blocks of the
+     * node's block pool, which the transmit queue shares, and a completed multi-frame transfer
+     * is gathered into one buffer of `dynamic_buffer_size` bytes (the longest receivable). */
+    dc_accept_fn_t accept;
     dc_handler_t accept_handler;
     void* accept_user;
-    uint16_t dynamic_sessions;
-    uint16_t dynamic_buffers;
+    uint16_t dynamic_blocks;
     uint16_t dynamic_buffer_size;
 } dc_node_config_t;
 
@@ -390,11 +410,16 @@ typedef struct {
 } dc_node_stats_t;
 
 /* Internal state, in the arena.  Declared here only so dc_node_t has a size. */
+#ifndef DC_DYNAMIC_BUCKETS
+#define DC_DYNAMIC_BUCKETS 16U           /* hash buckets for dynamic sessions; a power of two */
+#endif
 typedef struct {
-    uint64_t ts_us, prev_ts_us;      /* first frame of the current and previous transfer */
+    uint64_t ts_us;                  /* first frame of the current transfer */
+    uint32_t prev_ts;                /* low 32 bits of the previous transfer's ts_us */
     uint32_t key;                    /* transfer << 24 | data type ID << 8 | source; 0: free */
     uint32_t interval_us;            /* transfer interval estimate: the iface switch delay */
-    uint16_t crc, expected_crc, length, buffer, seed;
+    uint16_t crc, expected_crc, length, seed;
+    uint16_t head, tail, next;       /* dynamic sessions: reassembly chain, hash bucket chain */
     uint8_t tid, toggle, iface, state;
 } dc_session_t;
 typedef struct { dc_session_t* sessions; uint8_t* buffers; uint16_t count, buffer_size; } dc_pool_t;
@@ -412,12 +437,14 @@ struct dc_node {
     uint8_t node_id;                 /* first: the libcanard shim overlays CanardInstance.node_id here */
     dc_node_config_t cfg;
     dc_pool_t* pools;                /* one per subscription */
-    dc_pool_t dynamic;
-    uint8_t* dynamic_buffer_used;
-    dc_tx_entry_t* tx;
+    uint8_t* blocks;                 /* the block pool: transmit entries, dynamic sessions, reassembly */
+    uint16_t* buckets;               /* dynamic session hash: first block of each bucket's chain */
+    uint8_t* delivery;               /* dynamic transfers are gathered here before delivery */
     dc_tid_slot_t* tids;
     dc_pending_t* pending;
-    uint16_t tx_head, tx_free, tx_used;
+    uint16_t block_size, block_count, free_head, free_count, peak_used;
+    uint16_t tx_head, tx_used;
+    uint16_t tx_seq;                 /* changes whenever the transmit queue does */
     dc_node_stats_t stats;
 };
 

@@ -141,7 +141,8 @@ class Transport(unittest.TestCase):
             build(tmp, frame)
             exe = os.path.join(tmp, 'scenarios')
             subprocess.check_call([CC, '-std=c11', '-Wall', '-Wextra', '-Werror'] + SAN +
-                                  ['-I' + tmp, os.path.join(HERE, 'node_scenarios.c'), os.path.join(tmp, 'dronecan.c'),
+                                  ['-DDC_FEATURE_DYNAMIC=1', '-I' + tmp, os.path.join(HERE, 'node_scenarios.c'),
+                                   os.path.join(tmp, 'dronecan.c'),
                                    '-o', exe])
             r = subprocess.run([exe], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr[-3000:])

@@ -110,9 +110,24 @@ dc_services_init(&svc, &node, now_us);
 
 `--dsdlc --canard-shim` also provides libcanard's API (`canard.h`: `canardInit`, `canardBroadcastObj`,
 `canardHandleRxFrame`, `canardPeekTxQueue` and the rest) on this transport, so code written for
-libcanard, including its C++ wrappers, builds without libcanard. Received payloads are contiguous,
-and reception follows chapter 4.1 (a repeated single-frame transfer is dropped, where libcanard
-delivers it twice).
+libcanard, including its C++ wrappers, builds without libcanard. As in libcanard, `canardInit`'s
+arena becomes one pool of blocks shared by the transmit queue, receive sessions and reassembly
+(plus one delivery buffer of `DC_CANARD_BUFFER_SIZE` bytes), so the shim accepts whatever
+`should_accept` admits, many senders at once, and frees idle sessions on `canardCleanupStaleTransfers`.
+Received payloads are contiguous, and reception follows chapter 4.1 (a repeated single-frame
+transfer is dropped, where libcanard delivers it twice). The block pool is compiled only with the
+shim (`DC_FEATURE_DYNAMIC`); native builds keep their fixed, pre-sized subscriptions.
+
+In ArduPilot's AP_Periph (MatekL431-Periph, classic CAN; CubeOrange-periph, CAN FD) the shim and
+generated code replace libcanard and dronecan_dsdlc unchanged:
+
+| Board | Stock flash / static RAM | sfwa-dronecan flash / static RAM | DroneCAN code, stock → sfwa |
+| --- | --- | --- | --- |
+| MatekL431-Periph | 207,816 / 30,668 B | 208,328 / 30,868 B | 10,042 → 10,361 B |
+| CubeOrange-periph | 304,372 / 125,120 B | 306,512 / 125,380 B | 9,974 → 11,948 B |
+
+On CAN FD only the types whose last field is a TAO-eligible array get a second, TAO-aware codec,
+which is where most of the difference there comes from.
 
 ### Other tools
 

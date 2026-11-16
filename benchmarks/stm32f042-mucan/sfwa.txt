@@ -1,47 +1,47 @@
 # bench sfwa-dronecan (fast path) core_hz=48000000 timer_read_overhead=4 runs=8
 msg NodeStatus bytes=7 frames=1 ok=8 failed=0
   encode min=129 med=129 max=129
-  tx_enqueue min=995 med=995 max=1134
-  tx_dequeue min=413 med=413 max=413
+  tx_enqueue min=1080 med=1080 max=1219
+  tx_dequeue min=470 med=470 max=470
   tx_driver min=47 med=47 max=47
   rx_driver min=83 med=83 max=83
-  rx_transport min=1099 med=1099 max=1559
+  rx_transport min=799 med=799 max=1259
   decode min=109 med=109 max=109
-  tx_total min=1584 med=1584 max=1723
-  rx_total min=1291 med=1291 max=1751
-  rx_latency min=1231 med=1231 max=1691
+  tx_total min=1726 med=1726 max=1865
+  rx_total min=991 med=991 max=1451
+  rx_latency min=930 med=930 max=1390
 msg esc.RawCommand x8 bytes=14 frames=3 ok=8 failed=0
-  encode min=1614 med=1614 max=1614
-  tx_enqueue min=3480 med=3485 max=3593
-  tx_dequeue min=1239 med=1239 max=1239
+  encode min=1340 med=1340 max=1340
+  tx_enqueue min=2097 med=2097 max=2206
+  tx_dequeue min=1410 med=1410 max=1410
   tx_driver min=141 med=141 max=141
   rx_driver min=249 med=249 max=249
-  rx_transport min=5094 med=5099 max=5558
-  decode min=1806 med=1806 max=1806
-  tx_total min=6474 med=6479 max=6587
-  rx_total min=7149 med=7154 max=7613
-  rx_latency min=3290 med=3317 max=3318
+  rx_transport min=3016 med=3016 max=3476
+  decode min=1190 med=1190 max=1190
+  tx_total min=4988 med=4988 max=5097
+  rx_total min=4455 med=4455 max=4915
+  rx_latency min=2250 med=2270 max=2270
 msg gnss.Fix2 bytes=62 frames=10 ok=8 failed=0
-  encode min=2934 med=2934 max=2934
-  tx_enqueue min=12419 med=12428 max=12491
-  tx_dequeue min=4130 med=4130 max=4130
+  encode min=2617 med=2617 max=2617
+  tx_enqueue min=5753 med=5753 max=5826
+  tx_dequeue min=4700 med=4700 max=4700
   tx_driver min=470 med=470 max=470
   rx_driver min=830 med=830 max=830
-  rx_transport min=18430 med=18439 max=18889
-  decode min=2929 med=2929 max=2929
-  tx_total min=19953 med=19962 max=20025
-  rx_total min=22189 med=22198 max=22648
-  rx_latency min=4327 med=4355 max=4357
+  rx_transport min=10190 med=10190 max=10650
+  decode min=2243 med=2243 max=2243
+  tx_total min=13540 med=13540 max=13613
+  rx_total min=13263 med=13263 max=13723
+  rx_latency min=3286 med=3306 max=3306
 msg LogMessage 90ch bytes=91 frames=14 ok=8 failed=0
-  encode min=1641 med=1641 max=1641
-  tx_enqueue min=18232 med=18253 max=18283
-  tx_dequeue min=5782 med=5782 max=5782
+  encode min=1587 med=1587 max=1587
+  tx_enqueue min=7935 med=7935 max=7972
+  tx_dequeue min=6580 med=6580 max=6580
   tx_driver min=658 med=658 max=658
   rx_driver min=1162 med=1162 max=1162
-  rx_transport min=26662 med=26683 max=27136
-  decode min=1644 med=1644 max=1644
-  tx_total min=26313 med=26334 max=26364
-  rx_total min=29468 med=29489 max=29942
-  rx_latency min=3198 med=3224 max=3226
-# stack_peak_bytes=552 lib_stack_bytes=316 pool_peak_bytes=1112 pool_capacity_bytes=1144
+  rx_transport min=14718 med=14718 max=15178
+  decode min=1556 med=1556 max=1556
+  tx_total min=16760 med=16760 max=16797
+  rx_total min=17436 med=17436 max=17896
+  rx_latency min=2674 med=2694 max=2694
+# stack_peak_bytes=524 lib_stack_bytes=324 pool_peak_bytes=1112 pool_capacity_bytes=1144
 # end

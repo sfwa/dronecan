@@ -7,11 +7,11 @@
  * C++ wrappers (canard/publisher.h and friends).  Differences from libcanard:
  *   - received payloads are contiguous: payload_head holds the whole transfer and
  *     payload_middle and payload_tail are NULL (canardDecodeScalar works either way);
- *   - the memory arena is split at canardInit between the transmit queue, receive sessions
- *     and reassembly buffers of DC_CANARD_BUFFER_SIZE bytes, instead of one block pool;
+ *   - the memory arena becomes a pool of blocks shared by the transmit queue, receive sessions
+ *     and reassembly, as libcanard's is, plus one DC_CANARD_BUFFER_SIZE delivery buffer that a
+ *     completed transfer is gathered into; pool statistics count those blocks;
  *   - reception follows chapter 4.1 (repeats of a single-frame transfer are dropped, redundant
- *     interfaces fail over), and saturation and TAO follow the spec as in the rest of the library;
- *   - pool statistics count transmit queue frames.
+ *     interfaces fail over), and saturation and TAO follow the spec as in the rest of the library.
  */
 #if DC_FEATURE_CANARD_SHIM
 #ifndef CANARD_H
@@ -48,6 +48,10 @@ extern "C" {
 #define CANARD_STATIC_ASSERT(c, m) static_assert(c, m)
 #else
 #define CANARD_STATIC_ASSERT(c, m) _Static_assert(c, m)
+#endif
+#ifndef CANARD_ASSERT                /* libcanard's drivers use it */
+#include <assert.h>
+#define CANARD_ASSERT(x) assert(x)
 #endif
 #define CANARD_GLUE(a, b) CANARD_GLUE_IMPL_(a, b)
 #define CANARD_GLUE_IMPL_(a, b) a##b
@@ -154,6 +158,10 @@ typedef struct {
     uint16_t peak_usage_blocks;
 } CanardPoolAllocatorStatistics;
 
+#ifndef DC_CANARD_SEED_CACHE
+#define DC_CANARD_SEED_CACHE 4U          /* recent signature -> CRC seed pairs */
+#endif
+
 typedef struct CanardBufferBlock {
     struct CanardBufferBlock* next;
     uint8_t data[1];
@@ -168,7 +176,10 @@ struct CanardInstance {
     CanardOnTransferReception on_reception;
     void* user_reference;
     CanardCANFrame tx_frame;         /* what canardPeekTxQueue returns */
-    CanardPoolAllocatorStatistics statistics;
+    uint16_t tx_seq_seen;            /* the queue's change counter when tx_frame was filled */
+    bool tx_frame_valid;
+    uint8_t seed_next;
+    struct { uint64_t signature; uint16_t seed; bool used; } seed_cache[DC_CANARD_SEED_CACHE];
 #if CANARD_ENABLE_TAO_OPTION
     bool tao_disabled;
 #endif

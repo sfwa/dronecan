@@ -30,27 +30,43 @@ static uint32_t get8(const uint8_t* b, uint32_t bit, unsigned n)
 }
 
 /* Chapter 3 layout: the value's bytes little-endian, the last partial byte holding the
- * remaining high bits, each byte's bits most significant first. */
-void dc_wr(uint8_t* b, int32_t bit, dc_raw_t v, unsigned n)
+ * remaining high bits, each byte's bits most significant first.  The 32-bit versions do the
+ * work; 64-bit values are two 32-bit halves, since the layout goes a byte at a time from the
+ * least significant end.  (On a Cortex-M0 every 64-bit shift is a library call.) */
+void dc_wr_u32(uint8_t* b, int32_t bit, uint32_t v, unsigned n)
 {
     uint32_t pos = (uint32_t)bit;
+#if !DC_PROFILE_BOOTLOADER
+    if ((pos & 7U) == 0U) {                 /* byte-aligned start: whole bytes, then the rest */
+        uint8_t* p = &b[pos >> 3];
+        while (n >= 8U) {
+            *p++ = (uint8_t)v;
+            v >>= 8;
+            n -= 8U;
+        }
+        if (n > 0U) {
+            *p = (uint8_t)((v & ((1U << n) - 1U)) << (8U - n));
+        }
+        return;
+    }
+#endif
     while (n > 0U) {
         const unsigned chunk = n >= 8U ? 8U : n;
-        put8(b, pos, (uint32_t)(v & 0xFFU), chunk);
+        put8(b, pos, v & 0xFFU, chunk);
         v >>= 8;
         pos += chunk;
         n -= chunk;
     }
 }
 
-dc_raw_t dc_rd(const uint8_t* b, int32_t bit, unsigned n)
+uint32_t dc_rd_u32(const uint8_t* b, int32_t bit, unsigned n)
 {
     uint32_t pos = (uint32_t)bit;
-    dc_raw_t v = 0;
+    uint32_t v = 0;
     unsigned shift = 0;
     while (n > 0U) {
         const unsigned chunk = n >= 8U ? 8U : n;
-        v |= (dc_raw_t)get8(b, pos, chunk) << shift;
+        v |= get8(b, pos, chunk) << shift;
         shift += 8U;
         pos += chunk;
         n -= chunk;
@@ -58,6 +74,27 @@ dc_raw_t dc_rd(const uint8_t* b, int32_t bit, unsigned n)
     return v;
 }
 
+#if DC_FEATURE_WIDE
+void dc_wr(uint8_t* b, int32_t bit, dc_raw_t v, unsigned n)
+{
+    if (n <= 32U) {
+        dc_wr_u32(b, bit, (uint32_t)v, n);
+        return;
+    }
+    dc_wr_u32(b, bit, (uint32_t)v, 32U);
+    dc_wr_u32(b, bit + 32, (uint32_t)(v >> 32), n - 32U);
+}
+
+dc_raw_t dc_rd(const uint8_t* b, int32_t bit, unsigned n)
+{
+    if (n <= 32U) return dc_rd_u32(b, bit, n);
+    return (dc_raw_t)dc_rd_u32(b, bit, 32U) | ((dc_raw_t)dc_rd_u32(b, bit + 32, n - 32U) << 32);
+}
+#endif
+
+/* CRC-16-CCITT-FALSE.  The full profile goes four bits at a time from a 32-byte table (a
+ * quarter of the bitwise loop's work); the bootloader profile keeps the smaller bitwise loop. */
+#if DC_PROFILE_BOOTLOADER
 uint16_t dc_crc16(uint16_t crc, const uint8_t* data, size_t n)
 {
     while (n-- > 0U) {
@@ -69,6 +106,20 @@ uint16_t dc_crc16(uint16_t crc, const uint8_t* data, size_t n)
     }
     return crc;
 }
+#else
+uint16_t dc_crc16(uint16_t crc, const uint8_t* data, size_t n)
+{
+    static const uint16_t nibble[16] = {0x0000U, 0x1021U, 0x2042U, 0x3063U, 0x4084U, 0x50A5U, 0x60C6U, 0x70E7U,
+                                        0x8108U, 0x9129U, 0xA14AU, 0xB16BU, 0xC18CU, 0xD1ADU, 0xE1CEU, 0xF1EFU};
+    uint32_t c = crc;
+    while (n-- > 0U) {
+        const uint32_t d = *data++;
+        c = ((c << 4) ^ nibble[((c >> 12) ^ (d >> 4)) & 0xFU]) & 0xFFFFU;
+        c = ((c << 4) ^ nibble[((c >> 12) ^ d) & 0xFU]) & 0xFFFFU;
+    }
+    return (uint16_t)c;
+}
+#endif
 
 #if DC_PROFILE_BOOTLOADER
 /* The empty asm stops GCC and Clang recognising these loops and calling memcpy/memset. */

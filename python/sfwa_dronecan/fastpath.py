@@ -91,12 +91,40 @@ class FastPath:
         self.done = set()
         self.view_usage = {}      # (full name, part) -> set of tao contexts
         self.view_repr = {}       # (full name, part) -> {field index: 'ptr' | 'view' | 'plain'}
+        self._tao_dep = {}        # (full name, part) -> whether its encoding depends on TAO
         self._collect_views()
 
     # ---- TAO helpers ----------------------------------------------------------------------
 
     def top_tao(self):
         return None if self.fixed == 'rt' else self.fixed
+
+    def tao_dependent(self, t, pname):
+        """True if the part's encoding depends on TAO: a field that receives the part's TAO state
+        (the last field, or every member of a union) is a TAO-eligible dynamic array, or a
+        structure, or an array of structures whose element depends on TAO.  Parts that do not
+        get one worker for every TAO state instead of one per state."""
+        key = (t.full_name, pname)
+        if key in self._tao_dep:
+            return self._tao_dep[key]
+        self._tao_dep[key] = False          # no recursive types in valid DSDL
+        part = part_of(t, pname)
+        dep = False
+        for f in (part.fields if part.union else part.fields[-1:]):
+            ft = f.type
+            if ft.category == 'compound':
+                dep = dep or self.tao_dependent(ft, 'message')
+            elif ft.category == 'array':
+                if ft.mode == 'dynamic' and ft.tao_eligible():
+                    dep = True
+                elif ft.element.category == 'compound':
+                    dep = dep or self.tao_dependent(ft.element, 'message')
+        self._tao_dep[key] = dep
+        return dep
+
+    def eff_tao(self, t, pname, tao):
+        """The TAO state a worker is specialised for: the given one, or False if it makes no difference."""
+        return tao if self.tao_dependent(t, pname) else False
 
     @staticmethod
     def field_tao(tao, last):
@@ -121,6 +149,7 @@ class FastPath:
         return spec is not None and ('view' in spec.get('*', set()) or 'view' in spec.get(pname, set()))
 
     def _use_view(self, t, pname, tao):
+        tao = self.eff_tao(t, pname, tao)
         ctxs = self.view_usage.setdefault((t.full_name, pname), set())
         if tao in ctxs:
             return
@@ -252,6 +281,7 @@ class FastPath:
 
     def worker(self, kind, t, pname, a, tao):
         """Name of the worker for (direction, part, entry alignment, TAO state), generating it on demand."""
+        tao = self.eff_tao(t, pname, tao)
         key = (kind, t.full_name, pname, a, tao)
         name = 'dc__%s_%s_%s%s' % (kind, prefix(t, pname), 'x' if a is None else a, TAO_CTX[tao])
         if key not in self.done:
@@ -306,11 +336,11 @@ class FastPath:
         wrapper itself costs nothing.  Views always use generated code."""
         decl, defs = [], []
         tao = self.top_tao()
-        targ = ', tao' if tao is None else ''
         tbit = '(tao ? 1U : 0U)' if tao is None else ('1U' if tao else '0U')
         helpers = set()
         for mode, t, pname, p, mtype in self.functions():
             interp = self.cfg.codec(t.full_name) == 'interpreter' and mode != 'view'
+            targ = ', tao' if self.eff_tao(t, pname, tao) is None else ''
             idx = 'DC_TYPE_' + t.full_name.replace('.', '_').upper()
             packed = '(uint16_t)((%s << 2) | %s | %s)' % (idx, '2U' if pname == 'response' else '0U', tbit)
             if mode == 'encode':
@@ -472,7 +502,7 @@ class Emitter:
             self.write_raw(tg, tb, a)
         else:
             self.line('if (nbits - bit < %d) return DC_ERR_SHORT;' % tb)
-            self.line('const uint32_t %s = (uint32_t)dc_rd(b, bit, %d);' % (tg, tb))
+            self.line('const uint32_t %s = dc_rd_u32(b, bit, %d);' % (tg, tb))
             self.line('if (%s >= %dU) return DC_ERR_UNION_TAG;' % (tg, n))
             self.line('%sunion_tag = (enum %s_type_t)%s;' % (acc, prefix(t, pname), tg))
             self.line('bit += %d;' % tb)
@@ -511,7 +541,7 @@ class Emitter:
     def nested(self, ft, ptr, a, tao, as_view):
         kind = 'v' if (self.kind == 'v' and as_view) else ('e' if self.enc else 'd')
         w = self.fp.worker(kind, ft, 'message', a, tao)
-        targ = ', tao' if tao is None else ''
+        targ = ', tao' if self.fp.eff_tao(ft, 'message', tao) is None else ''
         if self.enc:
             self.line('bit = %s(%s, b, bit%s);' % (w, ptr, targ))
         else:
@@ -551,7 +581,7 @@ class Emitter:
                 self.write_raw(n, lb, a)
             else:
                 self.line('if (nbits - bit < %d) return DC_ERR_SHORT;' % lb)
-                self.line('const uint32_t %s = (uint32_t)dc_rd(b, bit, %d);' % (n, lb))
+                self.line('const uint32_t %s = dc_rd_u32(b, bit, %d);' % (n, lb))
                 self.line('bit += %d;' % lb)
                 self.line('if (%s > %dU) return DC_ERR_ARRAY_LENGTH;' % (n, ft.max_size))
             a = add(a, lb)
@@ -610,6 +640,11 @@ class Emitter:
         ea = a if residue(el, False) == 0 else None
         i = self.var('i')
         wf = self.fp.worker(kind, el, 'message', ea, False)
+        if not self.fp.tao_dependent(el, 'message'):      # one worker serves every item
+            self.open('for (uint32_t %s = 0U; %s < (uint32_t)%s; %s++) {' % (i, i, n, i))
+            self.call(wf, '&%s[%s]' % (data, i), None)
+            self.close()
+            return
         self.open('for (uint32_t %s = 0U; %s + 1U < (uint32_t)%s; %s++) {' % (i, i, n, i))
         self.call(wf, '&%s[%s]' % (data, i), None)
         self.close()
@@ -669,7 +704,7 @@ class Emitter:
             parts = ['((%s)b[(bit >> 3) + %d] << %d)' % (ut, k, 8 * k) for k in range(n // 8)]
             raw = '(%s)' % ' | '.join(parts)
         else:
-            raw = 'dc_rd(b, bit, %d)' % n
+            raw = ('dc_rd(b, bit, %d)' if n > 32 else 'dc_rd_u32(b, bit, %d)') % n
         self.store(ft, lv, raw)
         self.line('bit += %d;' % n)
 
@@ -703,5 +738,8 @@ class Emitter:
                 self.line('b[(bit >> 3) + %d] = (uint8_t)(%s >> %d);' % (k, v, 8 * k))
             self.close()
         else:
-            self.line('dc_wr(b, bit, (dc_raw_t)(%s), %d);' % (value, n))
+            if n > 32:
+                self.line('dc_wr(b, bit, (dc_raw_t)(%s), %d);' % (value, n))
+            else:      # 32-bit helper: no 64-bit shifts on 32-bit cores
+                self.line('dc_wr_u32(b, bit, (uint32_t)(%s), %d);' % (value, n))
         self.line('bit += %d;' % n)

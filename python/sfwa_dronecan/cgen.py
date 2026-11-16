@@ -189,6 +189,9 @@ def feature_defines(plan):
     ]
     out = ['/* Build switches derived from the configured types (profile %s, frames %s). */' % (cfg.profile, cfg.frame)]
     out += ['#define %s %d' % (k, 1 if v else 0) for k, v in flags]
+    # Dynamic acceptance (the transport's accept hook): on with the libcanard shim; define it as 1
+    # before including dronecan.h to use the accept hook directly.
+    out += ['#ifndef DC_FEATURE_DYNAMIC', '#define DC_FEATURE_DYNAMIC %d' % (1 if f['canard_shim'] else 0), '#endif']
     if f['canard_shim']:
         out += ['#ifndef DC_CANARD_BUFFER_SIZE',
                 '#define DC_CANARD_BUFFER_SIZE %dU   /* largest configured part */' % max(f['max_payload'], 64),
@@ -377,13 +380,31 @@ def dsdlc_parts(plan, fp):
 
 
 def dsdlc_declarations(plan, fp):
-    """dronecan_dsdlc's function signatures and libcanard C++ wrapper classes."""
+    """dronecan_dsdlc's API: X_encode/X_decode as static inline wrappers (no code of their own),
+    the service-level _ID/_SIGNATURE macros, and libcanard's C++ wrapper classes."""
+    shim = plan.config.canard_shim
     out = ['/* dsdlc-compatible API: X_encode(msg, buffer[, tao]) returns the length (0 if the message cannot be',
-           ' * encoded); X_decode(transfer, msg) returns true on failure. */']
-    tao_arg = ['#if CANARD_ENABLE_TAO_OPTION', '    , bool tao', '#endif']
+           ' * encoded); X_decode(transfer, msg) returns true on failure. */',
+           '#if CANARD_ENABLE_TAO_OPTION', '#define DC_CANARD_TAO(t) ((t)->tao)', '#else',
+           '#define DC_CANARD_TAO(t) true', '#endif']
+    if not shim:
+        out += ['/* Copy a libcanard transfer (possibly scattered over buffer blocks) into contiguous memory. */',
+                'uint16_t dc_canard_gather(const CanardRxTransfer* t, uint8_t* buf, uint16_t cap);']
     for t, pname, p in dsdlc_parts(plan, fp):
-        out += ['uint32_t %s_encode(struct %s* msg, uint8_t* buffer' % (p, p)] + tao_arg + [');']
-        out.append('bool %s_decode(const CanardRxTransfer* transfer, struct %s* msg);' % (p, p))
+        d = define(t, pname)
+        out += ['static inline uint32_t %s_encode(struct %s* msg, uint8_t* buffer' % (p, p),
+                '#if CANARD_ENABLE_TAO_OPTION', '    , bool tao', '#endif', ') {',
+                '#if !CANARD_ENABLE_TAO_OPTION', '    const bool tao = true;', '#endif',
+                '    const int32_t n = dc_encode_%s(msg, buffer, tao);' % p,
+                '    return n < 0 ? 0U : (uint32_t)n;', '}',
+                'static inline bool %s_decode(const CanardRxTransfer* transfer, struct %s* msg) {' % (p, p)]
+        if shim:      # the shim's payloads are contiguous: decode in place
+            out += ['    return dc_decode_%s(transfer->payload_head, transfer->payload_len, msg, DC_CANARD_TAO(transfer)) < 0;'
+                    % p, '}']
+        else:
+            out += ['    uint8_t buf[%s_MAX_SIZE + 64];' % d,
+                    '    const uint16_t n = dc_canard_gather(transfer, buf, (uint16_t)sizeof buf);',
+                    '    return dc_decode_%s(buf, n, msg, DC_CANARD_TAO(transfer)) < 0;' % p, '}']
     services = {}
     for t, pname, p in dsdlc_parts(plan, fp):
         if t.kind == 'service':
@@ -409,34 +430,17 @@ def dsdlc_declarations(plan, fp):
 
 
 def dsdlc_definitions(plan, fp):
-    shim = plan.config.canard_shim
-    out = ['', '/* ==== dsdlc compatibility ==== */',
-           '#if CANARD_ENABLE_TAO_OPTION', '#define DC_CANARD_TAO(t) ((t)->tao)', '#else',
-           '#define DC_CANARD_TAO(t) true', '#endif', '']
-    if not shim:
-        out += ['/* Copy a libcanard transfer (possibly scattered over buffer blocks) into contiguous memory. */',
-                'static uint16_t dc_canard_gather(const CanardRxTransfer* t, uint8_t* buf, uint16_t cap) {',
-                '    const uint16_t n = t->payload_len < cap ? t->payload_len : cap;',
-                '    for (uint16_t i = 0; i < n; i++) {',
-                '        (void)canardDecodeScalar(t, (uint32_t)i * 8U, 8, false, &buf[i]);',
-                '    }',
-                '    return n;',
-                '}', '']
-    for t, pname, p in dsdlc_parts(plan, fp):
-        d = define(t, pname)
-        out += ['uint32_t %s_encode(struct %s* msg, uint8_t* buffer' % (p, p), '#if CANARD_ENABLE_TAO_OPTION',
-                '    , bool tao', '#endif', ') {', '#if !CANARD_ENABLE_TAO_OPTION', '    const bool tao = true;', '#endif',
-                '    const int32_t n = dc_encode_%s(msg, buffer, tao);' % p,
-                '    return n < 0 ? 0U : (uint32_t)n;', '}',
-                'bool %s_decode(const CanardRxTransfer* transfer, struct %s* msg) {' % (p, p)]
-        if shim:      # the shim's payloads are contiguous: decode in place
-            out += ['    return dc_decode_%s(transfer->payload_head, transfer->payload_len, msg, DC_CANARD_TAO(transfer)) < 0;'
-                    % p, '}', '']
-        else:
-            out += ['    uint8_t buf[%s_MAX_SIZE + 64];' % d,
-                    '    const uint16_t n = dc_canard_gather(transfer, buf, (uint16_t)sizeof buf);',
-                    '    return dc_decode_%s(buf, n, msg, DC_CANARD_TAO(transfer)) < 0;' % p, '}', '']
-    return out
+    """The out-of-line part of the dsdlc API: only the libcanard gather helper (the wrappers are inline)."""
+    if plan.config.canard_shim:
+        return []
+    return ['', '/* ==== dsdlc compatibility ==== */',
+            'uint16_t dc_canard_gather(const CanardRxTransfer* t, uint8_t* buf, uint16_t cap) {',
+            '    const uint16_t n = t->payload_len < cap ? t->payload_len : cap;',
+            '    for (uint16_t i = 0; i < n; i++) {',
+            '        (void)canardDecodeScalar(t, (uint32_t)i * 8U, 8, false, &buf[i]);',
+            '    }',
+            '    return n;',
+            '}', '']
 
 
 def dsdlc_headers(plan):

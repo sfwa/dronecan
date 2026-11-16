@@ -78,7 +78,7 @@ static void feed(dc_node_t* to, const dc_frame_t* f, uint8_t iface, uint64_t now
     (void)dc_rx_frame(to, &g, now);
 }
 
-static uint8_t payload[1200];
+static uint8_t payload[2048];
 
 static int32_t pub(dc_node_t* n, uint16_t len, uint64_t now)
 {
@@ -373,7 +373,6 @@ static bool accept_all(dc_node_t* n, uint8_t transfer, uint16_t dtid, uint8_t so
 
 static void dynamic_pool(void)
 {
-    dc_node_t b;
     sink_t s = {0};
     dc_node_config_t c;
     memset(&c, 0, sizeof c);
@@ -382,47 +381,88 @@ static void dynamic_pool(void)
     c.accept = accept_all;
     c.accept_handler = on_rx;
     c.accept_user = &s;
-    c.dynamic_sessions = 4;
-    c.dynamic_buffers = 1;
-    c.dynamic_buffer_size = 100;
-    static _Alignas(8) uint8_t arena[4096];
+    c.dynamic_blocks = 14;
+    c.dynamic_buffer_size = 2000;
+    static _Alignas(8) uint8_t arena[32768];
+    dc_node_t b;
     CHECK(dc_node_init(&b, &c, arena, sizeof arena) == DC_OK);
-    dc_node_t a1, a2;
-    make(&a1, arena_a, 10, NULL, 0, 1, false);
-    make(&a2, arena_b, 11, NULL, 0, 1, false);
-    frames_t f1, f2;
+    enum { SENDERS = 4 };
+    dc_node_t tx[SENDERS];
+    static _Alignas(8) uint8_t arenas[SENDERS][32768];
+    for (unsigned k = 0; k < SENDERS; k++) {
+        dc_node_config_t t;
+        memset(&t, 0, sizeof t);
+        t.node_id = (uint8_t)(10 + k);
+        t.tx_capacity = 300;
+        t.tid_slots = 2;
+        CHECK(dc_node_init(&tx[k], &t, arenas[k], sizeof arenas[k]) == DC_OK);
+    }
+    frames_t fr[SENDERS];
     uint64_t now = SEC;
-    /* One buffer: the second concurrent multi-frame transfer is dropped, the first completes. */
-    CHECK(pub(&a1, 20, now) == 4);
-    CHECK(pub(&a2, 20, now) == 4);
-    drain(&a1, 0, &f1, now);
-    drain(&a2, 0, &f2, now);
-    for (unsigned i = 0; i < 4; i++) { feed(&b, &f1.f[i], 0, now += 10); feed(&b, &f2.f[i], 0, now += 10); }
-    CHECK(s.count == 1 && s.last_src == 10 && b.stats.rx_no_memory >= 1);
-    /* Single-frame transfers need no buffer. */
-    CHECK(pub(&a2, 4, now) == 1);
-    drain(&a2, 0, &f2, now);
-    feed(&b, &f2.f[0], 0, now += 10);
-    CHECK(s.count == 2 && s.last_src == 11);
-    /* The buffer was released: the next multi-frame transfer from node 11 completes. */
-    CHECK(pub(&a2, 50, now) == 8);
-    drain(&a2, 0, &f2, now);
-    for (unsigned i = 0; i < f2.n; i++) feed(&b, &f2.f[i], 0, now += 10);
-    CHECK(s.count == 3 && s.last_len == 50);
-    /* A stalled transfer frees its buffer at the transfer ID timeout. */
-    CHECK(pub(&a1, 50, now) == 8);
-    drain(&a1, 0, &f1, now);
-    for (unsigned i = 0; i < 3; i++) feed(&b, &f1.f[i], 0, now += 10);
+    /* Four senders' multi-frame transfers interleaved frame by frame: all four arrive, with the
+     * right payloads (the old one-buffer design dropped all but one). */
+    for (unsigned k = 0; k < SENDERS; k++) {
+        for (unsigned i = 0; i < 60; i++) payload[i] = (uint8_t)(k * 50 + i);
+        CHECK(pub(&tx[k], 60, now) == 9);
+        drain(&tx[k], 0, &fr[k], now);
+    }
+    for (unsigned i = 0; i < 9; i++) {
+        for (unsigned k = 0; k < SENDERS; k++) feed(&b, &fr[k].f[i], 0, now += 10);
+    }
+    CHECK(s.count == SENDERS && b.stats.rx_no_memory == 0 && b.stats.rx_errors == 0);
+    CHECK(s.last_len == 60 && s.last[0] == (uint8_t)((SENDERS - 1) * 50) && s.last[59] == (uint8_t)((SENDERS - 1) * 50 + 59));
+    CHECK(b.free_count == b.block_count - SENDERS);       /* one block per remembered session */
+    /* Single-frame transfers need no reassembly block. */
+    CHECK(pub(&tx[0], 4, now) == 1);
+    drain(&tx[0], 0, &fr[0], now);
+    feed(&b, &fr[0].f[0], 0, now += 10);
+    CHECK(s.count == SENDERS + 1);
+    /* Exhaustion: a transfer longer than the free blocks can hold fails and frees its blocks;
+     * the next one fits again. */
+    const uint16_t before = b.free_count;
+    const uint16_t too_long = (uint16_t)((before + 1U) * (b.block_size - 2U));
+    CHECK(too_long <= 2000 && pub(&tx[1], too_long, now) > 0);
+    drain(&tx[1], 0, &fr[1], now);
+    for (unsigned i = 0; i < fr[1].n; i++) feed(&b, &fr[1].f[i], 0, now += 10);
+    CHECK(s.count == SENDERS + 1 && b.stats.rx_no_memory >= 1 && b.free_count == before);
+    CHECK(pub(&tx[1], 100, now) > 0);
+    drain(&tx[1], 0, &fr[1], now);
+    for (unsigned i = 0; i < fr[1].n; i++) feed(&b, &fr[1].f[i], 0, now += 10);
+    CHECK(s.count == SENDERS + 2 && s.last_len == 100);
+    /* The transmit queue shares the pool: blocks held by a stalled reception are not free. */
+    CHECK(pub(&tx[2], 200, now) > 0);
+    drain(&tx[2], 0, &fr[2], now);
+    for (unsigned i = 0; i + 1 < fr[2].n; i++) feed(&b, &fr[2].f[i], 0, now += 10);
+    CHECK(b.free_count < before);
+    /* Idle sessions and stalled reassembly go back to the pool at the transfer ID timeout. */
     dc_node_tick(&b, now + DC_TID_TIMEOUT_US + 1);
-    CHECK(b.dynamic_buffer_used[0] == 0);
+    CHECK(b.free_count == b.block_count);
     /* Declined types are not received. */
     dc_tx_t x;
     memset(&x, 0, sizeof x);
     x.transfer = DC_TRANSFER_MESSAGE; x.data_type_id = 999; x.length = 2; x.payload = payload;
-    CHECK(dc_send(&a1, &x, now) == 1);
-    drain(&a1, 0, &f1, now);
-    f1.f[0].iface = 0;
-    CHECK(dc_rx_frame(&b, &f1.f[0], now) == DC_RX_NOT_WANTED);
+    CHECK(dc_send(&tx[0], &x, now) == 1);
+    drain(&tx[0], 0, &fr[0], now);
+    fr[0].f[0].iface = 0;
+    CHECK(dc_rx_frame(&b, &fr[0].f[0], now) == DC_RX_NOT_WANTED);
+    /* Many senders: every session is found again (the hash), none lost. */
+    sink_t s2 = {0};
+    c.accept_user = &s2;
+    c.dynamic_blocks = 200;
+    CHECK(dc_node_init(&b, &c, arena, sizeof arena) == DC_OK);
+    for (unsigned round = 0; round < 3; round++) {
+        for (unsigned src = 1; src <= 100; src++) {
+            dc_frame_t f;
+            memset(&f, 0, sizeof f);
+            f.id = (16U << 24) | ((uint32_t)DTID << 8) | src;
+            f.len = 2;
+            f.data[0] = (uint8_t)src;
+            f.data[1] = (uint8_t)(0xC0U | round);
+            CHECK(dc_rx_frame(&b, &f, now += 10) == DC_RX_DELIVERED);
+            CHECK(dc_rx_frame(&b, &f, now += 10) == DC_RX_UNEXPECTED_TID);    /* a repeat */
+        }
+    }
+    CHECK(s2.count == 300);
 }
 
 static uint32_t rng = 12345;

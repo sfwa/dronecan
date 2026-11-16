@@ -9,11 +9,21 @@
 #define DC_CANARD_BUFFER_SIZE 512U       /* the generator sets this to the largest configured part */
 #endif
 
-static uint16_t seed_of(uint64_t signature)
+/* libcanard's API carries 64-bit signatures; the transport wants each type's 16-bit CRC seed.
+ * A few recent pairs are cached, since a node uses a handful of types over and over. */
+static uint16_t seed_of(CanardInstance* ins, uint64_t signature)
 {
+    for (unsigned i = 0; i < DC_CANARD_SEED_CACHE; i++) {
+        if (ins->seed_cache[i].used && ins->seed_cache[i].signature == signature) return ins->seed_cache[i].seed;
+    }
     uint8_t b[8];
     for (unsigned i = 0; i < 8U; i++) b[i] = (uint8_t)(signature >> (8U * i));
-    return dc_crc16(0xFFFFU, b, 8);
+    const uint16_t seed = dc_crc16(0xFFFFU, b, 8);
+    const unsigned slot = ins->seed_next++ % DC_CANARD_SEED_CACHE;
+    ins->seed_cache[slot].signature = signature;
+    ins->seed_cache[slot].seed = seed;
+    ins->seed_cache[slot].used = true;
+    return seed;
 }
 
 static bool shim_accept(dc_node_t* node, uint8_t transfer, uint16_t dtid, uint8_t source, uint16_t* seed)
@@ -24,7 +34,7 @@ static bool shim_accept(dc_node_t* node, uint8_t transfer, uint16_t dtid, uint8_
         !ins->should_accept(ins, &signature, dtid, (CanardTransferType)transfer, source)) {
         return false;
     }
-    *seed = seed_of(signature);
+    *seed = seed_of(ins, signature);
     return true;
 }
 
@@ -58,7 +68,10 @@ void canardInit(CanardInstance* ins, void* mem_arena, size_t mem_arena_size, Can
     ins->should_accept = should_accept;
     ins->on_reception = on_reception;
     ins->user_reference = user_reference;
-    /* Align the arena, then split it: 3/8 transmit queue, 1/4 reassembly buffers, the rest sessions. */
+    ins->tx_seq_seen = 0xFFFFU;
+    /* The arena, aligned, becomes one delivery buffer (the longest receivable transfer) and a
+     * pool of blocks that the transmit queue, receive sessions and reassembly all share, as
+     * libcanard's block pool is shared. */
     uintptr_t p = (uintptr_t)mem_arena;
     const size_t skew = (size_t)((8U - (p & 7U)) & 7U);
     if (mem_arena == NULL || mem_arena_size <= skew) mem_arena_size = skew;
@@ -73,22 +86,17 @@ void canardInit(CanardInstance* ins, void* mem_arena, size_t mem_arena_size, Can
     c.accept = shim_accept;
     c.accept_handler = shim_deliver;
     c.dynamic_buffer_size = (uint16_t)(DC_CANARD_BUFFER_SIZE + (DC_FRAME_FD ? 63U : 0U));
-    size_t tx = (size * 3U / 8U) / sizeof(dc_tx_entry_t);
-    size_t buffers = (size / 4U) / c.dynamic_buffer_size;
-    if (buffers == 0U && size >= 2U * c.dynamic_buffer_size) buffers = 1U;
-    if (buffers > 64U) buffers = 64U;
-    if (tx > 0xFFF0U) tx = 0xFFF0U;
-    c.tx_capacity = (uint16_t)tx;
-    c.dynamic_buffers = (uint16_t)buffers;
-    size_t sessions = size / sizeof(dc_session_t);
-    if (sessions > 0xFFFFU) sessions = 0xFFFFU;
-    c.dynamic_sessions = (uint16_t)sessions;
-    while (c.dynamic_sessions > 0U && dc_node_arena_size(&c) > size) c.dynamic_sessions--;
+    c.dynamic_blocks = 0;
+    const size_t fixed = dc_node_arena_size(&c);
+    const size_t block = sizeof(dc_session_t) > sizeof(dc_tx_entry_t) ? sizeof(dc_session_t) : sizeof(dc_tx_entry_t);
+    size_t blocks = size > fixed ? (size - fixed) / ((block + 7U) & ~(size_t)7U) : 0U;
+    if (blocks > 0xFFF0U) blocks = 0xFFF0U;
+    c.dynamic_blocks = (uint16_t)blocks;
+    while (c.dynamic_blocks > 0U && dc_node_arena_size(&c) > size) c.dynamic_blocks--;
     if (dc_node_init(&ins->node, &c, arena, size) != DC_OK) {
         dc_zero(&c, sizeof c);
         (void)dc_node_init(&ins->node, &c, NULL, 0);
     }
-    ins->statistics.capacity_blocks = c.tx_capacity;
 }
 
 void* canardGetUserReference(const CanardInstance* ins) { return ins->user_reference; }
@@ -122,7 +130,7 @@ static int16_t shim_send(CanardInstance* ins, uint8_t destination, const CanardT
     dc_zero(&x, sizeof x);
     x.transfer = (uint8_t)t->transfer_type;
     x.data_type_id = t->data_type_id;
-    x.crc_seed = seed_of(t->data_type_signature);
+    x.crc_seed = seed_of(ins, t->data_type_signature);
     x.destination = destination;
     x.priority = t->priority;
     x.transfer_id = *t->inout_transfer_id;
@@ -142,7 +150,6 @@ static int16_t shim_send(CanardInstance* ins, uint8_t destination, const CanardT
     if (t->transfer_type != CanardTransferTypeResponse) {
         *t->inout_transfer_id = (uint8_t)((*t->inout_transfer_id + 1U) & 31U);
     }
-    if (ins->node.tx_used > ins->statistics.peak_usage_blocks) ins->statistics.peak_usage_blocks = ins->node.tx_used;
     return (int16_t)r;
 }
 
@@ -230,13 +237,21 @@ int16_t canardRequestOrRespond(CanardInstance* ins, uint8_t destination, uint64_
 CanardCANFrame* canardPeekTxQueue(const CanardInstance* cins)
 {
     CanardInstance* ins = (CanardInstance*)(uintptr_t)cins;
+    /* Drivers peek repeatedly while the mailboxes are busy: copy only when the queue changed. */
+    if (ins->tx_seq_seen == ins->node.tx_seq) return ins->tx_frame_valid ? &ins->tx_frame : NULL;
     const dc_frame_t* f = dc_tx_peek(&ins->node, DC_IFACE_ALL, 0);
+    ins->tx_seq_seen = ins->node.tx_seq;
+    ins->tx_frame_valid = f != NULL;
     if (f == NULL) return NULL;
     CanardCANFrame* out = &ins->tx_frame;
-    dc_zero(out, sizeof *out);
     out->id = f->id | CANARD_CAN_FRAME_EFF;
+    out->iface_id = 0;
     out->data_len = f->len;
+#if CANARD_ENABLE_CANFD
     dc_copy(out->data, f->data, f->len);
+#else
+    dc_copy(out->data, f->data, 8);  /* a constant length the compiler copies inline */
+#endif
 #if CANARD_ENABLE_DEADLINE
     out->deadline_usec = f->deadline_us;
 #endif
@@ -362,8 +377,11 @@ void canardReleaseRxTransferPayload(CanardInstance* ins, CanardRxTransfer* trans
 
 CanardPoolAllocatorStatistics canardGetPoolAllocatorStatistics(CanardInstance* ins)
 {
-    ins->statistics.current_usage_blocks = ins->node.tx_used;
-    return ins->statistics;
+    CanardPoolAllocatorStatistics s;
+    s.capacity_blocks = ins->node.block_count;
+    s.current_usage_blocks = (uint16_t)(ins->node.block_count - ins->node.free_count);
+    s.peak_usage_blocks = ins->node.peak_used;
+    return s;
 }
 
 uint16_t canardConvertNativeFloatToFloat16(float value) { return dc_float_to_half(value, false); }
