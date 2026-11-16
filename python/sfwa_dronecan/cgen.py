@@ -6,6 +6,7 @@ dronecan.c = the core sources (verbatim, with #line directives) + schema blob + 
 
 import os
 import re
+import struct
 
 from . import schema as schema_mod
 from .dsdl import crc64we
@@ -248,6 +249,9 @@ def generate(ns, plan_or_types, names=False, symbol='dronecan_schema'):
     h = [banner, '#ifndef DRONECAN_H', '#define DRONECAN_H', '']
     h += feature_defines(plan)
     h += ['#ifndef DC_MAX_DEPTH', '#define DC_MAX_DEPTH %d' % max_depth, '#endif', '']
+    if blob is not None:      # the blob is known now: fix its field index width at build time
+        wide = struct.unpack_from('<H', blob, 6)[0] & schema_mod.FLAG_WIDE_INDEX
+        h += ['#define DC_SCHEMA_INDEX_BYTES %d' % (2 if wide else 1), '']
     h.append(verbatim(CORE_HEADER, read_core(CORE_HEADER)))
     if cfg.dsdlc and cfg.canard_shim:
         h += ['', '/* libcanard\'s API on this transport; dsdlc-style decoders take its transfers. */']

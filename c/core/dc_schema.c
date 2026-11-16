@@ -1,15 +1,20 @@
 /*
  * Schema blob access and validation.  MIT licence.
  *
- * Blob format version 3 (all integers little-endian, read through byte accessors so the
+ * Blob format version 4 (all integers little-endian, read through byte accessors so the
  * blob can sit anywhere in flash with no alignment):
  *
- *   header (56 bytes)
- *     0  "DCSB"            4  u16 version = 3    6  u16 flags (bit 0: metadata present)
+ *   header (64 bytes)
+ *     0  "DCSB"            4  u16 version = 4
+ *     6  u16 flags (bit 0: metadata present; bit 1: field indices are u16)
  *     8  u32 size          12 u16 type count     14 u16 max depth
- *     16 u64 CRC-64-WE of bytes [56, size)
+ *     16 u64 CRC-64-WE of bytes [64, size)
  *     24 u32 max payload   28 u32 types offset   32 u32 index offset   36 u32 index count
  *     40 u32 fields offset 44 u32 field count    48 u32 metadata offset 52 u32 strings size
+ *     56 u32 descriptors offset                  60 u32 descriptor count
+ *   fields: one u8 (u16 with flag bit 1) per field, in type order: the field's descriptor.
+ *     Fields repeat a few shapes (uint8, float16, a given nested type...), so each distinct
+ *     descriptor is stored once: 116 descriptors serve the 719 fields of the standard set.
  *   type entry (16 bytes)
  *     0  u16 data type ID (0xFFFF: none)   2 u16 transfer CRC seed (CRC-16-CCITT-FALSE state
  *        after the signature)              4 u16 first field (the response's follow the request's)
@@ -17,7 +22,7 @@
  *     8  u16 request max bytes    10 u16 response max bytes
  *     12 u8 kind   13 u8 union bits (bit 0 request, bit 1 response)
  *     14 u8 tag bits (low nibble request, high nibble response)   15 u8 depth (frames needed)
- *   field entry (8 bytes)
+ *   field descriptor (8 bytes)
  *     0 u8 code   1 u8 bit length   2 u8 flags   3 u8 length-field bits
  *     4 u16 array maximum   6 u16 nested type
  *   index entry (6 bytes): u8 kind, u8 0, u16 data type ID, u16 type; sorted by (kind, ID)
@@ -42,9 +47,23 @@ const uint8_t* dc_type_entry(const dc_schema_t* s, uint16_t type)
     return s->blob + dc_rd32(s->blob + DC_HDR_TYPES) + (uint32_t)type * DC_TYPE_SIZE;
 }
 
+/* Descriptor number of field `index`. */
+static uint32_t desc_of(const uint8_t* b, uint32_t index)
+{
+    const uint8_t* f = b + dc_rd32(b + DC_HDR_FIELDS);
+#if DC_SCHEMA_INDEX_BYTES == 1
+    return f[index];
+#elif DC_SCHEMA_INDEX_BYTES == 2
+    return dc_rd16(f + 2U * index);
+#else
+    return (dc_rd16(b + DC_HDR_FLAGS) & DC_FLAG_WIDE_INDEX) ? dc_rd16(f + 2U * index) : f[index];
+#endif
+}
+
 const uint8_t* dc_field_entry(const dc_schema_t* s, uint32_t index)
 {
-    return s->blob + dc_rd32(s->blob + DC_HDR_FIELDS) + index * DC_FIELD_SIZE;
+    const uint8_t* b = s->blob;
+    return b + dc_rd32(b + DC_HDR_DESCS) + desc_of(b, index) * DC_FIELD_SIZE;
 }
 
 static uint64_t crc64we(const uint8_t* data, size_t len)
@@ -113,11 +132,25 @@ int dc_schema_check(const uint8_t* blob, size_t size)
     const uint32_t index_count = dc_rd32(blob + DC_HDR_INDEX_COUNT);
     const uint32_t off_fields = dc_rd32(blob + DC_HDR_FIELDS), field_count = dc_rd32(blob + DC_HDR_FIELD_COUNT);
     const uint32_t off_meta = dc_rd32(blob + DC_HDR_META), strings_size = dc_rd32(blob + DC_HDR_STRINGS_SIZE);
-    const bool has_meta = (dc_rd16(blob + DC_HDR_FLAGS) & DC_FLAG_METADATA) != 0;
+    const uint16_t flags = dc_rd16(blob + DC_HDR_FLAGS);
+    const bool has_meta = (flags & DC_FLAG_METADATA) != 0;
+    const uint32_t width = (flags & DC_FLAG_WIDE_INDEX) ? 2U : 1U;
+    const uint32_t off_descs = dc_rd32(blob + DC_HDR_DESCS), desc_count = dc_rd32(blob + DC_HDR_DESC_COUNT);
+    if ((flags & ~(uint32_t)(DC_FLAG_METADATA | DC_FLAG_WIDE_INDEX)) != 0U) return DC_ERR_SCHEMA;
+#if DC_SCHEMA_INDEX_BYTES != 0
+    if (width != DC_SCHEMA_INDEX_BYTES) return DC_ERR_SCHEMA;     /* built for the other width */
+#endif
     if (max_depth > DC_MAX_DEPTH) return DC_ERR_DEPTH;
     if (!range_ok(off_types, (uint64_t)types * DC_TYPE_SIZE, size)) return DC_ERR_SCHEMA;
     if (!range_ok(off_index, (uint64_t)index_count * DC_INDEX_SIZE, size)) return DC_ERR_SCHEMA;
-    if (!range_ok(off_fields, (uint64_t)field_count * DC_FIELD_SIZE, size)) return DC_ERR_SCHEMA;
+    if (!range_ok(off_fields, (uint64_t)field_count * width, size)) return DC_ERR_SCHEMA;
+    if (desc_count > (width == 1U ? 0x100U : 0x10000U) ||
+        !range_ok(off_descs, (uint64_t)desc_count * DC_FIELD_SIZE, size)) {
+        return DC_ERR_SCHEMA;
+    }
+    for (uint32_t i = 0; i < desc_count; i++) {
+        if (!field_ok(blob + off_descs + i * DC_FIELD_SIZE, types)) return DC_ERR_SCHEMA;
+    }
     const uint64_t meta_size = (uint64_t)types * DC_TYPE_META_SIZE + (uint64_t)field_count * DC_FIELD_META_SIZE;
     const uint32_t off_strings = (uint32_t)(off_meta + meta_size);
     if (has_meta && (!range_ok(off_meta, meta_size + strings_size, size) || strings_size == 0 ||
@@ -125,7 +158,7 @@ int dc_schema_check(const uint8_t* blob, size_t size)
         return DC_ERR_SCHEMA;
     }
     for (uint32_t i = 0; i < field_count; i++) {
-        if (!field_ok(blob + off_fields + i * DC_FIELD_SIZE, types)) return DC_ERR_SCHEMA;
+        if (desc_of(blob, i) >= desc_count) return DC_ERR_SCHEMA;
         if (has_meta && !name_ok(dc_rd32(blob + off_meta + (uint32_t)types * DC_TYPE_META_SIZE + i * DC_FIELD_META_SIZE),
                                  strings_size)) {
             return DC_ERR_SCHEMA;
@@ -149,7 +182,7 @@ int dc_schema_check(const uint8_t* blob, size_t size)
             if (!is_union && tag_bits != 0) return DC_ERR_SCHEMA;
             /* Nesting must strictly reduce depth, which rules out cycles and bounds the stack. */
             for (uint32_t i = first; i < first + count; i++) {
-                const uint8_t* f = blob + off_fields + i * DC_FIELD_SIZE;
+                const uint8_t* f = blob + off_descs + desc_of(blob, i) * DC_FIELD_SIZE;
                 if (f[0] != DC_CODE_STRUCT) continue;
                 const uint8_t* child = blob + off_types + (uint32_t)dc_rd16(f + 6) * DC_TYPE_SIZE;
                 if (child[DC_T_KIND] != DC_KIND_MESSAGE) return DC_ERR_SCHEMA;

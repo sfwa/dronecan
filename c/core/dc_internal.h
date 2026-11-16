@@ -4,7 +4,7 @@
 
 #include "dronecan_core.h"
 
-#define DC_HDR_SIZE 56U
+#define DC_HDR_SIZE 64U
 #define DC_HDR_VERSION 4U
 #define DC_HDR_FLAGS 6U
 #define DC_HDR_TOTAL 8U
@@ -19,9 +19,12 @@
 #define DC_HDR_FIELD_COUNT 44U
 #define DC_HDR_META 48U
 #define DC_HDR_STRINGS_SIZE 52U
+#define DC_HDR_DESCS 56U
+#define DC_HDR_DESC_COUNT 60U
 
-#define DC_FORMAT_VERSION 3U
+#define DC_FORMAT_VERSION 4U
 #define DC_FLAG_METADATA 0x0001U
+#define DC_FLAG_WIDE_INDEX 0x0002U   /* field indices are u16 (more than 256 descriptors) */
 #define DC_TYPE_SIZE 16U
 #define DC_FIELD_SIZE 8U
 #define DC_INDEX_SIZE 6U

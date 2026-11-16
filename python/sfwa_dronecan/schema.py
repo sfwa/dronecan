@@ -1,17 +1,18 @@
-"""Binary schema blob, format version 3.  The layout is documented in c/core/dc_schema.c."""
+"""Binary schema blob, format version 4.  The layout is documented in c/core/dc_schema.c."""
 
 import struct
 
 from .dsdl import crc64we
 
-HEADER_SIZE = 56
+HEADER_SIZE = 64
 TYPE_SIZE = 16
-FORMAT_VERSION = 3
+FORMAT_VERSION = 4
 FIELD_SIZE = 8
 INDEX_SIZE = 6
 TYPE_META_SIZE = 12
 FIELD_META_SIZE = 4
 FLAG_METADATA = 0x0001
+FLAG_WIDE_INDEX = 0x0002     # field indices are u16
 
 CODE = {'bool': 1, 'uint': 2, 'int': 3, 'float': 4}
 CODE_VOID, CODE_STRUCT = 5, 6
@@ -131,17 +132,31 @@ def build(types, names=True, ids=True):
                     if t.default_id is not None and ids))
     index_bytes = b''.join(struct.pack('<BBHH', k, 0, d, i) for k, d, i in index)
 
+    # Fields repeat a few shapes: store each distinct 8-byte descriptor once, and per field its
+    # number (one byte, or two when there are more than 256 descriptors).
+    descs, slot, numbers = [], {}, []
+    for i in range(0, len(field_bytes), FIELD_SIZE):
+        d = bytes(field_bytes[i:i + FIELD_SIZE])
+        if d not in slot:
+            slot[d] = len(descs)
+            descs.append(d)
+        numbers.append(slot[d])
+    wide = len(descs) > 0x100
+    _check('distinct field descriptors', len(descs), 0x10000)
+    field_index = struct.pack('<%dH' % len(numbers), *numbers) if wide else bytes(numbers)
     off_types = HEADER_SIZE
     off_index = off_types + len(type_bytes)
     off_fields = off_index + len(index_bytes)
-    off_meta = off_fields + len(field_bytes)
-    body = bytes(type_bytes) + index_bytes + bytes(field_bytes)
+    off_descs = off_fields + len(field_index)
+    off_meta = off_descs + FIELD_SIZE * len(descs)
+    body = bytes(type_bytes) + index_bytes + field_index + b''.join(descs)
     if names:
         body += bytes(type_meta) + bytes(field_meta) + bytes(strings)
     size = HEADER_SIZE + len(body)
     max_depth = max((t.depth() for t in types), default=1)
-    header = struct.pack('<4sHHIHHQIIIIIIII', b'DCSB', FORMAT_VERSION, FLAG_METADATA if names else 0, size, len(types),
-                         max_depth, crc64we(body), max_payload, off_types, off_index, len(index), off_fields, field_count,
-                         off_meta if names else 0, len(strings) if names else 0)
+    flags = (FLAG_METADATA if names else 0) | (FLAG_WIDE_INDEX if wide else 0)
+    header = struct.pack('<4sHHIHHQIIIIIIIIII', b'DCSB', FORMAT_VERSION, flags, size, len(types), max_depth,
+                         crc64we(body), max_payload, off_types, off_index, len(index), off_fields, field_count,
+                         off_meta if names else 0, len(strings) if names else 0, off_descs, len(descs))
     assert len(header) == HEADER_SIZE
     return header + body

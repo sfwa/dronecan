@@ -65,6 +65,12 @@ extern "C" {
 #define DC_FEATURE_TAO_OPEN 1        /* decoding TAO arrays of structures */
 #endif
 
+/* Width of the schema's per-field descriptor numbers: 1 or 2 fixes it at build time (the
+ * generator does, from its blob); 0 reads it from each blob (runtime-loaded schemas). */
+#ifndef DC_SCHEMA_INDEX_BYTES
+#define DC_SCHEMA_INDEX_BYTES 0
+#endif
+
 /* Interpreter stack depth.  A schema deeper than this is rejected by dc_schema_check(). */
 #ifndef DC_MAX_DEPTH
 #define DC_MAX_DEPTH 16

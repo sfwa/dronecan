@@ -61,16 +61,17 @@ PYTHONPATH=python python3 -m sfwa_dronecan select --cc arm-none-eabi-gcc \
 It writes the resolved configuration (`-w`, for `generate -c`) and/or the library (`-o`), and the
 generated banner records the measurement. Once the interpreter is linked, its schema and offset
 tables cover every configured type and each function is an inline call, so the answer is all or
-nothing. On Cortex-M0:
+nothing. On Cortex-M0 (`tools/measure_size.py`: encode and decode every part):
 
-| Types | Generated code | Interpreter |
-| --- | --- | --- |
-| 6 node types | 2,592 B | 4,354 B |
-| 20 peripheral types | 12,676 B | 8,050 B |
-| All 126 standard types with IDs | 55,366 B | 26,082 B |
+| Types | Generated code | Interpreter | Interpreter, `--no-reflective` |
+| --- | --- | --- | --- |
+| 6 node types | 3,094 B | 4,007 B | 3,795 B |
+| 20 peripheral types | 11,000 B | 6,837 B | 6,389 B |
+| All 126 standard types with IDs | 49,086 B | 17,813 B | 16,729 B |
 
-The interpreter's tables cost 16 B per type and 14 B per field (8 in the blob, 6 in the offset
-table); its code is about 3 KB. `--names` adds type signatures and type and field names to the
+The interpreter's tables cost 16 B per type, 1 B per field plus 8 B per distinct field shape in
+the blob (fields repeat a few shapes: 116 serve the 719 fields of the standard set), and 6 B per
+field in the offset table; its code is about 3 KB. `--names` adds type signatures and type and field names to the
 blob for tools; firmware has the signatures as `_SIGNATURE` macros.
 
 ### Drop-in replacement for dronecan_dsdlc
