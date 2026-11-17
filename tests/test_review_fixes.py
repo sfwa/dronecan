@@ -272,16 +272,34 @@ int main(void) { printf("%d\n", dc_schema_check(dronecan_schema.blob, dronecan_s
         prog += ['  return 0;', '}']
         self.assertEqual(run_c(tmp, '\n'.join(prog) + '\n').split(), ['1', '-5'])
 
+    # Unions inside TAO items: equal-width arms with an invalid tag value (3 arms), with none
+    # (4 arms, 2 arms), at odd bit offsets, and as the item itself.
+    UNION_DSDL = {
+        'U3.uavcan': '@union\nuint6 a\nuint6 b\nuint6 c\n',
+        'U4.uavcan': '@union\nuint6 a\nuint6 b\nuint6 c\nuint6 d\n',
+        'U2.uavcan': '@union\nuint7 a\nint7 b\n',
+        'Holder.uavcan': 'uint3 k\nU3 u\nU4 v\nU2 w\n',
+        'Top.uavcan': 'uint8 y\nHolder[<=2] items\n',
+        'Top3.uavcan': 'U3[<=1] items\n',
+    }
+
     def test_full_tao_array_trial_item_differential(self):
         """Every type ending in a TAO array of structures, filled to its maximum and followed by
-        each prefix of one more valid item: the fast path's skip worker and the interpreter's
-        trial decode must reach the same result (keep the items, or too many)."""
+        each prefix of one more valid item, and by random bytes: the fast path's skip worker and
+        the interpreter's trial decode must reach the same result (keep the items, too many, or
+        a malformed item)."""
         import random
         from tao_cases import tao_struct_tails
         from test_roundtrip import DIRS, random_value
         from sfwa_dronecan import values as V
         from sfwa_dronecan.runtime.codec import Codec, CodecError
-        ns = dsdl.load(DIRS)
+        custom = os.path.join(tempfile.mkdtemp(), 'sfwatest')
+        os.makedirs(custom)
+        for name, text in self.UNION_DSDL.items():
+            with open(os.path.join(custom, name), 'w') as f:
+                f.write(text)
+        dirs = DIRS + [custom]
+        ns = dsdl.load(dirs)
         cases = tao_struct_tails(ns)
         self.assertGreater(len(cases), 5)
         rng = random.Random(7)
@@ -298,9 +316,11 @@ int main(void) { printf("%d\n", dc_schema_check(dronecan_schema.blob, dronecan_s
                 for k in range(len(item) + 1):
                     payloads.append((ci, base + item[:k]))
                 payloads.append((ci, base + item + bytes([rng.randrange(256)])))
+                for _ in range(8):                      # malformed suffixes
+                    payloads.append((ci, base + bytes(rng.randrange(256) for _ in range(rng.randint(1, len(item) + 2)))))
         tmp = tempfile.mkdtemp()
         generate(tmp, {t.full_name: '%s:decode' % pname if t.kind == 'service' else 'decode'
-                       for t, pname, _ in cases}, dirs=DIRS)
+                       for t, pname, _ in cases}, dirs=dirs)
         prog = ['#include <stdio.h>', '#include "dronecan.h"', 'int main(void) {']
         for ci, p in payloads:
             t, pname, _ = cases[ci]
@@ -319,6 +339,7 @@ int main(void) { printf("%d\n", dc_schema_check(dronecan_schema.blob, dronecan_s
                 interp.append(ex.code)
         self.assertEqual(fast, interp)
         self.assertIn(-5, fast)                         # some trial items were complete
+        self.assertIn(-4, fast)                         # some had a union tag naming no arm
 
     def test_tao_partial_item_at_maximum(self):
         for codecs in (None, {'uavcan.equipment.actuator.ArrayCommand': 'interpreter'}):

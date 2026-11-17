@@ -85,7 +85,8 @@ def both(fn, tao):
 
 
 def fixed_bits(t):
-    """Encoded size in bits when every value of `t` has the same size (TAO off), else None."""
+    """Encoded size in bits when every encoding of `t` has the same size and nothing in it needs
+    checking (TAO off), else None: a skip worker steps over such a type by size alone."""
     if t.category in ('primitive', 'void'):
         return t.bitlen
     if t.category == 'array':
@@ -98,7 +99,11 @@ def fixed_bits(t):
     if None in sizes:
         return None
     if part.union:
-        return part.tag_bits() + sizes[0] if len(set(sizes)) == 1 else None
+        # Equal-width arms are not enough: unless every tag value names an arm (a power-of-two
+        # arm count), the tag must be read and checked, as the decoder does.
+        if len(set(sizes)) != 1 or len(part.fields) != 1 << part.tag_bits():
+            return None
+        return part.tag_bits() + sizes[0]
     return sum(sizes)
 
 class FastPath:
