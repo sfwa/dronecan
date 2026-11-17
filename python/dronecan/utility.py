@@ -27,6 +27,8 @@ class DroneCANSerial(object):
         self.node_id = node_id
         self.lock_port = lock_port
         self.node = node
+        self.handle = None
+        self._owns_node = node is None     # a node created here is closed here
         if node is None:
             self.node = dronecan.make_node(uri, node_id=self.node_id)
         self.handle = self.node.add_handler(dronecan.uavcan.tunnel.Targetted, self.handle_Targetted)
@@ -47,9 +49,13 @@ class DroneCANSerial(object):
         self.close()
 
     def close(self):
-        '''close port'''
-        self.handle.remove()
-        self.node = None
+        '''close port (and the node, if this object created it); safe to call again'''
+        handle, self.handle = getattr(self, 'handle', None), None
+        if handle is not None:
+            handle.remove()
+        node, self.node = getattr(self, 'node', None), None
+        if node is not None and getattr(self, '_owns_node', False):
+            node.close()
 
     def handle_Targetted(self, msg):
         if msg.transfer.source_node_id != self.target_node:

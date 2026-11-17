@@ -13,6 +13,7 @@ TYPE_META_SIZE = 12
 FIELD_META_SIZE = 4
 FLAG_METADATA = 0x0001
 FLAG_WIDE_INDEX = 0x0002     # field indices are u16
+TF_NO_ID = 0x04              # type entry flags: no data type ID
 
 CODE = {'bool': 1, 'uint': 2, 'int': 3, 'float': 4}
 CODE_VOID, CODE_STRUCT = 5, 6
@@ -123,7 +124,10 @@ def build(types, names=True, ids=True):
             max_payload = max(max_payload, maxes[-1])
         _check('total field count', field_count, 0xFFFF)
         _check('%s depth' % t.full_name, t.depth(), 0xFF)
-        dtid = 0xFFFF if t.default_id is None or not ids else t.default_id
+        no_id = t.default_id is None or not ids
+        dtid = 0 if no_id else t.default_id
+        if no_id:
+            flags |= TF_NO_ID          # every 16-bit value is a valid message ID, so a flag says "none"
         type_bytes += struct.pack('<HHHBBHHBBBB', dtid, t.crc_seed(), first, counts[0], counts[1], maxes[0], maxes[1],
                                   0 if t.kind == 'message' else 1, flags, tags[0] | (tags[1] << 4), t.depth())
         type_meta += struct.pack('<QI', t.data_type_signature(), name(t.full_name))

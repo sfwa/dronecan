@@ -459,8 +459,13 @@ class ArrayValue(BaseValue, MutableSequence):
             if self.__primitive:
                 for v in values:
                     _scalar_value(self._type.value_type, v, [])
+            items = list(self.__items)
+            items[idx] = values
+            if len(items) > self._type.max_size:
+                raise IndexError("Slice assignment makes {0} items (max size {1})".format(len(items), self._type.max_size))
+            self.__items = items
+            if self.__primitive:
                 self.__dirty = True
-            self.__items[idx] = values
             return
         if idx >= self._type.max_size:
             raise IndexError("Index {0} too large (max size {1})".format(idx, self._type.max_size))

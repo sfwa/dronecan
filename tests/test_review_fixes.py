@@ -10,6 +10,13 @@ First review:
 - generator: service parts with nested types; a full TAO structure array followed by a
   partial item (interpreter and fast path); integer literals as DSDL array sizes.
 
+Third review (Python layer and schema):
+- a service handler sees only requests, a response sniffer only responses;
+- an anonymous node broadcasts valid anonymous messages and is refused others;
+- DroneCANSerial closes the node it created; a collector's length drops expired entries;
+- configs keep part overrides next to a wildcard; slice assignment respects max_size;
+- message data type ID 65535 survives in the schema.
+
 PR #1 review:
 - the file server confines requests to its lookup roots;
 - Node priority 0; the allocator uses both ends of its range;
@@ -583,6 +590,127 @@ class Anonymous(unittest.TestCase):
         self.assertEqual(tx.send(MESSAGE, 1, 0x1234, b'\x01\x02', 0), 1)
         with self.assertRaises(TransportError):
             tx.send(MESSAGE, 4, 0x1234, b'\x01\x02', 0)
+
+
+
+class PythonLayer(unittest.TestCase):
+    def setUp(self):
+        import dronecan
+        from dronecan.node import Node
+        from sfwa_dronecan.vbus import VirtualBus, VirtualClock
+        self.dronecan, self.Node = dronecan, Node
+        self.clock = VirtualClock()
+        self.bus = VirtualBus(self.clock)
+
+    def node(self, node_id=None, **kw):
+        return self.Node(self.bus.attach(), node_id=node_id, clock=self.clock, **kw)
+
+    def test_service_handlers_by_direction(self):
+        dc = self.dronecan
+        server = self.node(10, catch_handler_exceptions=False)
+        client = self.node(20)
+        monitor = self.node(30, catch_handler_exceptions=False)
+        seen = []
+        server.add_handler(dc.uavcan.protocol.GetNodeInfo,
+                           lambda e: seen.append(('server sniffer', dc.is_response(e.response))), sniff_response=True)
+
+        def monitor_server(e):
+            seen.append(('monitor server', dc.is_request(e.request)))
+            return dc.uavcan.protocol.GetNodeInfo.Response()
+        monitor.add_handler(dc.uavcan.protocol.GetNodeInfo, monitor_server)
+        monitor.add_handler(dc.uavcan.protocol.GetNodeInfo,
+                            lambda e: seen.append(('monitor sniffer', dc.is_response(e.response))), sniff_response=True)
+        client.request(dc.uavcan.protocol.GetNodeInfo.Request(), 10, lambda e: None)
+        self.bus.run(0.5, nodes=[server, client, monitor])
+        # The server's sniffer never sees the request it serves; the monitor sniffs the response
+        # without its own server handler being handed it.
+        self.assertEqual(seen, [('monitor sniffer', True)])
+
+    def test_anonymous_broadcast(self):
+        dc = self.dronecan
+        anon = self.node()
+        listener = self.node(50)
+        got = []
+        listener.add_handler(dc.uavcan.protocol.dynamic_node_id.Allocation,
+                             lambda e: got.append(e.transfer.source_node_id))
+        anon.broadcast(dc.uavcan.protocol.dynamic_node_id.Allocation(first_part_of_unique_id=True,
+                                                                     unique_id=[1, 2, 3, 4, 5, 6]))
+        self.bus.run(0.1, nodes=[anon, listener])
+        self.assertEqual(got, [0])
+        with self.assertRaises(dc.UAVCANException):          # ID 341 does not fit an anonymous CAN ID
+            anon.broadcast(dc.uavcan.protocol.NodeStatus())
+        with self.assertRaises(dc.UAVCANException):          # anonymous transfers are single-frame
+            anon.broadcast(dc.uavcan.protocol.dynamic_node_id.Allocation(unique_id=list(range(16))))
+
+    def test_serial_closes_its_node(self):
+        from dronecan.utility import DroneCANSerial
+        s = DroneCANSerial('vbus:review-serial', 5, 0, node_id=100)
+        driver = s.node.can_driver
+        s.close()
+        self.assertIsNone(s.node)
+        self.assertTrue(driver._closed)
+        s.close()                                            # again: no error
+
+    def test_collector_length_expires(self):
+        dc = self.dronecan
+        sender = self.node(10)
+        collector_node = self.node(20)
+        col = dc.app.message_collector.MessageCollector(collector_node, dc.uavcan.protocol.debug.KeyValue, timeout=1.0)
+        sender.broadcast(dc.uavcan.protocol.debug.KeyValue(key='k', value=1))
+        self.bus.run(0.1, nodes=[sender, collector_node])
+        self.assertEqual(len(col), 1)
+        self.bus.run(2.0, nodes=[sender, collector_node])
+        self.assertEqual(len(col), 0)
+        self.assertEqual(list(col), [])
+
+    def test_slice_assignment_capacity(self):
+        dc = self.dronecan
+        m = dc.uavcan.equipment.esc.RawCommand(cmd=[1, 2])
+        limit = dc.get_dronecan_data_type(m.cmd).max_size
+        with self.assertRaises(IndexError):
+            m.cmd[:] = list(range(limit + 1))
+        self.assertEqual(list(m.cmd), [1, 2])
+        m.cmd[:] = list(range(limit))
+        self.assertEqual(len(m.cmd), limit)
+
+
+class ConfigAndSchema(unittest.TestCase):
+    def test_wildcard_with_part_override_round_trips(self):
+        import json
+        spec = {'uavcan.protocol.file.Read': {'*': {'encode'}, 'response': {'decode'}}}
+        cfg = config.Config('full', 'classic', False, spec)
+        path = os.path.join(tempfile.mkdtemp(), 'c.json')
+        with open(path, 'w') as f:
+            json.dump(cfg.to_json(), f)
+        back = config.Config.from_json(path)
+        self.assertEqual(back.requested, spec)
+
+    def test_message_id_65535(self):
+        tmp = tempfile.mkdtemp()
+        ns_dir = os.path.join(tmp, 'sfwamax')
+        os.makedirs(ns_dir)
+        with open(os.path.join(ns_dir, '65535.Max.uavcan'), 'w') as f:
+            f.write('uint8 x\n')
+        with open(os.path.join(ns_dir, 'NoId.uavcan'), 'w') as f:
+            f.write('uint8 y\n')
+        ns = dsdl.load([ns_dir])
+        cfg = config.Config('full', 'classic', False, {'sfwamax.Max': {'*': {'encode', 'decode'}},
+                                                       'sfwamax.NoId': {'*': {'encode', 'decode'}}},
+                            {'sfwamax.Max': 'interpreter', 'sfwamax.NoId': 'interpreter'})
+        header, source = cgen.generate(ns, config.Plan(ns, cfg))
+        cgen.write(tmp, header, source)
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include "dronecan.h"
+int main(void) {
+    const int32_t t = dc_type_find(&dronecan_schema, DC_KIND_MESSAGE, 65535);
+    printf("%d %d %d %d\n", dc_schema_check(dronecan_schema.blob, dronecan_schema.size), (int)(t >= 0 ? dc_type_id(&dronecan_schema, (uint16_t)t) : -2),
+           (int)dc_type_id(&dronecan_schema, DC_TYPE_SFWAMAX_NOID), (int)t);
+    return 0;
+}
+""")
+        check, found_id, noid, t = out.split()
+        self.assertEqual((check, found_id, noid), ('0', '65535', '-1'))
 
 
 if __name__ == '__main__':

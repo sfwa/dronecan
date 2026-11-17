@@ -38,7 +38,8 @@
 #define DC_T_COUNT 6U        /* u8 request, u8 response */
 #define DC_T_MAX 8U          /* u16 request, u16 response */
 #define DC_T_KIND 12U
-#define DC_T_UNION 13U       /* bit 0 request, bit 1 response */
+#define DC_T_UNION 13U       /* flags: bit 0 request union, bit 1 response union, bit 2 DC_TF_NO_ID */
+#define DC_TF_NO_ID 0x04U    /* the type has no data type ID (every 16-bit value is a valid ID) */
 #define DC_T_TAGS 14U        /* tag bits: low nibble request, high nibble response */
 #define DC_T_DEPTH 15U
 

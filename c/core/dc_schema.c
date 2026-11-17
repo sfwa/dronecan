@@ -16,11 +16,11 @@
  *     Fields repeat a few shapes (uint8, float16, a given nested type...), so each distinct
  *     descriptor is stored once: 116 descriptors serve the 719 fields of the standard set.
  *   type entry (16 bytes)
- *     0  u16 data type ID (0xFFFF: none)   2 u16 transfer CRC seed (CRC-16-CCITT-FALSE state
+ *     0  u16 data type ID                  2 u16 transfer CRC seed (CRC-16-CCITT-FALSE state
  *        after the signature)              4 u16 first field (the response's follow the request's)
  *     6  u8 request field count   7 u8 response field count
  *     8  u16 request max bytes    10 u16 response max bytes
- *     12 u8 kind   13 u8 union bits (bit 0 request, bit 1 response)
+ *     12 u8 kind   13 u8 flags (bit 0 request union, bit 1 response union, bit 2 no data type ID)
  *     14 u8 tag bits (low nibble request, high nibble response)   15 u8 depth (frames needed)
  *   field descriptor (8 bytes)
  *     0 u8 code   1 u8 bit length   2 u8 flags   3 u8 length-field bits
@@ -167,7 +167,7 @@ int dc_schema_check(const uint8_t* blob, size_t size)
     for (uint32_t t = 0; t < types; t++) {
         const uint8_t* e = blob + off_types + t * DC_TYPE_SIZE;
         const uint8_t kind = e[DC_T_KIND], flags = e[DC_T_UNION], depth = e[DC_T_DEPTH];
-        if (kind > 1 || (flags & ~3U) != 0 || depth == 0 || depth > max_depth) return DC_ERR_SCHEMA;
+        if (kind > 1 || (flags & ~(3U | DC_TF_NO_ID)) != 0 || depth == 0 || depth > max_depth) return DC_ERR_SCHEMA;
         uint32_t first = dc_rd16(e + DC_T_FIRST);
         for (unsigned p = 0; p < 2; p++) {
             const uint8_t count = e[DC_T_COUNT + p];
@@ -198,7 +198,9 @@ int dc_schema_check(const uint8_t* blob, size_t size)
         const uint16_t t = dc_rd16(x + 4);
         if (t >= types) return DC_ERR_SCHEMA;
         const uint8_t* e = blob + off_types + (uint32_t)t * DC_TYPE_SIZE;
-        if (e[DC_T_KIND] != x[0] || dc_rd16(e + DC_T_ID) != dc_rd16(x + 2)) return DC_ERR_SCHEMA;
+        if (e[DC_T_KIND] != x[0] || (e[DC_T_UNION] & DC_TF_NO_ID) || dc_rd16(e + DC_T_ID) != dc_rd16(x + 2)) {
+            return DC_ERR_SCHEMA;
+        }
         if (i > 0) {
             const uint8_t* prev = x - DC_INDEX_SIZE;
             const uint32_t a = ((uint32_t)prev[0] << 16) | dc_rd16(prev + 2), b = ((uint32_t)x[0] << 16) | dc_rd16(x + 2);
@@ -241,8 +243,8 @@ uint16_t dc_type_crc_seed(const dc_schema_t* s, uint16_t type) { return dc_rd16(
 
 int32_t dc_type_id(const dc_schema_t* s, uint16_t type)
 {
-    const uint16_t id = dc_rd16(dc_type_entry(s, type) + DC_T_ID);
-    return id == 0xFFFFU ? -1 : (int32_t)id;
+    const uint8_t* e = dc_type_entry(s, type);
+    return (e[DC_T_UNION] & DC_TF_NO_ID) ? -1 : (int32_t)dc_rd16(e + DC_T_ID);
 }
 
 dc_kind_t dc_type_kind(const dc_schema_t* s, uint16_t type) { return (dc_kind_t)dc_type_entry(s, type)[DC_T_KIND]; }

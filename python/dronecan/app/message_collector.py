@@ -59,13 +59,18 @@ class MessageCollector(collections_abc.Mapping):
                 del self._storage[key]
         return self._storage[key]
 
-    def __iter__(self):
-        for x in list(self._storage.keys())[:]:
+    def _purge(self):
+        """Drop entries older than the timeout."""
+        for x in list(self._storage.keys()):
             try:
                 self[x]         # __getitem__ is mutating here - it removes outdated entries
             except KeyError:
                 pass
+
+    def __iter__(self):
+        self._purge()
         return iter(self._storage)
 
     def __len__(self):
+        self._purge()           # sfwa-dronecan: the length agrees with iteration
         return len(self._storage)

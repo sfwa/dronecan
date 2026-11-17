@@ -150,12 +150,14 @@ class HandlerDispatcher(object):
 
         # At this point process the handler as a regular callback
         def call(transfer):
+            # A service handler sees requests; a response sniffer sees responses (sfwa-dronecan:
+            # filter before calling, so neither gets the other's payload).
+            if service and transfer.request_not_response == sniff_response:
+                return
             msgtype = 'response' if sniff_response else 'request'
             event = TransferEvent(transfer, self._node, msgtype if service else 'message')
             result = handler(event, **kwargs)
             if service and not sniff_response:
-                if not transfer.request_not_response:
-                    return
                 if result is None:
                     raise UAVCANException('Service request handler did not return a response [%r, %r]' %
                                           (dronecan_type, handler))
@@ -551,22 +553,27 @@ class Node(Scheduler):
                      .format(dest_node_id, transfer_id, priority, payload))
 
     def broadcast(self, payload, priority=None, canfd=None):
-        self._throw_if_anonymous()
-
+        """Publish a message.  An anonymous node (no node ID) may publish single-frame messages
+        with data type ID 0..3, such as uavcan.protocol.dynamic_node_id.Allocation (4.1)."""
         if canfd is None:
             canfd = self._send_canfd
-        
+
         transfer_id = self._next_transfer_id(get_dronecan_data_type(payload).default_dtid)
         transfer = transport.Transfer(payload=payload,
-                                      source_node_id=self._node_id,
+                                      source_node_id=self._node_id or 0,
                                       transfer_id=transfer_id,
                                       transfer_priority=DEFAULT_TRANSFER_PRIORITY if priority is None else priority,   # 0 is the highest
                                       service_not_message=False,
                                       canfd=canfd)
+        try:
+            frames = transfer.to_frames()     # the C transport checks anonymous limits
+        except ctransport.TransportError as ex:
+            raise UAVCANException('Cannot broadcast %s%s: %s' % (
+                get_dronecan_data_type(payload).full_name, ' anonymously' if self.is_anonymous else '', ex))
 
         self._transfer_hook_dispatcher.call_hooks(self._transfer_hook_dispatcher.TRANSFER_DIRECTION_OUTGOING, transfer)
 
-        for frame in transfer.to_frames():
+        for frame in frames:
             self._can_driver.send(frame.message_id, frame.bytes, extended=True, canfd=canfd)
 
     def close(self):

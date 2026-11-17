@@ -122,8 +122,9 @@ class Config:
         if self.requested is not None:
             types = {}
             for name, spec in sorted(self.requested.items()):
-                types[name] = {k: '+'.join(sorted(v)) for k, v in spec.items()} if '*' not in spec else \
-                    '+'.join(sorted(spec['*']))
+                # A lone wildcard stays compact; with part overrides the whole mapping is kept.
+                types[name] = '+'.join(sorted(spec['*'])) if set(spec) == {'*'} else \
+                    {k: '+'.join(sorted(v)) for k, v in spec.items()}
             out['types'] = types
         if self.codecs:
             out['codecs'] = dict(sorted(self.codecs.items()))
