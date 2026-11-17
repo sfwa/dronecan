@@ -34,8 +34,8 @@ CC = os.environ.get('CC', 'cc')
 WARN = ['-std=c11', '-Wall', '-Wextra', '-Werror']
 
 
-def generate(tmp, types, **kw):
-    ns = dsdl.load([UAVCAN])
+def generate(tmp, types, dirs=None, **kw):
+    ns = dsdl.load(dirs or [UAVCAN])
     cfg = config.Config(kw.pop('profile', 'full'), kw.pop('frame', 'classic'), False,
                         {n: config.parse_spec(s) for n, s in types.items()}, kw.pop('codecs', None), **kw)
     header, source = cgen.generate(ns, config.Plan(ns, cfg))
@@ -271,6 +271,54 @@ int main(void) { printf("%d\n", dc_schema_check(dronecan_schema.blob, dronecan_s
             prog.append('    printf("%d ", r >= 0 ? (int)m.ecef_position_velocity.len : (int)r); }')
         prog += ['  return 0;', '}']
         self.assertEqual(run_c(tmp, '\n'.join(prog) + '\n').split(), ['1', '-5'])
+
+    def test_full_tao_array_trial_item_differential(self):
+        """Every type ending in a TAO array of structures, filled to its maximum and followed by
+        each prefix of one more valid item: the fast path's skip worker and the interpreter's
+        trial decode must reach the same result (keep the items, or too many)."""
+        import random
+        from tao_cases import tao_struct_tails
+        from test_roundtrip import DIRS, random_value
+        from sfwa_dronecan import values as V
+        from sfwa_dronecan.runtime.codec import Codec, CodecError
+        ns = dsdl.load(DIRS)
+        cases = tao_struct_tails(ns)
+        self.assertGreater(len(cases), 5)
+        rng = random.Random(7)
+        payloads = []                                   # (case index, payload)
+        for ci, (t, pname, arr) in enumerate(cases):
+            part = t.response if pname == 'response' else t.request
+            for _ in range(4):
+                value = {f.name: random_value(rng, f.type) for f in part.fields if f.name is not None}
+                value[part.fields[-1].name] = [random_value(rng, arr.element) for _ in range(arr.max_size)]
+                c = Codec([t])
+                base, _ = c.encode(t, 1 if pname == 'response' else 0, V.to_values(t, pname, value), True)
+                el = arr.element
+                item, _ = Codec([el]).encode(el, 0, V.to_values(el, 'message', random_value(rng, el)), False)
+                for k in range(len(item) + 1):
+                    payloads.append((ci, base + item[:k]))
+                payloads.append((ci, base + item + bytes([rng.randrange(256)])))
+        tmp = tempfile.mkdtemp()
+        generate(tmp, {t.full_name: '%s:decode' % pname if t.kind == 'service' else 'decode'
+                       for t, pname, _ in cases}, dirs=DIRS)
+        prog = ['#include <stdio.h>', '#include "dronecan.h"', 'int main(void) {']
+        for ci, p in payloads:
+            t, pname, _ = cases[ci]
+            pre = cgen.prefix(t, pname)
+            prog.append('  { static const uint8_t b[] = {%s}; static struct %s m;' % (', '.join(map(str, p)) or '0', pre))
+            prog.append('    printf("%%d\\n", (int)dc_decode_%s(b, %d, &m, true)); }' % (pre, len(p)))
+        prog += ['  return 0;', '}']
+        fast = [int(x) for x in run_c(tmp, '\n'.join(prog) + '\n').split()]
+        interp = []
+        for ci, p in payloads:
+            t, pname, _ = cases[ci]
+            try:
+                _, bits = Codec([t]).decode(t, 1 if pname == 'response' else 0, p, True)
+                interp.append((bits + 7) // 8)
+            except CodecError as ex:
+                interp.append(ex.code)
+        self.assertEqual(fast, interp)
+        self.assertIn(-5, fast)                         # some trial items were complete
 
     def test_tao_partial_item_at_maximum(self):
         for codecs in (None, {'uavcan.equipment.actuator.ArrayCommand': 'interpreter'}):

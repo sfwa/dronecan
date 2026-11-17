@@ -83,6 +83,24 @@ def both(fn, tao):
 
 
 
+
+def fixed_bits(t):
+    """Encoded size in bits when every value of `t` has the same size (TAO off), else None."""
+    if t.category in ('primitive', 'void'):
+        return t.bitlen
+    if t.category == 'array':
+        if t.mode == 'dynamic':
+            return None
+        eb = fixed_bits(t.element)
+        return None if eb is None else eb * t.max_size
+    part = t.request
+    sizes = [fixed_bits(f.type) for f in part.fields]
+    if None in sizes:
+        return None
+    if part.union:
+        return part.tag_bits() + sizes[0] if len(set(sizes)) == 1 else None
+    return sum(sizes)
+
 class FastPath:
     def __init__(self, plan, symbol='dronecan_schema'):
         self.symbol = symbol
@@ -289,6 +307,23 @@ class FastPath:
         if key not in self.done:
             self.done.add(key)
             self._gen_worker(kind, t, pname, a, tao, name)
+        return name
+
+    def skip_worker(self, t):
+        """Name of a worker that checks and steps over one encoded `t` (TAO off) without storing
+        it: the trial item of a full TAO array.  Returns the new bit position or DC_ERR_*."""
+        name = 'dc__s_%s' % prefix(t, 'message')
+        key = ('s', t.full_name)
+        if key in self.done:
+            return name
+        self.done.add(key)
+        sig = 'static int32_t %s(const uint8_t* b, int32_t nbits, int32_t bit)' % name
+        self.protos.append(sig + ';')
+        e = Emitter(self, 's', {})
+        e.line('(void)b;')
+        e.skip_part(t.request)
+        e.line('return bit;')
+        self.bodies.append(sig + ' {\n' + '\n'.join(e.lines) + '\n}\n')
         return name
 
     def _gen_worker(self, kind, t, pname, a, tao, name):
@@ -597,6 +632,75 @@ class Emitter:
             return
         self.elements(ft, lv, a, False if elided else tao, rep, n, elided)
 
+    # ---- skipping (the trial item of a full TAO array) --------------------------------------
+
+    def skip_part(self, part):
+        if part.union:
+            tg = self.var('t')
+            self.open('{')
+            self.line('if (nbits - bit < %d) return DC_ERR_SHORT;' % part.tag_bits())
+            self.line('const uint32_t %s = dc_rd_u32(b, bit, %d);' % (tg, part.tag_bits()))
+            self.line('bit += %d;' % part.tag_bits())
+            self.open('switch (%s) {' % tg)
+            for i, f in enumerate(part.fields):
+                self.open('case %d:' % i)
+                self.skip_fields([f])
+                self.line('break;')
+                self.depth -= 1
+            self.line('default: return DC_ERR_UNION_TAG;')
+            self.close()
+            self.close()
+            return
+        self.skip_fields(part.fields)
+
+    def skip_fields(self, fields):
+        """Fixed-size runs become one bounds check; variable parts are read as far as needed."""
+        run = 0
+        for f in fields:
+            fb = fixed_bits(f.type)
+            if fb is not None:
+                run += fb
+                continue
+            self.skip_run(run)
+            run = 0
+            self.skip_variable(f.type)
+        self.skip_run(run)
+
+    def skip_run(self, n):
+        if n:
+            self.line('if (nbits - bit < %d) return DC_ERR_SHORT;' % n)
+            self.line('bit += %d;' % n)
+
+    def skip_variable(self, ft):
+        if ft.category == 'compound':
+            self.line('bit = %s(b, nbits, bit);' % self.fp.skip_worker(ft))
+            self.line('if (bit < 0) return bit;')
+            return
+        el = ft.element
+        n = self.var('n')
+        self.open('{')
+        if ft.mode == 'dynamic':
+            lb = ft.length_bits()
+            self.line('if (nbits - bit < %d) return DC_ERR_SHORT;' % lb)
+            self.line('const uint32_t %s = dc_rd_u32(b, bit, %d);' % (n, lb))
+            self.line('bit += %d;' % lb)
+            self.line('if (%s > %dU) return DC_ERR_ARRAY_LENGTH;' % (n, ft.max_size))
+        else:
+            self.line('const uint32_t %s = %dU;' % (n, ft.max_size))
+        eb = fixed_bits(el)
+        if eb is not None and ft.max_size * eb < (1 << 31):
+            self.line('if ((uint32_t)(nbits - bit) < %s * %dU) return DC_ERR_SHORT;' % (n, eb))
+            self.line('bit += (int32_t)(%s * %dU);' % (n, eb))
+        else:
+            i = self.var('i')
+            self.open('for (uint32_t %s = 0U; %s < %s; %s++) {' % (i, i, n, i))
+            if eb is not None:
+                self.skip_run(eb)
+            else:
+                self.skip_variable(el)
+            self.close()
+        self.close()
+
     def open_tao_array(self, ft, lv, a, rep, n, lt):
         """Decode a TAO array of structures: items until fewer than 8 bits remain; drop a partial item."""
         el = ft.element
@@ -606,12 +710,10 @@ class Emitter:
         r = self.var('r')
         self.line('uint32_t %s = 0U;' % n)
         self.open('while (nbits - bit >= 8) {')
-        # Full: decode one more item into scratch.  If it is complete there are too many items;
-        # if the payload ends inside it, it is a partial item to drop (receive policy).
+        # Full: check one more item without storing it.  If it is complete there are too many
+        # items; if the payload ends inside it, it is a partial item to drop (receive policy).
         self.open('if (%s == %dU) {' % (n, ft.max_size))
-        mtype = self.fp.view_type(el, 'message') if kind == 'v' else 'struct ' + prefix(el, 'message')
-        self.line('%s probe;' % mtype)
-        self.line('const int32_t rp = %s(b, nbits, bit, &probe);' % w)
+        self.line('const int32_t rp = %s(b, nbits, bit);' % self.fp.skip_worker(el))
         self.line('if (rp == DC_ERR_SHORT) break;')
         self.line('return rp < 0 ? rp : DC_ERR_ARRAY_LENGTH;')
         self.close()
