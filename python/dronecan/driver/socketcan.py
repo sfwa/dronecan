@@ -150,9 +150,12 @@ except Exception:
             libc.close(self.fd)
 
     def get_socket(ifname):
-        socket_fd = libc.socket(AF_CAN, socket.SOCK_RAW, CAN_RAW_FD_FRAMES)
+        socket_fd = libc.socket(AF_CAN, socket.SOCK_RAW, CAN_RAW)      # the protocol is CAN_RAW
         if socket_fd < 0:
-            raise DriverError('Could not open socket')
+            raise DriverError('Could not open socket [errno %s]' % ctypes.get_errno())
+        # CAN FD frames are a socket option; a kernel without CAN FD keeps classic frames.
+        enable = ctypes.c_int(1)
+        libc.setsockopt(socket_fd, SOL_CAN_RAW, CAN_RAW_FD_FRAMES, ctypes.byref(enable), ctypes.sizeof(enable))
 
         libc.fcntl(socket_fd, fcntl.F_SETFL, os.O_NONBLOCK)
 

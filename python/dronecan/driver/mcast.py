@@ -99,7 +99,17 @@ def io_process(url, tx_queue, rx_queue, exit_queue, parent_pid):
     need_connect = True
 
     def connect():
-        nonlocal port, port_out
+        nonlocal port, port_out, myport
+        # A reconnect replaces both sockets: close the old ones, and forget the old sending port
+        # so the self-packet filter follows the new one.
+        for old in (port, port_out):
+            if old is not None:
+                try:
+                    old.close()
+                except OSError:
+                    pass
+        port = port_out = None
+        myport = None
 
         a = url.split(':')
         # acceptable URL forms
@@ -137,6 +147,10 @@ def io_process(url, tx_queue, rx_queue, exit_queue, parent_pid):
             port_out.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)
         port_out.setblocking(0)
         port_out.connect((mcast_ip, mcast_port))
+        try:
+            myport = port_out.getsockname()[1]   # bound by connect(): filter our own packets now
+        except OSError:
+            myport = None
 
 
     while True:

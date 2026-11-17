@@ -10,6 +10,12 @@ First review:
 - generator: service parts with nested types; a full TAO structure array followed by a
   partial item (interpreter and fast path); integer literals as DSDL array sizes.
 
+Fourth review (drivers and node):
+- python-can keeps the CAN FD flag; the SocketCAN fallback opens CAN_RAW and enables FD frames;
+- the file driver waits out its timeout; DroneCANSerial.read() waits up to its timeout;
+- a request whose transfer ID is still outstanding is refused;
+- the POSIX serial port refuses a baud rate it cannot set.
+
 Third review (Python layer and schema):
 - a service handler sees only requests, a response sniffer only responses;
 - an anonymous node broadcasts valid anonymous messages and is refused others;
@@ -711,6 +717,148 @@ int main(void) {
 """)
         check, found_id, noid, t = out.split()
         self.assertEqual((check, found_id, noid), ('0', '65535', '-1'))
+
+
+
+class DriversAndRequests(unittest.TestCase):
+    def test_python_can_fd_flag(self):
+        from dronecan.driver import python_can
+        if python_can.PythonCAN is None:
+            self.skipTest('python-can not installed')
+
+        class Msg:
+            arbitration_id, data, is_extended_id, is_fd = 0x1001550A, bytearray(range(12)), True, True
+
+        class Bus:
+            @staticmethod
+            def recv(timeout=None):
+                return Msg()
+
+        d = python_can.PythonCAN.__new__(python_can.PythonCAN)
+        d._bus, d._io_hooks = Bus(), []
+        d._check_write_feedback = lambda: None
+        self.assertTrue(d.receive(0).canfd)
+
+    def test_socketcan_fallback_socket(self):
+        import ctypes
+        import importlib
+        sc = importlib.import_module('dronecan.driver.socketcan')
+        if sc.NATIVE_SOCKETCAN:
+            self.skipTest('native SocketCAN in use; the fallback is not compiled in')
+        calls = []
+
+        class FakeLibc:
+            def socket(self, *a):
+                calls.append(('socket',) + a)
+                return 7
+
+            def setsockopt(self, fd, level, opt, value, size):
+                calls.append(('setsockopt', fd, level, opt))
+                return 0
+
+            def fcntl(self, *a):
+                return 0
+
+            def if_nametoindex(self, name):
+                ctypes.set_errno(0)
+                return 3
+
+            def bind(self, *a):
+                return 0
+
+        real = sc.libc
+        sc.libc = FakeLibc()
+        try:
+            sc.get_socket('can0')
+        finally:
+            sc.libc = real
+        self.assertEqual(calls[0][1:], (sc.AF_CAN, __import__('socket').SOCK_RAW, sc.CAN_RAW))
+        self.assertIn(('setsockopt', 7, sc.SOL_CAN_RAW, sc.CAN_RAW_FD_FRAMES), calls)
+
+    def test_file_driver_waits_out_timeout(self):
+        import importlib
+        import struct
+        from dronecan.dsdl import common
+        filedrv = importlib.import_module('dronecan.driver.file')
+        path = os.path.join(tempfile.mkdtemp(), 'log.bin')
+        with open(path, 'wb') as f:
+            for t in (0.0, 10.0):
+                data = b'\x01'
+                f.write(struct.pack('<HQHHHL', filedrv.FILE_MAGIC, int((100.0 + t) * 1e6),
+                                    common.crc16_from_bytes(data), 1, 0, 0x1001550A | (1 << 31)) + data)
+
+        class FakeTime:
+            now = 500.0
+
+            @staticmethod
+            def monotonic():
+                return FakeTime.now
+
+            @staticmethod
+            def time():
+                return FakeTime.now
+
+            @staticmethod
+            def sleep(dt):
+                FakeTime.now += dt
+
+        real = filedrv.time
+        filedrv.time = FakeTime
+        try:
+            d = filedrv.file(path, readonly=True)
+            self.assertIsNotNone(d.receive(0.5))           # first frame is due now
+            self.assertIsNone(d.receive(0.5))              # next one is 10 s away
+            self.assertAlmostEqual(FakeTime.now, 500.5)    # ... and the timeout was waited out
+            self.assertIsNotNone(d.receive(None))          # no timeout: block until it is due
+            self.assertAlmostEqual(FakeTime.now, 510.0)
+            d.close()
+        finally:
+            filedrv.time = real
+
+    def test_serial_read_waits_for_timeout(self):
+        import time
+        from dronecan.utility import DroneCANSerial
+        from dronecan.node import Node
+        from sfwa_dronecan.vbus import VirtualBus
+        bus = VirtualBus(name=None)
+        node = Node(bus.attach(), node_id=100)
+        s = DroneCANSerial('unused', 5, 0, node=node, timeout=0.2)
+        t0 = time.monotonic()
+        self.assertEqual(bytes(s.read(10)), b'')
+        self.assertGreaterEqual(time.monotonic() - t0, 0.19)
+        s.close()
+
+    def test_outstanding_request_collision(self):
+        import dronecan
+        from dronecan.node import Node
+        from sfwa_dronecan.vbus import VirtualBus, VirtualClock
+        clock = VirtualClock()
+        bus = VirtualBus(clock)
+        client = Node(bus.attach(), node_id=20, clock=clock)
+        req = dronecan.uavcan.protocol.param.GetSet.Request(index=0)   # nobody answers
+        for _ in range(32):
+            client.request(req, 10, lambda e: None, timeout=5.0)
+        with self.assertRaises(dronecan.UAVCANException):
+            client.request(req, 10, lambda e: None, timeout=5.0)
+        with self.assertRaises(dronecan.UAVCANException):             # a different priority too
+            client.request(req, 10, lambda e: None, priority=3, timeout=5.0)
+        client.request(req, 11, lambda e: None, timeout=5.0)           # another server is fine
+
+    def test_posix_serial_rejects_unsettable_rate(self):
+        import pty
+        from dronecan.driver import posix_serial
+        try:
+            master, slave = pty.openpty()
+        except OSError:
+            self.skipTest('no pseudo-terminals here')
+        try:
+            name = os.ttyname(slave)
+            posix_serial.Serial(name, 115200).close()
+            with self.assertRaises(posix_serial.SerialException):
+                posix_serial.Serial(name, 1234567)
+        finally:
+            os.close(master)
+            os.close(slave)
 
 
 if __name__ == '__main__':

@@ -495,6 +495,13 @@ class Node(Scheduler):
                                       canfd=canfd)
 
         # Calling hooks
+        if any(t.data_type_id == transfer.data_type_id and t.dest_node_id == dest_node_id and
+               t.transfer_id == transfer_id for t in self._outstanding_requests.values()):
+            # 32 transfer IDs per (service, server): an older request still waits on this one, and
+            # responses are matched without the priority.
+            raise UAVCANException('Too many outstanding %s requests to node %d (transfer ID %d is still in use)' % (
+                get_dronecan_data_type(payload).full_name, dest_node_id, transfer_id))
+
         self._transfer_hook_dispatcher.call_hooks(self._transfer_hook_dispatcher.TRANSFER_DIRECTION_OUTGOING, transfer)
 
         # Sending the transfer

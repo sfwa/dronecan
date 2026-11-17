@@ -154,6 +154,7 @@ else:
                         bool(msg.is_extended_id),
                         ts_monotonic=ts_mono,
                         ts_real=ts_real,
+                        canfd=bool(getattr(msg, 'is_fd', False)),
                     )
                     self._rx_hook(frame)
                     return frame

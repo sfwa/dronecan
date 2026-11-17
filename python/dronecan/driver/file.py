@@ -152,10 +152,11 @@ class file(AbstractDriver):
             offset = self.curr_frame.ts_monotonic - self.start_monotonic_ts
             time_to_next_frame = self.start_monotonic_ts + offset / self.speedup - curr_time
         if time_to_next_frame > 0:
-            if timeout is not None and time_to_next_frame <= timeout:
-                # sleep until next frame
+            if timeout is None or time_to_next_frame <= timeout:
+                # sleep until the next frame (no timeout: block until it is due)
                 time.sleep(time_to_next_frame)
             else:
+                time.sleep(timeout)       # wait out the caller's timeout rather than spin
                 return None
         # Deliver on the playback timeline too: receivers time transfers by these stamps, against
         # their own clock (as fast as possible: the delivery time).

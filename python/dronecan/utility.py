@@ -100,12 +100,18 @@ class DroneCANSerial(object):
         return total
 
     def read(self, n):
-        '''read some bytes'''
-        # ensure we have recent packets
-        self.spin()
-        if time.time() - self.last_send > 0.5:
-            # keep connection alive
-            self.send_bytes(bytearray())
+        '''read up to n bytes, waiting up to the configured timeout for some to arrive'''
+        deadline = time.monotonic() + (self.timeout or 0)
+        while True:
+            # ensure we have recent packets
+            self.spin()
+            if time.time() - self.last_send > 0.5:
+                # keep connection alive
+                self.send_bytes(bytearray())
+            remaining = deadline - time.monotonic()
+            if len(self.buf) > 0 or remaining <= 0:
+                break
+            time.sleep(min(remaining, 0.005))        # wait for frames without busy polling
         if len(self.buf) > 0:
             if n > len(self.buf):
                 n = len(self.buf)
