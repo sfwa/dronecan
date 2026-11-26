@@ -124,6 +124,10 @@ int dc_node_init(dc_node_t* n, const dc_node_config_t* c, void* arena, size_t ar
     if (c->accept != NULL && !DC_FEATURE_DYNAMIC) return DC_ERR_ARGUMENT;     /* built without it */
     const bool dyn = DYN(c);
     if ((uint32_t)c->tx_capacity + (dyn ? c->dynamic_blocks : 0U) >= NONE) return DC_ERR_ARGUMENT;
+    for (uint16_t i = 0; i < c->subscription_count; i++) {
+        /* The receive buffer, CAN FD padding included, must fit its 16-bit size. */
+        if (DC_FRAME_FD && c->subscriptions[i].max_payload > NONE - 63U) return DC_ERR_ARGUMENT;
+    }
     const layout_t l = plan(c);
     if (l.total > arena_size) return DC_ERR_ARENA;
     uint8_t* a = (uint8_t*)arena;
@@ -605,6 +609,7 @@ int32_t dc_send(dc_node_t* n, const dc_tx_t* x, uint64_t now)
     }
     const uint8_t all = (uint8_t)((1U << n->cfg.interfaces) - 1U);
     const uint8_t mask = x->iface_mask ? (uint8_t)(x->iface_mask & all) : all;
+    if (mask == 0U) return DC_ERR_ARGUMENT;      /* names only interfaces the node does not have */
     const uint64_t deadline = x->deadline_us ? x->deadline_us : (now ? now + DC_TX_TIMEOUT_US : 0U);
     const uint8_t tid = x->transfer_id & 0x1FU;
 

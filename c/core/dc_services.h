@@ -32,6 +32,7 @@ typedef struct {
     /* Internal. */
     dc_node_t* node;
     uint64_t uptime_base_us, next_status_us;
+    uint8_t response[UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_MAX_SIZE];   /* per instance: nodes may run on separate threads */
 #if DC_FEATURE_ALLOCATION
     uint64_t request_at_us, followup_at_us;
     uint8_t followup_offset;

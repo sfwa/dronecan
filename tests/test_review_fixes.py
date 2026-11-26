@@ -23,6 +23,13 @@ Third review (Python layer and schema):
 - configs keep part overrides next to a wildcard; slice assignment respects max_size;
 - message data type ID 65535 survives in the schema.
 
+Sixth review:
+- GetNodeInfo responses are encoded in each service instance's own buffer; a transmit mask
+  naming no configured interface is refused; one allocation stage per tick; CAN FD
+  subscriptions whose padded buffer would overflow 16 bits are refused;
+- an empty payload makes a complete Transfer; the firmware updater counts only reads of its
+  own image while updating.
+
 Fifth review (PR #1 threads still open):
 - log files keep the last frame's timestamp and refuse impossible headers; python-can works
   without a bitrate and keeps backend timestamps; process drivers block instead of polling;
@@ -1184,6 +1191,138 @@ int main(void) {
         dc = self.dronecan
         self.assertTrue(any(n.startswith('mppt.') for n in dc.TYPENAMES))
         self.assertTrue(hasattr(dc, 'mppt'))
+
+
+class SixthReview(unittest.TestCase):
+    def test_c_services_and_node_limits(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, {'uavcan.protocol.NodeStatus': 'both', 'uavcan.protocol.GetNodeInfo': 'both',
+                       'uavcan.protocol.dynamic_node_id.Allocation': 'both'},
+                 frame='both', services=('node', 'allocation'))
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "dronecan.h"
+static _Alignas(8) uint8_t arena[1 << 15];
+static uint32_t rnd(void* u) { (void)u; return 12345U; }
+static unsigned drain(dc_node_t* n, uint64_t now) {
+    unsigned k = 0;
+    while (dc_tx_peek(n, 0, now) != NULL) { dc_tx_pop(n, 0); k++; }
+    return k;
+}
+static void name(dc_services_t* s, const char* v) {
+    memset(s, 0, sizeof *s);
+    s->info.name.len = (uint8_t)strlen(v);
+    memcpy(s->info.name.data, v, s->info.name.len);
+}
+int main(void) {
+    dc_node_t n; dc_node_config_t c;
+    /* 1. A transmit mask naming only interfaces the node lacks. */
+    memset(&c, 0, sizeof c);
+    c.node_id = 10; c.tx_capacity = 16; c.tid_slots = 2;
+    if (dc_node_init(&n, &c, arena, sizeof arena) != DC_OK) return 2;
+    dc_tx_t x; memset(&x, 0, sizeof x);
+    const uint8_t p[2] = {1, 2};
+    x.transfer = DC_TRANSFER_MESSAGE; x.data_type_id = 20000; x.priority = 16; x.payload = p; x.length = 2;
+    x.iface_mask = 2;
+    printf("mask %d %u\n", (int)dc_send(&n, &x, 1000000), drain(&n, 1000000));
+    /* 2. CAN FD padding pushing a receive buffer past 16 bits. */
+    dc_subscription_t sub; memset(&sub, 0, sizeof sub);
+    sub.transfer = DC_TRANSFER_MESSAGE; sub.data_type_id = 20000; sub.crc_seed = 1;
+    dc_node_config_t big = c; big.subscriptions = &sub; big.subscription_count = 1;
+    sub.max_payload = 65535;
+    size_t need = dc_node_arena_size(&big);
+    void* a = aligned_alloc(8, (need + 65536 + 7) & ~(size_t)7);
+    printf("fd65535 %d\n", dc_node_init(&n, &big, a, (need + 65536 + 7) & ~(size_t)7));
+    sub.max_payload = 65472;
+    need = dc_node_arena_size(&big);
+    printf("fd65472 %d\n", dc_node_init(&n, &big, a, need));
+    free(a);
+    /* 3. GetNodeInfo answered from each instance's own buffer. */
+    static dc_services_t s1, s2;
+    name(&s1, "org.sfwa.one"); name(&s2, "org.sfwa.second");
+    memset(&c, 0, sizeof c);
+    c.node_id = 10; c.tx_capacity = 32; c.tid_slots = 2;
+    if (dc_node_init(&n, &c, arena, sizeof arena) != DC_OK) return 3;
+    dc_services_init(&s1, &n, 1000000);
+    dc_services_init(&s2, &n, 1000000);
+    dc_transfer_t req; memset(&req, 0, sizeof req);
+    req.transfer = DC_TRANSFER_REQUEST; req.data_type_id = UAVCAN_PROTOCOL_GETNODEINFO_REQUEST_ID;
+    req.source = 20; req.destination = 10; req.priority = 30; req.timestamp_us = 1000000;
+    dc_services_on_get_node_info(&n, &req, &s1);
+    dc_services_on_get_node_info(&n, &req, &s2);
+    static uint8_t want[UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_MAX_SIZE];
+    const int32_t len = dc_encode_uavcan_protocol_GetNodeInfoResponse(&s1.info, want, 1);
+    const int ok = len > 0 && memcmp(s1.response, want, (size_t)len) == 0;   /* s2 did not overwrite it */
+    printf("info %d\n", ok);
+    drain(&n, 1000000);
+    /* 4. A late tick with both the follow-up and the next request due sends one stage. */
+    static dc_services_t s3;
+    name(&s3, "org.sfwa.anon");
+    s3.random = rnd;
+    memset(&c, 0, sizeof c);
+    c.node_id = 0; c.tx_capacity = 16; c.tid_slots = 2;
+    if (dc_node_init(&n, &c, arena, sizeof arena) != DC_OK) return 4;
+    dc_services_init(&s3, &n, 1000000);
+    s3.followup_pending = true; s3.followup_offset = 6; s3.followup_at_us = 1100000;
+    s3.request_at_us = 1200000;
+    dc_services_tick(&s3, 5000000);
+    printf("stages %u %d\n", drain(&n, 5000000), s3.request_at_us > 5000000);
+    return 0;
+}
+""")
+        self.assertEqual(out.splitlines(), ['mask -1 0', 'fd65535 -1', 'fd65472 0', 'info 1', 'stages 1 1'])
+
+    def test_empty_payload_transfer_complete(self):
+        import dronecan
+        from dronecan import transport
+        t = transport.Transfer(payload=dronecan.uavcan.protocol.GetNodeInfo.Request(), source_node_id=20,
+                               dest_node_id=10, transfer_id=0, service_not_message=True,
+                               request_not_response=True)
+        self.assertEqual(bytes(t.payload), b'')
+        self.assertTrue(t.is_complete)
+        self.assertFalse(transport.Transfer().is_complete)
+        # A received one too.
+        from dronecan.node import Node
+        from sfwa_dronecan.vbus import VirtualBus, VirtualClock
+        clock = VirtualClock()
+        bus = VirtualBus(clock)
+        a, b = Node(bus.attach(), node_id=10, clock=clock), Node(bus.attach(), node_id=20, clock=clock)
+        seen = []
+        b.add_transfer_hook(lambda tr: seen.append(tr.is_complete) if tr.direction == 'rx' else None)
+        a.request(dronecan.uavcan.protocol.GetNodeInfo.Request(), 20, lambda e: None)
+        bus.run(0.1, nodes=[a, b])
+        self.assertEqual(seen[:1], [True])
+
+    def test_firmware_progress_only_from_own_image(self):
+        import dronecan
+        from dronecan import transport
+        from dronecan.node import Node
+        from sfwa_dronecan.vbus import VirtualBus, VirtualClock
+        clock = VirtualClock()
+        node = Node(VirtualBus(clock).attach(), node_id=10, clock=clock)
+        image = os.path.join(tempfile.mkdtemp(), 'fw.bin')
+        with open(image, 'wb') as f:
+            f.write(bytes(1000))
+        progress = []
+        up = dronecan.app.firmware_update.FirmwareUpdater(node, 42, image,
+                                                          on_progress=lambda o, n: progress.append(o))
+
+        def read(path, offset):
+            t = transport.Transfer()           # as received: the payload is the decoded request
+            t.payload = dronecan.uavcan.protocol.file.Read.Request(
+                path=dronecan.uavcan.protocol.file.Path(path=path), offset=offset)
+            t.source_node_id, t.dest_node_id, t.service_not_message, t.request_not_response = 42, 10, True, True
+            t.direction = 'rx'
+            up._on_transfer(t)
+
+        read('fw.bin', 100)                   # before the node accepted the update
+        up.state = 'updating'
+        read('other.bin', 200)                # an unrelated file
+        self.assertEqual((progress, up.read_offset, up._saw_update_mode), ([], 0, False))
+        read('fw.bin', 300)
+        self.assertEqual((progress, up.read_offset, up._saw_update_mode), ([300], 300, True))
 
 
 if __name__ == '__main__':

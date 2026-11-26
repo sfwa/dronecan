@@ -390,7 +390,7 @@ typedef struct {
     uint8_t transfer;                /* DC_TRANSFER_MESSAGE, _REQUEST or _RESPONSE */
     uint16_t data_type_id;
     uint16_t crc_seed;               /* the type's _CRC_SEED */
-    uint16_t max_payload;            /* the part's _MAX_SIZE */
+    uint16_t max_payload;            /* the part's _MAX_SIZE; at most 65472 in CAN FD builds */
     uint8_t senders;                 /* sender sessions; 0 means 1 */
     dc_handler_t handler;
     void* user;
@@ -493,7 +493,7 @@ typedef struct {
     uint8_t priority;                /* 0 (highest) to 31 */
     uint8_t transfer_id;
     bool fd;                         /* CAN FD frames */
-    uint8_t iface_mask;              /* 0: every interface */
+    uint8_t iface_mask;              /* 0: every interface; DC_ERR_ARGUMENT if it names none */
     uint64_t deadline_us;            /* 0: now + DC_TX_TIMEOUT_US */
     const uint8_t* payload;
     uint16_t length;

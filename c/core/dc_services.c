@@ -35,11 +35,11 @@ void dc_services_on_get_node_info(dc_node_t* node, const dc_transfer_t* t, void*
 {
     dc_services_t* s = (dc_services_t*)user;
     if (t->transfer != DC_TRANSFER_REQUEST) return;
-    static uint8_t buf[UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_MAX_SIZE];
     update_status(s, t->timestamp_us);
-    const int32_t n = dc_encode_uavcan_protocol_GetNodeInfoResponse(&s->info, buf, !t->canfd);
+    const int32_t n = dc_encode_uavcan_protocol_GetNodeInfoResponse(&s->info, s->response, !t->canfd);
     if (n >= 0) {
-        (void)dc_respond(node, t, UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_CRC_SEED, buf, (uint16_t)n, t->timestamp_us);
+        (void)dc_respond(node, t, UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_CRC_SEED, s->response, (uint16_t)n,
+                         t->timestamp_us);
     }
 }
 
@@ -121,11 +121,14 @@ void dc_services_tick(dc_services_t* s, uint64_t now)
 {
 #if DC_FEATURE_ALLOCATION
     if (s->node->node_id == 0U && s->random != NULL) {
+        /* One stage per tick: a follow-up and a new first part sent together could reach the
+         * allocator in either order (their discriminators differ), and the first part would
+         * reset it while the follow-up is in flight.  A follow-up restarts the request timer. */
         if (s->followup_pending && now >= s->followup_at_us) {
             s->followup_pending = false;
+            restart_request_timer(s, now);
             send_request(s, s->followup_offset, now);
-        }
-        if (now >= s->request_at_us) {     /* rule B */
+        } else if (now >= s->request_at_us) {     /* rule B */
             restart_request_timer(s, now);
             send_request(s, 0, now);
         }

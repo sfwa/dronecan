@@ -910,7 +910,8 @@ class Transfer(object):
             self.data_type_signature = None
             self.data_type_crc = None
 
-        self.is_complete = True if self.payload else False
+        # A payload was given (an empty encoding, e.g. GetNodeInfo.Request, is still complete).
+        self.is_complete = self.payload is not None
 
     def __repr__(self):
         return "Transfer(id={0}, source_node_id={1}, dest_node_id={2}, transfer_priority={3}, payload={4!r})"\
@@ -1013,6 +1014,7 @@ class Transfer(object):
             # A transfer mixing CAN FD and classic frames may have been encoded with TAO on
             # (receive policy: accept it when the message can still be stored faithfully).
             self.payload._load(payload, True)
+        self.is_complete = True          # a received transfer is complete once decoded
 
     @property
     def key(self):

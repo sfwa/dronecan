@@ -24,6 +24,7 @@ class FirmwareUpdater(object):
         self.node = node
         self.target = target_node_id
         self.image_path = image_path
+        self._remote_path = os.path.basename(image_path)      # the path the node is asked to read
         self.image_size = None
         self.on_done = on_done
         self.on_progress = on_progress
@@ -55,7 +56,7 @@ class FirmwareUpdater(object):
     def _begin(self, retries):
         req = dronecan.uavcan.protocol.file.BeginFirmwareUpdate.Request(
             source_node_id=self.node.node_id, image_file_remote_path=dronecan.uavcan.protocol.file.Path(
-                path=os.path.basename(self.image_path)))
+                path=self._remote_path))
 
         def done(e):
             if e is None:
@@ -72,15 +73,21 @@ class FirmwareUpdater(object):
         self.node.request(req, self.target, done, timeout=self.REQUEST_TIMEOUT)
 
     def _on_transfer(self, t):
-        # Watch the node's file reads (the FileServer answers them).
+        # Watch the node's reads of this image (the FileServer answers them) while updating; any
+        # other file it reads says nothing about this update.
         if getattr(t, 'direction', None) != 'rx' or t.source_node_id != self.target or not t.service_not_message:
             return
+        if self.state != 'updating' or not t.request_not_response:
+            return
         p = t.payload
-        if dronecan.get_dronecan_data_type(p).full_name == 'uavcan.protocol.file.Read' and t.request_not_response:
-            self.read_offset = max(self.read_offset, p.offset)
-            self._saw_update_mode = True         # reading the image is as good as reporting the mode
-            if self.on_progress:
-                self.on_progress(self.read_offset, self.image_size)
+        if dronecan.get_dronecan_data_type(p).full_name != 'uavcan.protocol.file.Read':
+            return
+        if bytes(bytearray(p.path.path)).decode('utf-8', 'replace') != self._remote_path:
+            return
+        self.read_offset = max(self.read_offset, p.offset)
+        self._saw_update_mode = True         # reading the image is as good as reporting the mode
+        if self.on_progress:
+            self.on_progress(self.read_offset, self.image_size)
 
     def _on_status(self, e):
         if e.transfer.source_node_id != self.target or self.state != 'updating':
