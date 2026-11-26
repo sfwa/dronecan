@@ -152,6 +152,7 @@ class NodeMonitor(object):
     def close(self):
         """Stops the instance. The registry will not be cleared."""
         self._handle.remove()
+        self._info_handle.remove()
         self._timer.remove()
 
     def _remove_stale(self):

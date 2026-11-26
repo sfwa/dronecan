@@ -360,13 +360,13 @@ class Node(Scheduler):
 
         if (transfer.service_not_message and not transfer.request_not_response) and \
                 transfer.dest_node_id == self._node_id:
-            requests = self._outstanding_requests.keys()
-            for key in requests:
+            for key in list(self._outstanding_requests.keys()):
                 if transfer.is_response_to(self._outstanding_requests[key]):
-                    event = TransferEvent(transfer, self, 'response')
-                    self._outstanding_request_callbacks[key](event)
+                    # Retire the request before user code runs: a callback that raises must not
+                    # leave its transfer ID marked as outstanding.
                     del self._outstanding_requests[key]
-                    del self._outstanding_request_callbacks[key]
+                    callback = self._outstanding_request_callbacks.pop(key)
+                    callback(TransferEvent(transfer, self, 'response'))
                     break
         elif not transfer.service_not_message or \
                 self._handler_dispatcher.is_response_sniffing_enabled(transfer) or \
@@ -464,7 +464,7 @@ class Node(Scheduler):
 
             count += execute_once()
             while self._clock() < deadline:
-                execute_once()
+                count += execute_once()
         else:
             while True:
                 frame = self._can_driver.receive(0)

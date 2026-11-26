@@ -37,6 +37,14 @@ ENV = dict(os.environ, PYTHONPATH=PY)
 PYDRONECAN_EXPECTED_FAILURES = {'test_signed_saturated_64bit (test_transport.TestCast)'}
 
 
+def _old_test_name(name):
+    """'name (module.Class)': Python 3.11 and later print 'name (module.Class.name)'."""
+    test, _, where = name.partition(' ')
+    if where.endswith('.' + test + ')'):
+        where = where[:-len(test) - 2] + ')'
+    return test + ' ' + where
+
+
 class PydronecanSuite(unittest.TestCase):
     def test_pydronecan_tests(self):
         src = os.path.join(UP, 'pydronecan', 'test')
@@ -48,7 +56,7 @@ class PydronecanSuite(unittest.TestCase):
         r = subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-v', '-s', 'test'],
                            cwd=os.path.join(tmp, 'pydronecan'), env=ENV, capture_output=True, text=True)
         out = r.stderr
-        failed = {line.split(':', 1)[1].strip() for line in out.splitlines()
+        failed = {_old_test_name(line.split(':', 1)[1].strip()) for line in out.splitlines()
                   if line.startswith(('FAIL:', 'ERROR:'))}
         ran = [line for line in out.splitlines() if line.startswith('Ran ')]
         self.assertTrue(ran, out[-2000:])

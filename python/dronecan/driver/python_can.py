@@ -31,6 +31,7 @@ except ImportError:
 else:
     class PythonCAN(AbstractDriver):
         TX_QUEUE_SIZE = 1000
+        MAX_BACKEND_STAMP_AGE = 10.0    # s; an older (or later) backend stamp is not on the system clock
 
         def __init__(self, channel, **_extras):
             super(PythonCAN, self).__init__()
@@ -41,7 +42,11 @@ else:
                 else:
                     if not 'bustype' in _extras:
                         _extras['bustype'] = 'socketcan'
-                    self._bus = can.interface.Bus(channel=channel, bustype=_extras['bustype'], bitrate=_extras['bitrate'])
+                    kwargs = {'channel': channel, 'bustype': _extras['bustype']}
+                    if _extras.get('bitrate') is not None:
+                        # Optional: SocketCAN takes the rate from the interface's own configuration.
+                        kwargs['bitrate'] = _extras['bitrate']
+                    self._bus = can.interface.Bus(**kwargs)
             except Exception as ex:
                 logger.exception("Could not instantiate a python-can driver")
                 raise
@@ -141,11 +146,15 @@ else:
             try:
                 msg = self._bus.recv(timeout=timeout)
                 if msg is not None:
-                    ts_mono = time.monotonic()
                     ts_real = time.time()
-
-                    if ts_real and not ts_mono:
-                        ts_mono = self._convert_real_to_monotonic(ts_real)
+                    ts_mono = time.monotonic()
+                    stamp = getattr(msg, 'timestamp', None)
+                    # Keep the backend's receive stamp when it is on the system clock (SocketCAN and
+                    # most others): queueing in python-can or here must not move the frame later.
+                    # Some backends count from device start instead; those keep the read time.
+                    if stamp and -0.5 < ts_real - stamp < self.MAX_BACKEND_STAMP_AGE:
+                        ts_real = stamp
+                        ts_mono = self._convert_real_to_monotonic(stamp)
 
                     # timestamps are ugly still
                     frame = CANFrame(

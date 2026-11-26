@@ -651,7 +651,8 @@ class CompoundValue(BaseValue):
         r = self.__eq__(other)
         return r if r is NotImplemented else not r
 
-    __hash__ = object.__hash__
+    # Equality is by content and the value is mutable, so it has no hash (like ArrayValue).
+    __hash__ = None
 
     def __copy__(self):
         cls = self.__class__

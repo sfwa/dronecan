@@ -23,6 +23,16 @@ Third review (Python layer and schema):
 - configs keep part overrides next to a wildcard; slice assignment respects max_size;
 - message data type ID 65535 survives in the schema.
 
+Fifth review (PR #1 threads still open):
+- log files keep the last frame's timestamp and refuse impossible headers; python-can works
+  without a bitrate and keeps backend timestamps; process drivers block instead of polling;
+- JSON conversion of string-like arrays; messages are unhashable; a final held virtual-bus
+  frame is processed in the run; a closed NodeMonitor stops; explicit zero timestamps;
+- spin() counts every frame; SocketCAN fallback writes FD frames whole; SLCAN 'd' records;
+- a C request whose transfer ID is still pending is refused; a raising response callback
+  still retires its request; GetInfo takes the size from the file system;
+- the native cache key names the target; '#' inside a DSDL character literal; mppt loads.
+
 PR #1 review:
 - the file server confines requests to its lookup roots;
 - Node priority 0; the allocator uses both ends of its range;
@@ -859,6 +869,321 @@ class DriversAndRequests(unittest.TestCase):
         finally:
             os.close(master)
             os.close(slave)
+
+
+def _log(path, frames):
+    """Write (time s, CAN ID, extended, data, fd) records in the log driver's format."""
+    import struct
+    import importlib
+    from dronecan.dsdl import common
+    filedrv = importlib.import_module('dronecan.driver.file')
+    with open(path, 'wb') as f:
+        for t, can_id, ext, data, fd in frames:
+            f.write(struct.pack('<HQHHHL', filedrv.FILE_MAGIC, int(t * 1e6), common.crc16_from_bytes(data),
+                                len(data), filedrv.FILE_FLAG_CANFD if fd else 0,
+                                can_id | ((1 << 31) if ext else 0)) + data)
+
+
+class FifthReview(unittest.TestCase):
+    def setUp(self):
+        import dronecan
+        from dronecan.node import Node
+        from sfwa_dronecan.vbus import VirtualBus, VirtualClock
+        self.dronecan, self.Node = dronecan, Node
+        self.clock = VirtualClock()
+        self.bus = VirtualBus(self.clock)
+
+    def node(self, node_id=None, **kw):
+        return self.Node(self.bus.attach(), node_id=node_id, clock=self.clock, **kw)
+
+    def test_log_last_timestamp_and_bad_header(self):
+        import importlib
+        from dronecan.driver.common import DriverError
+        filedrv = importlib.import_module('dronecan.driver.file')
+        tmp = tempfile.mkdtemp()
+        good = os.path.join(tmp, 'good.bin')
+        _log(good, [(100.0, 0x1001550A, True, b'\x01', False), (102.5, 0x1001550A, True, b'\x02', False)])
+        d = filedrv.file(good, readonly=True)
+        self.assertEqual(d.get_start_timestamp(), 100.0)
+        self.assertEqual(d.get_last_timestamp(), 102.5)
+        d.close()
+        # The CRC covers the data only (the format pydronecan writes), so a corrupt length or ID
+        # has to be caught by the header itself.
+        for name, frame in (('long', (1.0, 0x1001550A, True, bytes(9), False)),
+                            ('std', (1.0, 0x1001550A, False, b'\x01', False))):
+            path = os.path.join(tmp, name + '.bin')
+            _log(path, [frame])
+            with self.assertRaises(DriverError):
+                filedrv.file(path, readonly=True)
+
+    def test_python_can_optional_bitrate_and_backend_stamp(self):
+        import time
+        from dronecan.driver import python_can
+        if python_can.PythonCAN is None:
+            self.skipTest('python-can not installed')
+        import can
+        made = []
+
+        class Bus:
+            def __init__(self, **kw):
+                made.append(kw)
+
+            def shutdown(self):
+                pass
+
+        real = can.interface.Bus
+        can.interface.Bus = Bus
+        try:
+            d = python_can.PythonCAN('can0')
+            d.close()
+            python_can.PythonCAN('can0', bitrate=500000).close()
+        finally:
+            can.interface.Bus = real
+        self.assertNotIn('bitrate', made[0])
+        self.assertEqual(made[1]['bitrate'], 500000)
+
+        stamp = time.time() - 0.25
+
+        class Msg:
+            arbitration_id, data, is_extended_id, timestamp = 0x1001550A, bytearray([1]), True, stamp
+
+        class RecvBus:
+            @staticmethod
+            def recv(timeout=None):
+                return Msg()
+
+        d = python_can.PythonCAN.__new__(python_can.PythonCAN)
+        d._bus, d._io_hooks = RecvBus(), []
+        d._check_write_feedback = lambda: None
+        from dronecan.driver.timestamp_estimator import TimestampEstimator
+        d._mono_to_real_estimator = TimestampEstimator()
+        mono_before = time.monotonic()
+        f = d.receive(0)
+        self.assertEqual(f.ts_real, stamp)
+        self.assertLess(f.ts_monotonic, mono_before - 0.2)
+
+    def test_process_drivers_block(self):
+        import importlib
+        import queue
+        import time
+        mcast = importlib.import_module('dronecan.driver.mcast')
+        calls = []
+
+        class Q:
+            def get(self, block=True, timeout=None):
+                calls.append(timeout)
+                if timeout:
+                    time.sleep(timeout)
+                raise queue.Empty
+
+        d = mcast.mcast.__new__(mcast.mcast)
+        d.rx_queue, d._io_hooks, d.proc = Q(), [], None
+        t0 = time.monotonic()
+        self.assertIsNone(d.receive(0.2))
+        self.assertGreaterEqual(time.monotonic() - t0, 0.19)
+        self.assertEqual(calls, [0.2])                 # one blocking wait, not a polling loop
+        try:
+            mavcan = importlib.import_module('dronecan.driver.mavcan')
+        except ImportError:
+            return
+        calls.clear()
+        m = mavcan.MAVCAN.__new__(mavcan.MAVCAN)
+        m.rx_queue, m._io_hooks = Q(), []
+        self.assertIsNone(m.receive(0.05))
+        self.assertEqual(calls, [0.05])
+
+    def test_json_string_like_arrays(self):
+        from dronecan.introspect import to_json_compatible_object
+        dc = self.dronecan
+        r = dc.uavcan.protocol.GetNodeInfo.Response(name='org.sfwa.test')
+        self.assertEqual(to_json_compatible_object(r)['name'], 'org.sfwa.test')
+        r.name = [0x6f, 0x6b, 0x01]                       # not printable: stays a list
+        self.assertEqual(to_json_compatible_object(r)['name'], [0x6f, 0x6b, 0x01])
+
+    def test_messages_unhashable(self):
+        dc = self.dronecan
+        a = dc.uavcan.protocol.debug.KeyValue(key='k', value=1)
+        self.assertEqual(a, dc.uavcan.protocol.debug.KeyValue(key='k', value=1))
+        with self.assertRaises(TypeError):
+            hash(a)
+
+    def test_vbus_final_held_frame_processed(self):
+        from sfwa_dronecan.vbus import Faults
+        dc = self.dronecan
+        self.bus.faults = Faults(reorder=1.0)              # every lone frame is held
+        a, b = self.node(10), self.node(20)
+        got = []
+        b.add_handler(dc.uavcan.protocol.debug.KeyValue, lambda e: got.append(e.message.key))
+        a.broadcast(dc.uavcan.protocol.debug.KeyValue(key='z', value=1))     # one frame
+        self.bus.run(0.01, nodes=[a, b])
+        self.assertEqual(got, ['z'])
+
+    def test_node_monitor_close(self):
+        dc = self.dronecan
+        server, mon_node = self.node(10), self.node(30)
+        before = len(mon_node._handler_dispatcher._handlers)
+        monitor = dc.app.node_monitor.NodeMonitor(mon_node)
+        self.assertEqual(len(mon_node._handler_dispatcher._handlers), before + 2)
+        monitor.close()
+        # Both handlers go, the GetNodeInfo response sniffer included.
+        self.assertEqual(len(mon_node._handler_dispatcher._handlers), before)
+        updates = []
+        monitor.add_update_handler(updates.append)
+        client = self.node(20)
+        server.add_handler(dc.uavcan.protocol.GetNodeInfo, lambda e: dc.uavcan.protocol.GetNodeInfo.Response())
+        client.request(dc.uavcan.protocol.GetNodeInfo.Request(), 10, lambda e: None)
+        self.bus.run(0.5, nodes=[server, client, mon_node])
+        self.assertEqual(updates, [])
+
+    def test_zero_timestamps_kept(self):
+        from dronecan.driver.common import CANFrame
+        f = CANFrame(0x123, bytearray([1]), False, ts_monotonic=0.0, ts_real=0.0)
+        self.assertEqual((f.ts_monotonic, f.ts_real), (0.0, 0.0))
+
+    def test_spin_counts_every_frame(self):
+        from sfwa_dronecan.vbus import VirtualBus
+        dc = self.dronecan
+        bus = VirtualBus()                         # nodes on the real clock: spin() waits it out
+        a, b = self.Node(bus.attach(), node_id=10), self.Node(bus.attach(), node_id=20)
+        for i in range(3):
+            a.broadcast(dc.uavcan.protocol.debug.KeyValue(key='k%d' % i, value=i))
+        # The first read takes one frame; the rest arrive in later iterations of the same spin.
+        self.assertEqual(b.spin(0.05), 3)
+
+    def test_socketcan_fallback_sends_fd_whole(self):
+        if not sys.platform.startswith('linux'):
+            self.skipTest('SocketCAN is Linux only')
+        # In a child without socket.CAN_RAW, so the ctypes fallback is the one compiled in.
+        script = """
+import importlib, socket
+if hasattr(socket, 'CAN_RAW'):
+    del socket.CAN_RAW
+sc = importlib.import_module('dronecan.driver.socketcan')
+assert not sc.NATIVE_SOCKETCAN
+written = []
+class FakeLibc:
+    def write(self, fd, buf, n):
+        written.append(n)
+        return n
+sc.libc = FakeLibc()
+s = sc.CANSocket(5)
+s.send(bytes(72))
+s.send(bytes(16))
+print(written)
+"""
+        env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, 'python'))
+        out = subprocess.run([sys.executable, '-c', script], env=env, capture_output=True, text=True, check=True)
+        self.assertEqual(out.stdout.strip(), '[72, 16]')
+
+    def test_slcan_standard_fd_record(self):
+        import queue
+        from dronecan.driver import slcan
+        w = slcan.RxWorker.__new__(slcan.RxWorker)
+        w._output_queue = queue.Queue()
+        w._process_slcan_line(b'd1239' + b'00' * 12, 1.0, 2.0)
+        f = w._output_queue.get_nowait()
+        self.assertEqual((f.id, f.extended, f.canfd, len(f.data)), (0x123, False, True, 12))
+
+    def test_c_request_refuses_pending_transfer_id(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, {'uavcan.protocol.GetNodeInfo': 'both'})
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+static uint8_t arena[65536] __attribute__((aligned(8)));
+static void h(dc_node_t* n, const dc_transfer_t* t, void* u) { (void)n; (void)t; (void)u; }
+int main(void) {
+    dc_node_t n; dc_node_config_t c; memset(&c, 0, sizeof c);
+    c.node_id = 10; c.tx_capacity = 64; c.tid_slots = 2; c.pending_requests = 40;
+    if (dc_node_init(&n, &c, arena, sizeof arena) != DC_OK) return 2;
+    int32_t r = 0;
+    for (int i = 0; i < 32; i++) r = dc_request(&n, 20, 1, 0xEE, 16, NULL, 0, 1000000, h, NULL);
+    int32_t wrapped = dc_request(&n, 20, 1, 0xEE, 16, NULL, 0, 1000000, h, NULL);
+    int32_t other = dc_request(&n, 21, 1, 0xEE, 16, NULL, 0, 1000000, h, NULL);
+    printf("%d %d %d\n", (int)r, (int)wrapped, (int)other);
+    return 0;
+}
+""")
+        self.assertEqual(out.split(), ['31', '-10', '0'])
+
+    def test_raising_response_callback_retires_request(self):
+        dc = self.dronecan
+        server, client = self.node(10), self.node(20)
+        server.add_handler(dc.uavcan.protocol.GetNodeInfo, lambda e: dc.uavcan.protocol.GetNodeInfo.Response())
+
+        def boom(e):
+            raise RuntimeError('callback failed')
+        client.request(dc.uavcan.protocol.GetNodeInfo.Request(), 10, boom)
+        with self.assertRaises(RuntimeError):
+            self.bus.run(0.5, nodes=[server, client])
+        self.assertEqual(client._outstanding_requests, {})
+        self.assertEqual(client._outstanding_request_callbacks, {})
+
+    def test_get_info_size_without_reading(self):
+        import builtins
+        dc = self.dronecan
+        root = tempfile.mkdtemp()
+        with open(os.path.join(root, 'fw.bin'), 'wb') as f:
+            f.truncate(256 * 1024 * 1024)                  # sparse: nothing to read
+        server, client = self.node(10), self.node(20)
+        dc.app.file_server.FileServer(server, [root])
+        got = []
+        client.request(dc.uavcan.protocol.file.GetInfo.Request(path=dc.uavcan.protocol.file.Path(path='fw.bin')),
+                       10, lambda e: got.append(e.response))
+        real_open = builtins.open
+        reads = []
+
+        class Tracking:
+            def __init__(self, f):
+                self.f = f
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                self.f.close()
+
+            def __getattr__(self, name):
+                if name == 'read':
+                    reads.append(name)
+                return getattr(self.f, name)
+
+        builtins.open = lambda *a, **kw: Tracking(real_open(*a, **kw))
+        try:
+            self.bus.run(0.5, nodes=[server, client])
+        finally:
+            builtins.open = real_open
+        self.assertEqual(got[0].size, 256 * 1024 * 1024)
+        self.assertEqual(reads, [])
+
+    def test_native_cache_key_names_target(self):
+        import platform
+        from sfwa_dronecan.runtime import native
+        _, files = native._sources()
+        here = native._source_hash(files)
+        real = platform.machine
+        platform.machine = lambda: 'other-arch'
+        try:
+            self.assertNotEqual(native._source_hash(files), here)
+        finally:
+            platform.machine = real
+
+    def test_hash_inside_character_literal(self):
+        tmp = tempfile.mkdtemp()
+        ns_dir = os.path.join(tmp, 'sfwahash')
+        os.makedirs(ns_dir)
+        with open(os.path.join(ns_dir, '20000.Hash.uavcan'), 'w') as f:
+            f.write("uint8 HASH = '#'   # a comment\nuint8 QUOTE = '\\''  # it's quoted\nuint8 x  # a field\n")
+        ns = dsdl.load([ns_dir])
+        t = ns.get('sfwahash.Hash')
+        self.assertEqual([(c.name, c.value) for c in t.request.constants], [('HASH', 35), ('QUOTE', 39)])
+        self.assertEqual([f.name for f in t.request.fields], ['x'])
+
+    def test_mppt_loaded_by_default(self):
+        dc = self.dronecan
+        self.assertTrue(any(n.startswith('mppt.') for n in dc.TYPENAMES))
+        self.assertTrue(hasattr(dc, 'mppt'))
 
 
 if __name__ == '__main__':

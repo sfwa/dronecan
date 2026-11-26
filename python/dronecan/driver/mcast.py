@@ -248,19 +248,20 @@ class mcast(AbstractDriver):
         self.close()
 
     def receive(self, timeout=None):
-        tstart = time.time()
+        # Block on the queue (no timeout: until a frame arrives) rather than poll it.
         while True:
             try:
-                frame = self.rx_queue.get(block=0)
+                if timeout is None:
+                    frame = self.rx_queue.get(timeout=1.0)
+                else:
+                    frame = self.rx_queue.get(timeout=max(timeout, 0.001))
             except queue.Empty:
-                frame = None
+                if timeout is None:
+                    continue
+                return None
             if frame is not None:
                 self._rx_hook(frame)
                 return frame
-            if timeout is not None:
-                timeout = max(timeout, 0.001)
-                if time.time() >= tstart + timeout:
-                    return
 
     def send_frame(self, frame):
         self._tx_hook(frame)

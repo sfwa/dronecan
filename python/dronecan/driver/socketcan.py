@@ -135,12 +135,15 @@ except Exception:
             nbytes = libc.read(self.fd, ctypes.byref(buf), bufsize)
             return buf[0:nbytes]
 
-        def send(self, data, canfd=False):
+        def send(self, data, canfd=None):
+            # Same call as socket.send(data): the packed length says which frame it is.
+            if canfd is None:
+                canfd = len(data) > ctypes.sizeof(can_frame)
             if canfd:
                 frame = canfd_frame()
             else:
                 frame = can_frame()
-            ctypes.memmove(ctypes.byref(frame), data, ctypes.sizeof(frame))
+            ctypes.memmove(ctypes.byref(frame), data, min(len(data), ctypes.sizeof(frame)))
             return libc.write(self.fd, ctypes.byref(frame), ctypes.sizeof(frame))
 
         def fileno(self):

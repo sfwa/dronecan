@@ -1679,7 +1679,7 @@
   ],
   "types": 126
  },
- "generated": "2026-11-17",
+ "generated": "2026-11-26",
  "signatures": {
   "libcanard": {
    "checked": 179,
@@ -1705,12 +1705,9 @@
    "missing": []
   },
   "sfwa_python": {
-   "checked": 177,
+   "checked": 179,
    "mismatch": [],
-   "missing": [
-    "mppt.OutputEnable",
-    "mppt.Stream"
-   ]
+   "missing": []
   },
   "sfwa_struct": {
    "checked": 179,

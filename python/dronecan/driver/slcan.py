@@ -252,6 +252,9 @@ class RxWorker:
         elif line[0] == b'D'[0]:
             id_len = 8
             canfd = True
+        elif line[0] == b'd'[0]:
+            id_len = 3
+            canfd = True
         else:
             return
 

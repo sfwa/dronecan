@@ -278,6 +278,22 @@ INT_RE = re.compile(r'^([+-]?)(0|[1-9][0-9]*|0x[0-9A-Fa-f]+|0b[01]+|0o[0-7]+)$')
 FLOAT_RE = re.compile(r'^[+-]?(([0-9]+\.[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?|[0-9]+[eE][+-]?[0-9]+)$')
 CHAR_RE = re.compile(r"^'(\\x[0-9A-Fa-f]{2}|\\[nrt0\\'\"]|[ -~])'$")
 ESCAPES = {'n': 10, 'r': 13, 't': 9, '0': 0, '\\': 92, "'": 39, '"': 34}
+CHAR_LITERAL_RE = re.compile(r"'(\\x[0-9A-Fa-f]{2}|\\[nrt0\\'\"]|[ -~])'")
+
+
+def strip_comment(line):
+    """The line up to its comment: a '#' starts one except inside a character literal ('#')."""
+    i = 0
+    while i < len(line):
+        if line[i] == "'":
+            m = CHAR_LITERAL_RE.match(line, i)
+            if m:
+                i = m.end()
+                continue
+        elif line[i] == '#':
+            return line[:i]
+        i += 1
+    return line
 
 
 def parse_literal(text):
@@ -473,7 +489,7 @@ class Namespace:
         part = t.request
         names = set()
         for lineno, rawline in enumerate(text.splitlines(), 1):
-            line = rawline.split('#', 1)[0].strip()
+            line = strip_comment(rawline).strip()
             if not line:
                 continue
             if line == '---':

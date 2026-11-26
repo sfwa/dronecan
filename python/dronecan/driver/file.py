@@ -8,7 +8,8 @@
 
    - MAGIC 0x2934 16 bit
    - 64 bit monotonic timestamp (microseconds)
-   - 16 bit CRC CRC-16-CCITT (over all bytes after CRC)
+   - 16 bit CRC CRC-16-CCITT (over data[] only, as pydronecan and the DroneCAN GUI tool
+     write it; the reader checks the header fields for consistency instead)
    - 16 bit length
    - 16 bit flags
    - 32 bit message ID
@@ -76,6 +77,12 @@ class file(AbstractDriver):
         timestamp = timestamp/1e6
         if magic != FILE_MAGIC:
             raise DriverError("invalid magic")
+        # The CRC covers only the data (the format other tools write), so a corrupt length, flags or
+        # message ID would pass it: refuse a header that no frame could have produced.
+        is_extended = (msgid & (1<<31)) != 0
+        is_canfd = flags & FILE_FLAG_CANFD != 0
+        if msgid & 0x60000000 or (not is_extended and msgid > 0x7FF) or length > (64 if is_canfd else 8):
+            raise DriverError("invalid frame header")
         # read data
         data = self.file.read(length)
         if len(data) < length:
@@ -85,8 +92,6 @@ class file(AbstractDriver):
         if crc != crc2:
             raise DriverError("CRC error")
         # create frame
-        is_extended = (msgid & (1<<31)) != 0
-        is_canfd = flags & FILE_FLAG_CANFD != 0
         canid = msgid & 0x1FFFFFFF
         ts_monotonic = self.start_monotonic_ts + timestamp - self.start_file_monotonic_ts
         frame = CANFrame(canid,data,is_extended,ts_monotonic,canfd=is_canfd)
@@ -102,11 +107,12 @@ class file(AbstractDriver):
         self.start_file_monotonic_ts = timestamp
 
         # run through file to find last frame
+        self.end_file_monotonic_ts = timestamp
         while True:
             frame, timestamp = self._read_frame()
-            self.end_file_monotonic_ts = timestamp
             if frame is None:
                 break
+            self.end_file_monotonic_ts = timestamp
         # seek to start of file
         self.eof = False
         self.file.seek(0, os.SEEK_SET)

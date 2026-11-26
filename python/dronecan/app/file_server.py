@@ -85,10 +85,9 @@ class FileServer(object):
                      .format(e.transfer.source_node_id, e.request.path.path.decode()))
         try:
             with open(self._resolve_path(e.request.path), "rb") as f:
-                data = f.read()
                 resp = uavcan.protocol.file.GetInfo.Response()
                 resp.error.value = resp.error.OK
-                resp.size = len(data)
+                resp.size = os.fstat(f.fileno()).st_size      # the size, without reading the file
                 resp.entry_type.flags = resp.entry_type.FLAG_FILE | resp.entry_type.FLAG_READABLE
         except Exception:
             # TODO: Convert OSError codes to the error codes defined in DSDL

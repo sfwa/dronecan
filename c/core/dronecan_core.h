@@ -508,7 +508,8 @@ int32_t dc_publish(dc_node_t* node, uint16_t data_type_id, uint16_t crc_seed, ui
                    const uint8_t* payload, uint16_t length, uint64_t now_us);
 /* Send a request; the handler gets the response, or a transfer with timed_out set after
  * DC_REQUEST_TIMEOUT_US.  Needs a DC_TRANSFER_RESPONSE subscription for the type (for
- * reassembly).  Returns the transfer ID or DC_ERR_*. */
+ * reassembly).  Returns the transfer ID or DC_ERR_*: DC_ERR_FULL also when 32 requests to the
+ * same service and server are still waiting, so the next transfer ID is still in use. */
 int32_t dc_request(dc_node_t* node, uint8_t server, uint16_t data_type_id, uint16_t crc_seed, uint8_t priority,
                    const uint8_t* payload, uint16_t length, uint64_t now_us, dc_handler_t handler, void* user);
 /* Answer a request with its transfer ID and priority. */

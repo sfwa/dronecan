@@ -30,8 +30,9 @@ class CANFrame:
         self.id = can_id
         self.data = data
         self.extended = extended
-        self.ts_monotonic = ts_monotonic or time.monotonic()
-        self.ts_real = ts_real or time.time()
+        # None means "now"; 0.0 is a valid stamp (a simulated clock starting at zero).
+        self.ts_monotonic = time.monotonic() if ts_monotonic is None else ts_monotonic
+        self.ts_real = time.time() if ts_real is None else ts_real
         self.canfd = canfd
         if self.canfd:
             self.MAX_DATA_LENGTH = 64

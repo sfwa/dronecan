@@ -759,6 +759,12 @@ int32_t dc_request(dc_node_t* n, uint8_t server, uint16_t dtid, uint16_t seed, u
     if (q == NULL) return DC_ERR_FULL;
     uint8_t* tid = next_tid(n, ((uint32_t)DC_TRANSFER_REQUEST << 24) | ((uint32_t)dtid << 8) | server, now);
     if (tid == NULL) return DC_ERR_FULL;
+    /* 32 transfer IDs per (service, server): once they wrap, a request still waiting on this ID
+     * would share its response with the new one, so the new one is refused until it completes. */
+    for (uint8_t i = 0; i < n->cfg.pending_requests; i++) {
+        const dc_pending_t* p = &n->pending[i];
+        if (p->used && p->server == server && p->data_type_id == dtid && p->transfer_id == *tid) return DC_ERR_FULL;
+    }
     dc_tx_t x;
     dc_zero(&x, sizeof x);
     x.transfer = DC_TRANSFER_REQUEST;

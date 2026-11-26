@@ -8,7 +8,9 @@ $SFWA_DRONECAN_LIB names a library to load instead.
 import ctypes
 import hashlib
 import os
+import platform
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -66,7 +68,11 @@ def _source_hash(files):
     for f in files:
         with open(f, 'rb') as fh:
             h.update(os.path.basename(f).encode() + b'\0' + fh.read())
-    h.update(sys.platform.encode())
+    # The target as well as the sources: native and Rosetta Python on one Mac, or machines sharing a
+    # home directory, must not load each other's builds.
+    target = (sys.platform, platform.machine(), str(struct.calcsize('P') * 8),
+              os.environ.get('ARCHFLAGS', ''), os.environ.get('CC', ''))
+    h.update('\0'.join(target).encode())
     return h.hexdigest()[:16]
 
 

@@ -40,7 +40,7 @@ from dronecan.utility import DroneCANSerial  # noqa: E402
 TRANSFER_PRIORITY_LOWEST = 31
 TRANSFER_PRIORITY_HIGHEST = 0
 
-DEFAULT_NAMESPACES = ['uavcan', 'dronecan', 'ardupilot', 'com', 'cuav']
+DEFAULT_NAMESPACES = ['uavcan', 'dronecan', 'ardupilot', 'com', 'cuav', 'mppt']
 
 logger = getLogger(__name__)
 
@@ -112,6 +112,11 @@ def load_dsdl(*paths, **args):
             if os.path.isdir(custom_path):
                 paths += [f for f in [os.path.join(custom_path, f) for f in sorted(os.listdir(custom_path))]
                           if os.path.isdir(f)]
+
+    # A namespace also named by the caller (e.g. mppt, loaded by default here but not by
+    # pydronecan) is parsed once.
+    seen = set()
+    paths = [p for p in paths if not (os.path.realpath(p) in seen or seen.add(os.path.realpath(p)))]
 
     root_namespace = Namespace()
     dtypes = dsdl.parse_namespaces(paths)

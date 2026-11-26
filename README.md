@@ -174,7 +174,9 @@ What changes against pydronecan:
 
 - Values are cast exactly as in C (pydronecan saturates int64 to 2^63, for example), received
   transfers pass the chapter 4.1 checks (a repeated single-frame transfer is dropped), and a
-  transfer mixing CAN FD and classic frames is accepted. Messages compare equal by content.
+  transfer mixing CAN FD and classic frames is accepted. Messages compare equal by content and
+  so, being mutable, are not hashable (pydronecan hashed them by identity).
+- The standard `mppt` namespace loads by default along with the others.
 - `msg._payload(tao, strict=True)` raises instead of saturating or truncating.
 - Nodes accept `clock=` (simulated time) and report `transport_stats()`.
 - SLCAN needs no pyserial on Linux and macOS (termios); `vbus:` and `sfwa_dronecan.vbus` give

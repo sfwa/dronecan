@@ -1824,6 +1824,8 @@
   "dronecan.sensors.magnetometer.MagneticFieldStrengthHiRes": "3053EBE3D750286F",
   "dronecan.sensors.rc.RCInput": "771555E596AAB4CF",
   "dronecan.sensors.rpm.RPM": "140707C09274F6E7",
+  "mppt.OutputEnable": "EA251F2A6DD1D8A5",
+  "mppt.Stream": "DD7096B255FB6358",
   "root.A": "C5F417A6D2120622",
   "root.B": "1C44F1E3930F4AB8",
   "root.BitOrder": "F66364C0CB01B009",

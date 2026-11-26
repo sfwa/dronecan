@@ -1,6 +1,6 @@
 # DroneCAN conformance report (Phase 0)
 
-Generated 2026-11-17 by `conformance/run.py`. It measures pydronecan, libcanard with dronecan_dsdlc output, and libuavcan against the [DroneCAN specification](https://dronecan.github.io/Specification/1._Introduction/) and the rules adopted in the design doc where the spec is silent. Vectors are written by hand from those rules (`make_vectors.py`); no expected value comes from an implementation under test.
+Generated 2026-11-26 by `conformance/run.py`. It measures pydronecan, libcanard with dronecan_dsdlc output, and libuavcan against the [DroneCAN specification](https://dronecan.github.io/Specification/1._Introduction/) and the rules adopted in the design doc where the spec is silent. Vectors are written by hand from those rules (`make_vectors.py`); no expected value comes from an implementation under test.
 
 The last five columns are the new library: the interpreter through its struct tier and its value-list tier, the generated fast path, and fast-path view decoding (decode only, so encode halves show n/a). Transport cases run the libcanard transport harness unchanged against the new library's libcanard shim (no libcanard sources linked), so they test its transport; every tier shares it, so the four C columns show the same transport results. The bootloader transport profile is tested separately in the repository tests. The Python column is the pydronecan-compatible `dronecan` package: pydronecan's own harness run unchanged on it for serialization, and its Node (receiving through the C transport) for transport.
 
@@ -27,7 +27,7 @@ Receive policy: a receiver accepts a sender's deviation wherever the message can
 | Decode rules | 13 | 10 pass, 3 fail | 10 pass, 3 fail | 13 pass, 0 fail | 13 pass, 0 fail | 13 pass, 0 fail | 13 pass, 0 fail | 13 pass, 0 fail | 13 pass, 0 fail |
 | Transmission | 9 | 9 pass, 0 fail | 9 pass, 0 fail | 9 pass, 0 fail | 9 pass, 0 fail | 9 pass, 0 fail | 9 pass, 0 fail | 9 pass, 0 fail | 9 pass, 0 fail |
 | Reception | 16 | 14 pass, 2 fail | 15 pass, 1 fail | 16 pass, 0 fail | 16 pass, 0 fail | 16 pass, 0 fail | 16 pass, 0 fail | 16 pass, 0 fail | 16 pass, 0 fail |
-| Data type signatures | 179 | 177 of 177 match, 2 not loaded | 179 of 179 match | 179 of 179 match | 179 of 179 match | 179 of 179 match | 179 of 179 match | 179 of 179 match | 177 of 177 match, 2 not loaded |
+| Data type signatures | 179 | 177 of 177 match, 2 not loaded | 179 of 179 match | 179 of 179 match | 179 of 179 match | 179 of 179 match | 179 of 179 match | 179 of 179 match | 179 of 179 match |
 
 For 7 cases in libcanard and 7 in libuavcan the input cannot be stored in the native field type (for example -1 in a `uint8_t`, or 1e39 in a `float`), so only the decode half runs and counts.
 
@@ -125,7 +125,7 @@ Every library's compiled-in data type signature was compared with an independent
 - sfwa-dronecan values: 179 checked, 0 mismatches.
 - sfwa-dronecan fast path: 179 checked, 0 mismatches.
 - sfwa-dronecan views: 179 checked, 0 mismatches.
-- sfwa-dronecan Python: 177 checked, 0 mismatches. Not loaded: `mppt.OutputEnable`, `mppt.Stream` (pydronecan's default `load_dsdl` skips the `mppt` namespace).
+- sfwa-dronecan Python: 179 checked, 0 mismatches.
 
 ## All cases
 

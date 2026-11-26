@@ -139,7 +139,13 @@ class VirtualBus:
         steps = int(round(duration / dt))
         for _ in range(steps):
             self.step(dt, nodes)
-        self.flush()
+        # A frame still held for reordering is released now and processed within this run, at
+        # the final time, rather than left queued for a later call.
+        for _ in range(64):       # bounded: answers sent in that pass can be held again
+            if self._held is None:
+                break
+            self.flush()
+            self.step(0.0, nodes)
 
 
 class CNodeLibrary:

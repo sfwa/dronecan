@@ -494,7 +494,7 @@ static void random_round_trips(bool fd)
             feed(&b, &fr.f[i], 0, now += 5);
         }
         CHECK(s.count == k + 1);
-        CHECK(s.last_len >= len && s.last_len - len < (fd ? 64U : 1U) && memcmp(s.last, payload, len) == 0);
+        CHECK(s.last_len >= len && (unsigned)(s.last_len - len) < (fd ? 64U : 1U) && memcmp(s.last, payload, len) == 0);
         for (unsigned i = len; i < s.last_len; i++) CHECK(s.last[i] == 0);
         CHECK(s.last_fd == fd);      /* an FD sender flags every frame, short ones included */
         now += 1000;
