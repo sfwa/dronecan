@@ -66,6 +66,8 @@ except Exception:
     import ctypes.util
 
     libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+    libc.if_nametoindex.argtypes = [ctypes.c_char_p]      # a C string, not a Python str
+    libc.if_nametoindex.restype = ctypes.c_uint
 
     # noinspection PyPep8Naming
     class sockaddr_can(ctypes.Structure):
@@ -162,9 +164,10 @@ except Exception:
 
         libc.fcntl(socket_fd, fcntl.F_SETFL, os.O_NONBLOCK)
 
-        ifidx = libc.if_nametoindex(ifname)
-        if ctypes.get_errno() != 0:
-            raise DriverError('Could not determine iface index [errno %s]' % ctypes.get_errno())
+        name = ifname.encode() if isinstance(ifname, str) else bytes(ifname)
+        ifidx = libc.if_nametoindex(name)
+        if ifidx == 0:                    # 0 is the failure value (errno says why)
+            raise DriverError('Could not determine iface index for %r [errno %s]' % (ifname, ctypes.get_errno()))
 
         addr = sockaddr_can(AF_CAN, ifidx)
         error = libc.bind(socket_fd, ctypes.byref(addr), ctypes.sizeof(addr))

@@ -430,6 +430,9 @@ int dc_rx_frame(dc_node_t* n, const dc_frame_t* f, uint64_t now)
     const bool sot = (tail & 0x80U) != 0U, eot = (tail & 0x40U) != 0U;
     const uint8_t toggle = (uint8_t)((tail >> 5) & 1U);
     m.fd = (f->flags & DC_FRAME_FLAG_FD) != 0U || f->len > 8U;
+    /* A build without a frame format has codecs fixed to the other one's TAO rule: a frame in the
+     * missing format would be decoded (and answered) with the wrong one. */
+    if ((m.fd && !DC_FRAME_FD) || (!m.fd && !DC_FRAME_CLASSIC)) return rx_error(n, DC_RX_BAD_FRAME);
 
     /* Subscription, or the accept hook. */
     dc_pool_t* p = NULL;

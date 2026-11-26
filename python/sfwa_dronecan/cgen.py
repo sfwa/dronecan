@@ -85,19 +85,54 @@ def c_literal(ptype, value):
     return '%dULL' % value if value > 0x7FFFFFFF else '%d' % value
 
 
+# C and C++ reserved words (and the alternative operator spellings, which C++ reserves too).  A
+# DSDL field may use one (`uint8 switch`); in C it gets a trailing underscore (`switch_`).
+C_RESERVED = frozenset("""
+    auto break case char const continue default do double else enum extern float for goto if
+    inline int long register restrict return short signed sizeof static struct switch typedef
+    union unsigned void volatile while _Alignas _Alignof _Atomic _Bool _Complex _Generic
+    _Imaginary _Noreturn _Static_assert _Thread_local alignas alignof bool static_assert
+    thread_local true false nullptr typeof typeof_unqual constexpr
+    and and_eq asm bitand bitor catch char8_t char16_t char32_t class co_await co_return
+    co_yield compl concept const_cast consteval constinit decltype delete dynamic_cast explicit
+    export friend mutable namespace new noexcept not not_eq operator or or_eq private protected
+    public reinterpret_cast requires static_cast template this throw try typeid typename using
+    virtual wchar_t xor xor_eq
+""".split())
+
+
+def cname(name):
+    """A DSDL field name as a C/C++ member name."""
+    return name + '_' if name in C_RESERVED else name
+
+
+def check_member_names(t, part):
+    """Escaping must not make two members of one struct collide (`switch` next to `switch_`)."""
+    seen = set()
+    for f in part.fields:
+        if f.name is None:
+            continue
+        n = cname(f.name)
+        if n in seen:
+            raise ValueError('%s: field %s collides with another field once escaped for C' % (t.full_name, f.name))
+        seen.add(n)
+
+
 def field_decl(f):
     t = f.type
+    n = cname(f.name)
     if t.category == 'array':
         el = c_type(t.element)
         if t.mode == 'static':
-            return '%s %s[%d];' % (el, f.name, t.max_size)
-        return 'struct { uint%d_t len; %s data[%d]; } %s;' % (storage_bits(max(t.length_bits(), 1)), el, t.max_size, f.name)
-    return '%s %s;' % (c_type(t), f.name)
+            return '%s %s[%d];' % (el, n, t.max_size)
+        return 'struct { uint%d_t len; %s data[%d]; } %s;' % (storage_bits(max(t.length_bits(), 1)), el, t.max_size, n)
+    return '%s %s;' % (c_type(t), n)
 
 
 def struct_decl(t, part_name, part, cxx_iface=False):
     name = prefix(t, part_name)
     out = []
+    check_member_names(t, part)
     fields = [f for f in part.fields if f.name is not None]
     if part.union:
         out.append('enum %s_type_t {' % name)
@@ -148,13 +183,14 @@ def layout_entries(t, part_name, part):
             rows.append('    {0, 0, 0},')
             continue
         tt = f.type
+        n = cname(f.name)
         if tt.category == 'array' and tt.mode == 'dynamic':
             rows.append('    {offsetof(%s, %s), offsetof(%s, %s.data) - offsetof(%s, %s), sizeof(((%s*)0)->%s.data[0])},'
-                        % (st, f.name, st, f.name, st, f.name, st, f.name))
+                        % (st, n, st, n, st, n, st, n))
         elif tt.category == 'array':
-            rows.append('    {offsetof(%s, %s), 0, sizeof(((%s*)0)->%s[0])},' % (st, f.name, st, f.name))
+            rows.append('    {offsetof(%s, %s), 0, sizeof(((%s*)0)->%s[0])},' % (st, n, st, n))
         else:
-            rows.append('    {offsetof(%s, %s), 0, 0},' % (st, f.name))
+            rows.append('    {offsetof(%s, %s), 0, 0},' % (st, n))
     return rows
 
 
@@ -194,6 +230,9 @@ def feature_defines(plan):
     # before including dronecan.h to use the accept hook directly.
     out += ['#ifndef DC_FEATURE_DYNAMIC', '#define DC_FEATURE_DYNAMIC %d' % (1 if f['canard_shim'] else 0), '#endif']
     if f['canard_shim']:
+        if cfg.frame in ('fd', 'both') and f['max_payload'] > 65472:
+            raise ValueError('libcanard shim with CAN FD: the largest part (%d bytes) and its padding do not fit '
+                             '16 bits; leave it out or build for classic frames' % f['max_payload'])
         out += ['#ifndef DC_CANARD_BUFFER_SIZE',
                 '#define DC_CANARD_BUFFER_SIZE %dU   /* largest configured part */' % max(f['max_payload'], 64),
                 '#endif']

@@ -177,6 +177,9 @@ What changes against pydronecan:
   transfer mixing CAN FD and classic frames is accepted. Messages compare equal by content and
   so, being mutable, are not hashable (pydronecan hashed them by identity).
 - The standard `mppt` namespace loads by default along with the others.
+- A static array is sent only with exactly its size: one left short (by `del`, `clear()` and so
+  on) is an encode error instead of being padded; assigning a shorter list to the field pads it
+  visibly. Compound elements are copied when stored in an array.
 - `msg._payload(tao, strict=True)` raises instead of saturating or truncating.
 - Nodes accept `clock=` (simulated time) and report `transport_stats()`.
 - SLCAN needs no pyserial on Linux and macOS (termios); `vbus:` and `sfwa_dronecan.vbus` give

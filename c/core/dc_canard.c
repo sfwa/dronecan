@@ -8,6 +8,12 @@
 #ifndef DC_CANARD_BUFFER_SIZE
 #define DC_CANARD_BUFFER_SIZE 512U       /* the generator sets this to the largest configured part */
 #endif
+/* The delivery buffer, CAN FD padding included, must fit the transport's 16-bit size. */
+#if DC_FRAME_FD && DC_CANARD_BUFFER_SIZE > 65472U
+#error "DC_CANARD_BUFFER_SIZE above 65472 bytes cannot hold CAN FD padding: leave the largest types out of FD builds"
+#elif DC_CANARD_BUFFER_SIZE > 65535U
+#error "DC_CANARD_BUFFER_SIZE above 65535 bytes"
+#endif
 
 /* libcanard's API carries 64-bit signatures; the transport wants each type's 16-bit CRC seed.
  * A few recent pairs are cached, since a node uses a handful of types over and over. */

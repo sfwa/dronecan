@@ -23,6 +23,13 @@ Third review (Python layer and schema):
 - configs keep part overrides next to a wildcard; slice assignment respects max_size;
 - message data type ID 65535 survives in the schema.
 
+Seventh review:
+- the SocketCAN fallback passes the interface name as a C string; the canard shim refuses an
+  FD delivery buffer past 16 bits; a frame in a format the build leaves out is refused;
+- static arrays are sent only at their size; compound elements are copied in; a request or response to a
+  node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
+- the allocation server answers a complete CAN FD unique ID at once.
+
 Sixth review:
 - GetNodeInfo responses are encoded in each service instance's own buffer; a transmit mask
   naming no configured interface is refused; one allocation stage per tick; CAN FD
@@ -1323,6 +1330,204 @@ int main(void) {
         self.assertEqual((progress, up.read_offset, up._saw_update_mode), ([], 0, False))
         read('fw.bin', 300)
         self.assertEqual((progress, up.read_offset, up._saw_update_mode), ([300], 300, True))
+
+
+class SeventhReview(unittest.TestCase):
+    def setUp(self):
+        import dronecan
+        self.dc = dronecan
+
+    def test_socketcan_fallback_interface_name(self):
+        if not sys.platform.startswith('linux'):
+            self.skipTest('SocketCAN is Linux only')
+        script = """
+import ctypes, importlib, socket
+if hasattr(socket, 'CAN_RAW'):
+    del socket.CAN_RAW
+sc = importlib.import_module('dronecan.driver.socketcan')
+real = sc.libc
+print(real.if_nametoindex.argtypes == [ctypes.c_char_p])
+print(real.if_nametoindex('lo'.encode()) > 0)          # the real call resolves an interface
+names = []
+class FakeLibc:
+    def socket(self, *a): return 7
+    def setsockopt(self, *a): return 0
+    def fcntl(self, *a): return 0
+    def if_nametoindex(self, name):
+        names.append(name)
+        return 0 if name == b'nosuch0' else 3
+    def bind(self, *a): return 0
+sc.libc = FakeLibc()
+sc.get_socket('can0')
+try:
+    sc.get_socket('nosuch0')
+    print('no error')
+except sc.DriverError:
+    print('refused')
+print(names)
+"""
+        env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, 'python'))
+        out = subprocess.run([sys.executable, '-c', script], env=env, capture_output=True, text=True, check=True)
+        self.assertEqual(out.stdout.split('\n')[:4], ['True', 'True', 'refused', "[b'can0', b'nosuch0']"])
+
+    def test_canard_shim_fd_buffer_limit(self):
+        tmp = tempfile.mkdtemp()
+        with open(os.path.join(tmp, 'c.c'), 'w') as f:
+            f.write('#define DC_FRAME_FD 1\n#define DC_FEATURE_DYNAMIC 1\n#define DC_FEATURE_CANARD_SHIM 1\n'
+                    '#define DC_CANARD_BUFFER_SIZE 65535U\n#include "dc_canard.c"\n')
+        core = cgen.core_dir()
+        r = subprocess.run([CC, '-std=c11', '-fsyntax-only', '-I', core, os.path.join(tmp, 'c.c')],
+                           capture_output=True, text=True)
+        self.assertIn('cannot hold CAN FD padding', r.stderr)
+        # The generator refuses the configuration before that.
+        ns_dir = os.path.join(tmp, 'sfwabig')
+        os.makedirs(ns_dir)
+        with open(os.path.join(ns_dir, '20004.Big.uavcan'), 'w') as f:
+            f.write('uint8[<65500] data\n')
+        with self.assertRaises(ValueError):
+            generate(tempfile.mkdtemp(), {'sfwabig.Big': 'both'}, dirs=[ns_dir], frame='both', dsdlc=True,
+                     canard_shim=True)
+        generate(tempfile.mkdtemp(), {'sfwabig.Big': 'both'}, dirs=[ns_dir], frame='classic', dsdlc=True,
+                 canard_shim=True)
+
+    def test_frame_format_left_out_of_build(self):
+        for frame, fd_flag, expect in (('classic', 1, 'refused'), ('fd', 0, 'refused'), ('both', 1, 'delivered')):
+            tmp = tempfile.mkdtemp()
+            generate(tmp, {'uavcan.protocol.NodeStatus': 'both'}, frame=frame)
+            out = run_c(tmp, r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+static _Alignas(8) uint8_t arena[8192];
+static int got;
+static void h(dc_node_t* n, const dc_transfer_t* t, void* u) { (void)n; (void)t; (void)u; got++; }
+int main(void) {
+    static const dc_subscription_t subs[] = {{DC_TRANSFER_MESSAGE, 341, UAVCAN_PROTOCOL_NODESTATUS_CRC_SEED, 7, 1, h, NULL}};
+    dc_node_t n; dc_node_config_t c; memset(&c, 0, sizeof c);
+    c.subscriptions = subs; c.subscription_count = 1; c.node_id = 10; c.tx_capacity = 4;
+    if (dc_node_init(&n, &c, arena, sizeof arena) != DC_OK) return 2;
+    dc_frame_t f; memset(&f, 0, sizeof f);
+    f.id = (16UL << 24) | (341UL << 8) | 20U; f.len = 8; f.data[7] = 0xC0; f.flags = FDFLAG;
+    dc_rx_frame(&n, &f, 1000000);
+    printf("%s\n", got ? "delivered" : "refused");
+    return 0;
+}
+""".replace('FDFLAG', 'DC_FRAME_FLAG_FD' if fd_flag else '0'))
+            self.assertEqual(out.strip(), expect, frame)
+
+    def test_static_arrays_keep_their_size(self):
+        dc = self.dc
+        m = dc.uavcan.equipment.ahrs.Solution()
+        q = m.orientation_xyzw                          # float16[4]
+        del q[0]
+        with self.assertRaises(ValueError):             # sent with 4 items: not silently padded
+            m._payload(True)
+        q.append(0.0)                                   # rebuilt in place (pydronecan's idiom): fine
+        m._payload(True)
+        q.clear()
+        with self.assertRaises(ValueError):
+            m._payload(True)
+        m.orientation_xyzw = [1.0, 2.0]                 # field assignment pads, visibly
+        self.assertEqual(list(m.orientation_xyzw), [1.0, 2.0, 0.0, 0.0])
+        m._payload(True)
+        with self.assertRaises(AttributeError):
+            m.orientation_xyzw = [0.0] * 5
+        q = m.orientation_xyzw
+        q.from_bytes(b'')                               # from_bytes() pads as well
+        self.assertEqual(len(q), 4)
+
+    def test_compound_elements_are_copied(self):
+        dc = self.dc
+        m = dc.uavcan.protocol.param.GetSet.Response()
+        cmd = dc.uavcan.equipment.actuator.ArrayCommand()
+        item = dc.uavcan.equipment.actuator.Command(actuator_id=1, command_value=0.5)
+        cmd.commands.append(item)
+        item.actuator_id = 2
+        cmd.commands.append(item)
+        item.actuator_id = 3
+        self.assertEqual([c.actuator_id for c in cmd.commands], [1, 2])
+        with self.assertRaises(ValueError):
+            cmd.commands.append(m)                      # not an actuator.Command
+
+    def test_destination_out_of_range_sends_nothing(self):
+        dc = self.dc
+        from dronecan.node import Node
+        from sfwa_dronecan.vbus import VirtualBus, VirtualClock
+        clock = VirtualClock()
+        bus = VirtualBus(clock)
+        a = Node(bus.attach(), node_id=10, clock=clock)
+        b = Node(bus.attach(), node_id=1, clock=clock)
+        seen = []
+        b.add_handler(dc.uavcan.protocol.GetNodeInfo, lambda e: seen.append(e) or dc.uavcan.protocol.GetNodeInfo.Response())
+        for bad in (257, 0, 128, -1):
+            with self.assertRaises(dc.UAVCANException):
+                a.request(dc.uavcan.protocol.GetNodeInfo.Request(), bad, lambda e: None)
+            with self.assertRaises(dc.UAVCANException):
+                a.respond(dc.uavcan.protocol.GetNodeInfo.Response(), bad, 0, 16)
+        bus.run(0.2, nodes=[a, b])
+        self.assertEqual((seen, bus.frames), ([], 0))
+        self.assertEqual(a._outstanding_requests, {})
+
+    def test_c_keyword_field_names(self):
+        tmp = tempfile.mkdtemp()
+        ns_dir = os.path.join(tmp, 'sfwakw')
+        os.makedirs(ns_dir)
+        with open(os.path.join(ns_dir, '20001.Keywords.uavcan'), 'w') as f:
+            f.write('uint8 switch\nfloat32 class\nuint8[<4] default\nuint16 x\n')
+        with open(os.path.join(ns_dir, 'Choice.uavcan'), 'w') as f:
+            f.write('@union\nuint8 int\nuint16 new\n')
+        with open(os.path.join(ns_dir, '20002.Holder.uavcan'), 'w') as f:
+            f.write('Choice choice\nuint8 delete\n')
+        for codecs in (None, {'sfwakw.Keywords': 'fast', 'sfwakw.Holder': 'fast'}):
+            out = tempfile.mkdtemp()
+            generate(out, {'sfwakw.Keywords': 'both', 'sfwakw.Holder': 'both'}, dirs=[ns_dir], codecs=codecs)
+            got = run_c(out, r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+int main(void) {
+    struct sfwakw_Keywords k, back; memset(&k, 0, sizeof k); memset(&back, 0, sizeof back);
+    k.switch_ = 7; k.class_ = 1.5f; k.default_.len = 2; k.default_.data[1] = 9; k.x = 300;
+    uint8_t buf[SFWAKW_KEYWORDS_MAX_SIZE];
+    int32_t n = dc_encode_sfwakw_Keywords(&k, buf, 1);
+    if (n < 0 || dc_decode_sfwakw_Keywords(buf, (size_t)n, &back, 1) < 0) return 2;
+    struct sfwakw_Holder h, hb; memset(&h, 0, sizeof h); memset(&hb, 0, sizeof hb);
+    h.choice.union_tag = SFWAKW_CHOICE_NEW; h.choice.new_ = 513; h.delete_ = 4;
+    uint8_t hbuf[SFWAKW_HOLDER_MAX_SIZE];
+    n = dc_encode_sfwakw_Holder(&h, hbuf, 1);
+    if (n < 0 || dc_decode_sfwakw_Holder(hbuf, (size_t)n, &hb, 1) < 0) return 3;
+    printf("%d %.1f %d %d %d %d %d\n", back.switch_, (double)back.class_, back.default_.len, back.default_.data[1],
+           back.x, hb.choice.new_, hb.delete_);
+    return 0;
+}
+""")
+            self.assertEqual(got.strip(), '7 1.5 2 9 300 513 4', codecs)
+        # Escaping must not make two members collide.
+        with open(os.path.join(ns_dir, '20003.Clash.uavcan'), 'w') as f:
+            f.write('uint8 switch\nuint8 switch_\n')
+        with self.assertRaises(ValueError):
+            generate(tempfile.mkdtemp(), {'sfwakw.Clash': 'both'}, dirs=[ns_dir])
+
+    def test_allocation_server_single_stage_fd(self):
+        dc = self.dc
+        from dronecan.node import Node
+        from sfwa_dronecan.vbus import VirtualBus, VirtualClock
+        clock = VirtualClock()
+        bus = VirtualBus(clock)
+        server = Node(bus.attach(), node_id=127, clock=clock)
+        monitor = dc.app.node_monitor.NodeMonitor(server)
+        dc.app.dynamic_node_id.CentralizedServer(server, monitor)
+        anon = Node(bus.attach(), node_id=None, clock=clock)
+        uid = list(range(1, 17))
+        got = []
+        anon.add_handler(dc.uavcan.protocol.dynamic_node_id.Allocation, lambda e: got.append(
+            (e.message.node_id, list(e.message.unique_id))))
+        anon.broadcast(dc.uavcan.protocol.dynamic_node_id.Allocation(first_part_of_unique_id=True, unique_id=uid),
+                       canfd=True)
+        bus.run(0.2, nodes=[server, anon])
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0][1], uid)
+        self.assertNotEqual(got[0][0], 0)
 
 
 if __name__ == '__main__':

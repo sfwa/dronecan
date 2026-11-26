@@ -15,7 +15,7 @@ Worker functions take and return the bit offset (negative return = DC_ERR_*).  E
 assume the output buffer holds the part's MAX_SIZE bytes, so they never check capacity.
 """
 
-from .cgen import prefix, define, c_type, storage_bits
+from .cgen import prefix, define, c_type, storage_bits, cname
 
 TAO_CTX = {True: 't', False: 'f', None: 'r'}
 
@@ -272,15 +272,15 @@ class FastPath:
                 ft, rep = f.type, reps.get(i, 'plain')
                 if rep == 'ptr':
                     ctype = 'const %s*' % c_type(ft.element)
-                    body.append('%s %s;' % (ctype, f.name) if ft.mode == 'static'
-                                else 'struct { %s data; uint16_t len; } %s;' % (ctype, f.name))
+                    body.append('%s %s;' % (ctype, cname(f.name)) if ft.mode == 'static'
+                                else 'struct { %s data; uint16_t len; } %s;' % (ctype, cname(f.name)))
                 elif rep == 'view' and ft.category == 'compound':
-                    body.append('struct %s_view %s;' % (prefix(ft, 'message'), f.name))
+                    body.append('struct %s_view %s;' % (prefix(ft, 'message'), cname(f.name)))
                 elif rep == 'view':
                     el = 'struct %s_view' % prefix(ft.element, 'message')
-                    body.append(('%s %s[%d];' % (el, f.name, ft.max_size)) if ft.mode == 'static' else
+                    body.append(('%s %s[%d];' % (el, cname(f.name), ft.max_size)) if ft.mode == 'static' else
                                 'struct { uint%d_t len; %s data[%d]; } %s;' % (storage_bits(ft.length_bits()), el,
-                                                                               ft.max_size, f.name))
+                                                                               ft.max_size, cname(f.name)))
                 else:
                     from .cgen import field_decl
                     body.append(field_decl(f))
@@ -512,7 +512,7 @@ class Emitter:
             self.open('{')
             self.line('uint32_t %s = 0U;' % g)
             for f in fields:
-                v = '0U' if f.name is None else self.enc_value(f.type, acc + f.name)
+                v = '0U' if f.name is None else self.enc_value(f.type, acc + cname(f.name))
                 self.line('%s = (%s << %d) | (uint32_t)(%s);' % (g, g, f.type.bitlen, v))
             for k in range(nbytes):
                 self.line('b[(bit >> 3) + %d] = (uint8_t)(%s >> %d);' % (k, g, total - 8 * (k + 1)))
@@ -528,7 +528,7 @@ class Emitter:
             shift -= f.type.bitlen
             if f.name is not None:
                 raw = '((%s >> %d) & 0x%XU)' % (g, shift, (1 << f.type.bitlen) - 1)
-                self.store(f.type, acc + f.name, raw)
+                self.store(f.type, acc + cname(f.name), raw)
         self.line('bit += %d;' % total)
         self.close()
         return a
@@ -572,7 +572,7 @@ class Emitter:
                 self.line('if (nbits - bit < %d) return DC_ERR_SHORT;' % ft.bitlen)
                 self.line('bit += %d;' % ft.bitlen)
             return add(a, ft.bitlen)
-        lv = acc + f.name
+        lv = acc + cname(f.name)
         if ft.category == 'primitive':
             self.scalar(ft, lv, a)
             return add(a, ft.bitlen)

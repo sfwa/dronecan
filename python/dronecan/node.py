@@ -388,6 +388,13 @@ class Node(Scheduler):
         if not self._node_id:
             raise dronecan.UAVCANException('The local node is configured in anonymous mode')
 
+    @staticmethod
+    def _check_destination(dest_node_id):
+        # Before anything is sent or a transfer ID taken: an ID that only narrows into range
+        # (257 to 1) must not reach another node.
+        if isinstance(dest_node_id, bool) or not isinstance(dest_node_id, int) or not 1 <= dest_node_id <= 127:
+            raise dronecan.UAVCANException('Destination node ID %r out of range 1..127' % (dest_node_id,))
+
     def _fill_node_status(self, msg):
         msg.uptime_sec = int(self._clock() - self.start_time_monotonic + 0.5)
         msg.health = self.health
@@ -479,6 +486,7 @@ class Node(Scheduler):
 
     def request(self, payload, dest_node_id, callback, priority=None, timeout=None, canfd=None):
         self._throw_if_anonymous()
+        self._check_destination(dest_node_id)
 
         if canfd is None:
             canfd = self._send_canfd
@@ -536,6 +544,7 @@ class Node(Scheduler):
 
     def respond(self, payload, dest_node_id, transfer_id, priority, canfd=None):
         self._throw_if_anonymous()
+        self._check_destination(dest_node_id)
 
         if canfd is None:
             canfd = self._send_canfd

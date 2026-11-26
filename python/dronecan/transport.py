@@ -453,12 +453,36 @@ class ArrayValue(BaseValue, MutableSequence):
             self.__canon()
         return self.__items[idx]
 
+    @property
+    def __static(self):
+        return self._type.mode == dsdl.ArrayType.MODE_STATIC
+
+    def __item(self, value):
+        """Check an element and return what to store: compound elements are copied, so later
+        changes to the caller's object (or a second insertion of it) do not alias this one."""
+        if self.__primitive:
+            _scalar_value(self._type.value_type, value, [])
+            return value
+        if not isinstance(value, CompoundValue) or \
+                get_dronecan_data_type(value).full_name != self._type.value_type.full_name:
+            raise ValueError("Expected a {0} element, got {1!r}".format(self._type.value_type.full_name, value))
+        return copy.deepcopy(value)
+
+    def _assign(self, values):
+        """Replace every element (field assignment, from_bytes(), encode()).  A static array takes
+        at most its size and is padded with zero/default elements, as it is sent (pydronecan)."""
+        items = [self.__item(v) for v in values]
+        if len(items) > self._type.max_size:
+            raise IndexError("{0} items (max size {1})".format(len(items), self._type.max_size))
+        if self.__static:
+            while len(items) < self._type.max_size:
+                items.append(self._zero() if self.__primitive else self.__item_ctor())
+        self.__items = items
+        self.__dirty = self.__primitive
+
     def __setitem__(self, idx, value):
         if isinstance(idx, slice):
-            values = list(value)
-            if self.__primitive:
-                for v in values:
-                    _scalar_value(self._type.value_type, v, [])
+            values = [self.__item(v) for v in value]
             items = list(self.__items)
             items[idx] = values
             if len(items) > self._type.max_size:
@@ -469,12 +493,9 @@ class ArrayValue(BaseValue, MutableSequence):
             return
         if idx >= self._type.max_size:
             raise IndexError("Index {0} too large (max size {1})".format(idx, self._type.max_size))
+        self.__items[idx] = self.__item(value)
         if self.__primitive:
-            _scalar_value(self._type.value_type, value, [])
-            self.__items[idx] = value
             self.__dirty = True
-        else:
-            self.__items[idx] = value
 
     def __delitem__(self, idx):
         del self.__items[idx]
@@ -511,28 +532,27 @@ class ArrayValue(BaseValue, MutableSequence):
             raise IndexError("Index {0} too large (max size {1})".format(idx, self._type.max_size))
         elif len(self) == self._type.max_size:
             raise IndexError("Array already full (max size {0})".format(self._type.max_size))
+        self.__items.insert(idx, self.__item(value))
         if self.__primitive:
-            _scalar_value(self._type.value_type, value, [])
-            self.__items.insert(idx, value)
             self.__dirty = True
-        else:
-            self.__items.insert(idx, value)
 
     def extend(self, values):
-        values = list(values)
+        values = [self.__item(v) for v in values]
         if len(self) + len(values) > self._type.max_size:
             raise IndexError("Array already full (max size {0})".format(self._type.max_size))
         if self.__primitive:
-            for v in values:
-                _scalar_value(self._type.value_type, v, [])
             self.__dirty = True
         self.__items.extend(values)
 
     def _values(self, out):
         items = self.__items[:self._type.max_size]
-        if self._type.mode == dsdl.ArrayType.MODE_STATIC:
-            while len(items) < self._type.max_size:
-                items.append(self._zero() if self.__primitive else self.__item_ctor())
+        if self.__static:
+            # A static array may be rebuilt in place (del a[:], then append), but it is sent with
+            # exactly its size: a short one is an encode error, not silently padded (pydronecan
+            # pads).  Field assignment pads it visibly instead (_assign).
+            if len(items) != self._type.max_size:
+                raise ValueError("Static array {0} has {1} items, its type needs {2}".format(
+                    self._type, len(items), self._type.max_size))
         else:
             out.append((COUNT, len(items)))
         if self.__primitive:
@@ -562,8 +582,7 @@ class ArrayValue(BaseValue, MutableSequence):
         self.__dirty = False
 
     def from_bytes(self, value):
-        del self[:]
-        self.extend(bytearray(value))
+        self._assign(bytearray(value))
 
     def to_bytes(self):
         self.__canon()
@@ -572,8 +591,7 @@ class ArrayValue(BaseValue, MutableSequence):
     def encode(self, value, errors='strict'):
         if not self._type.is_string_like:
             raise ValueError('encode() can be used only with string-like arrays')
-        del self[:]
-        self.extend(bytearray(value, encoding="utf-8", errors=errors))
+        self._assign(bytearray(value, encoding="utf-8", errors=errors))
 
     def decode(self, encoding="utf-8"):
         if not self._type.is_string_like:
@@ -708,12 +726,11 @@ class CompoundValue(BaseValue):
                 self._fields[attr] = copy.copy(value)
 
             elif isinstance(attr_type, dsdl.ArrayType):
-                self._fields[attr].clear()
                 try:
                     if isinstance(value, str):
                         self._fields[attr].encode(value)
                     else:
-                        self._fields[attr].extend(value)
+                        self._fields[attr]._assign(value)
                 except Exception as ex:
                     raise AttributeError('Array field could not be constructed from the provided value', ex)
             else:
@@ -959,6 +976,13 @@ class Transfer(object):
             kind = _ctransport.REQUEST if self.request_not_response else _ctransport.RESPONSE
         else:
             kind = _ctransport.MESSAGE
+        # The C transport takes 8-bit IDs: check the ranges here, or 257 would go to node 1.
+        if not 0 <= (self.source_node_id or 0) <= 127:
+            raise TransferError('Source node ID %r out of range' % (self.source_node_id,))
+        if self.service_not_message and not (isinstance(self.dest_node_id, int) and 1 <= self.dest_node_id <= 127):
+            raise TransferError('Destination node ID %r out of range 1..127' % (self.dest_node_id,))
+        if not 0 <= self.transfer_priority <= 31:
+            raise TransferError('Priority %r out of range 0..31' % (self.transfer_priority,))
         t = _tx_transport(self.source_node_id or 0)
         with _tx_lock:
             t.send(kind, self.data_type_id, self.data_type_crc, bytes(self.payload or b''), self.transfer_id,

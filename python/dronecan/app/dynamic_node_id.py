@@ -154,7 +154,15 @@ class CentralizedServer(object):
             logger.info("[CentralizedServer] Query timeout, resetting query")
 
         # Handling the message
-        if e.message.first_part_of_unique_id:
+        if e.message.first_part_of_unique_id and len(e.message.unique_id) == 16:
+            # CAN FD: the whole unique ID in one request goes straight to allocation
+            self._query = e.message.unique_id.to_bytes()
+            self._query_timestamp = e.transfer.ts_monotonic
+            logger.debug("[CentralizedServer] Got single-stage dynamic ID request for %s",
+                         _unique_id_to_string(self._query))
+            self._allocate(e)
+
+        elif e.message.first_part_of_unique_id:
             # First-phase messages trigger a second-phase query
             self._query = e.message.unique_id.to_bytes()
             self._query_timestamp = e.transfer.ts_monotonic
@@ -189,38 +197,42 @@ class CentralizedServer(object):
             logger.debug("[CentralizedServer] Got third-stage dynamic ID request for %s",
                          _unique_id_to_string(self._query))
 
-            node_requested_id = e.message.node_id
-            node_allocated_id = self._allocation_table.get_node_id(self._query)
+            self._allocate(e)
 
-            # If an ID was requested but not allocated yet, allocate the first
-            # ID equal to or higher than the one that was requested
-            if node_requested_id and not node_allocated_id:
-                low, high = self._dynamic_node_id_range
-                for node_id in range(max(node_requested_id, low), high + 1):   # within the range, both ends
-                    if not self._allocation_table.is_known_node_id(node_id):
-                        node_allocated_id = node_id
-                        break
+    def _allocate(self, e):
+        """Answer a complete unique ID (self._query) with a node ID."""
+        node_requested_id = e.message.node_id
+        node_allocated_id = self._allocation_table.get_node_id(self._query)
 
-            # If no ID was allocated in the above step (also if the requested
-            # ID was zero), allocate the highest unallocated node ID
-            if not node_allocated_id:
-                for node_id in range(self._dynamic_node_id_range[1], self._dynamic_node_id_range[0] - 1, -1):
-                    if not self._allocation_table.is_known_node_id(node_id):
-                        node_allocated_id = node_id
-                        break
+        # If an ID was requested but not allocated yet, allocate the first
+        # ID equal to or higher than the one that was requested
+        if node_requested_id and not node_allocated_id:
+            low, high = self._dynamic_node_id_range
+            for node_id in range(max(node_requested_id, low), high + 1):   # within the range, both ends
+                if not self._allocation_table.is_known_node_id(node_id):
+                    node_allocated_id = node_id
+                    break
 
-            if node_allocated_id:
-                self._allocation_table.set(self._query, node_allocated_id)
+        # If no ID was allocated in the above step (also if the requested
+        # ID was zero), allocate the highest unallocated node ID
+        if not node_allocated_id:
+            for node_id in range(self._dynamic_node_id_range[1], self._dynamic_node_id_range[0] - 1, -1):
+                if not self._allocation_table.is_known_node_id(node_id):
+                    node_allocated_id = node_id
+                    break
 
-                response = uavcan.protocol.dynamic_node_id.Allocation()  # @UndefinedVariable
-                response.first_part_of_unique_id = 0
-                response.node_id = node_allocated_id
-                response.unique_id.from_bytes(self._query)
-                e.node.broadcast(response)
+        if node_allocated_id:
+            self._allocation_table.set(self._query, node_allocated_id)
 
-                logger.info("[CentralizedServer] Allocated node ID %d to node with unique ID %s",
-                            node_allocated_id, _unique_id_to_string(self._query))
+            response = uavcan.protocol.dynamic_node_id.Allocation()  # @UndefinedVariable
+            response.first_part_of_unique_id = 0
+            response.node_id = node_allocated_id
+            response.unique_id.from_bytes(self._query)
+            e.node.broadcast(response)
 
-                self._query = bytes()   # Resetting the state
-            else:
-                logger.error("[CentralizedServer] Couldn't allocate dynamic node ID")
+            logger.info("[CentralizedServer] Allocated node ID %d to node with unique ID %s",
+                        node_allocated_id, _unique_id_to_string(self._query))
+
+            self._query = bytes()   # Resetting the state
+        else:
+            logger.error("[CentralizedServer] Couldn't allocate dynamic node ID")
