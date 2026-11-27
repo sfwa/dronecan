@@ -78,9 +78,22 @@ class Transport:
         self.node_id = node_id or 0
 
     def close(self):
-        if self._node:
-            self._lib.dcpy_node_free(self._node)
-            self._node = None
+        """Free the native node.  This takes the lock every call into the node holds (ctypes lets
+        other threads run during a call), so it waits for an rx() or send() in progress on another
+        thread, and calls after it raise TransportError instead of using freed memory."""
+        lock = getattr(self, '_lock', None)
+        if lock is None:                 # the constructor failed before there was a node
+            return
+        with lock:
+            if self._node:
+                self._lib.dcpy_node_free(self._node)
+                self._node = None
+
+    def _live(self):
+        """The native node; call with the lock held."""
+        if not self._node:
+            raise TransportError('the transport is closed')
+        return self._node
 
     def __del__(self):
         try:
@@ -103,7 +116,7 @@ class Transport:
     def set_node_id(self, node_id):
         _check('node ID', node_id, 0, 127)
         with self._lock:
-            self._lib.dcpy_node_set_id(self._node, node_id)
+            self._lib.dcpy_node_set_id(self._live(), node_id)
             self.node_id = node_id
 
     def rx(self, can_id, data, now_us, iface=0, fd=False):
@@ -111,7 +124,7 @@ class Transport:
         data = bytes(data)
         _check('interface', iface, 0, 7)
         with self._lock:
-            r = self._lib.dcpy_rx(self._node, can_id & 0x1FFFFFFF, data, len(data), iface, 1 if fd else 0,
+            r = self._lib.dcpy_rx(self._live(), can_id & 0x1FFFFFFF, data, len(data), iface, 1 if fd else 0,
                                   int(now_us))
             out, self._delivered = self._delivered, []
         return r, out
@@ -135,7 +148,7 @@ class Transport:
         if len(payload) > 0xFFFF:
             raise TransportError('payload of %d bytes is longer than 65535' % len(payload))
         with self._lock:
-            r = self._lib.dcpy_send(self._node, transfer, data_type_id, crc_seed, destination, priority,
+            r = self._lib.dcpy_send(self._live(), transfer, data_type_id, crc_seed, destination, priority,
                                     transfer_id & 0x1F, 1 if fd else 0, iface_mask, payload, len(payload),
                                     int(deadline_us), int(now_us))
         if r < 0:
@@ -148,7 +161,7 @@ class Transport:
         if iface != IFACE_ALL:
             _check('interface', iface, 0, 7)
         with self._lock:
-            n = self._lib.dcpy_tx_pop(self._node, iface, int(now_us), ctypes.byref(self._buf_id), self._buf_data,
+            n = self._lib.dcpy_tx_pop(self._live(), iface, int(now_us), ctypes.byref(self._buf_id), self._buf_data,
                                       ctypes.byref(self._buf_flags), ctypes.byref(self._buf_mask))
             if n <= 0:
                 return None
@@ -165,10 +178,10 @@ class Transport:
 
     def tick(self, now_us):
         with self._lock:
-            self._lib.dcpy_node_tick(self._node, int(now_us))
+            self._lib.dcpy_node_tick(self._live(), int(now_us))
 
     def stats(self):
         arr = (ctypes.c_uint32 * 13)()
         with self._lock:
-            self._lib.dcpy_node_stats(self._node, arr)
+            self._lib.dcpy_node_stats(self._live(), arr)
         return Stats(*arr)

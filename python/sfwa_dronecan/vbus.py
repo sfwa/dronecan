@@ -73,10 +73,13 @@ class VirtualBus:
 
     @classmethod
     def named(cls, name):
-        """The bus registered under `name`, created on first use."""
+        """The bus registered under `name`, created on first use.  Lookup and creation hold the
+        lock together, so two threads opening a new name get the same bus."""
         with cls._registry_lock:
             bus = cls._registry.get(name)
-        return bus if bus is not None else cls(name=name)
+            if bus is None:
+                bus = cls._registry[name] = cls()
+        return bus
 
     def attach(self, name=None):
         """A pydronecan-API driver on this bus."""

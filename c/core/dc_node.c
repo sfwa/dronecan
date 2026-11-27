@@ -206,13 +206,21 @@ static void init_session(dc_session_t* s, uint32_t key)
     s->interval_us = INTERVAL_DEFAULT_US;
 }
 
+/* Idle for longer than `timeout` at `now`.  A frame stamped before `since` (delayed, or from
+ * another interface's clock) says nothing about idleness: without the first test the unsigned
+ * subtraction wraps and an active session or descriptor looks idle. */
+static bool idle_past(uint64_t now, uint64_t since, uint64_t timeout)
+{
+    return now >= since && now - since > timeout;
+}
+
 static dc_session_t* static_session(dc_pool_t* p, uint32_t key, uint64_t now, bool create)
 {
     dc_session_t* spare = NULL;
     for (uint16_t i = 0; i < p->count; i++) {
         dc_session_t* s = &p->sessions[i];
         if (s->key == key) return s;
-        if (spare == NULL && (s->key == 0U || now - s->ts_us > DC_TID_TIMEOUT_US)) spare = s;
+        if (spare == NULL && (s->key == 0U || idle_past(now, s->ts_us, DC_TID_TIMEOUT_US))) spare = s;
     }
     if (!create || spare == NULL) return NULL;
     init_session(spare, key);         /* an idle sender may be evicted after 2 s (4.1) */
@@ -229,7 +237,7 @@ static unsigned reap_dynamic(dc_node_t* n, uint64_t now, bool one)
         while (*link != NONE) {
             const uint16_t i = *link;
             dc_session_t* s = dyn_session(n, i);
-            if (now - s->ts_us > DC_TID_TIMEOUT_US) {
+            if (idle_past(now, s->ts_us, DC_TID_TIMEOUT_US)) {
                 *link = s->next;
                 free_chain(n, s);
                 block_free(n, i);
@@ -732,7 +740,7 @@ static uint8_t* next_tid(dc_node_t* n, uint32_t key, uint64_t now)
     /* Evicting a descriptor restarts its transfer ID at 0, which receivers accept only once it
      * has been idle for the transfer ID timeout (4.1): a busier one is never evicted, and the
      * caller gets DC_ERR_FULL (size tid_slots for the streams the node sends). */
-    if (pick->key != 0U && now - pick->used_us < DC_TID_TIMEOUT_US) return NULL;
+    if (pick->key != 0U && (now < pick->used_us || now - pick->used_us < DC_TID_TIMEOUT_US)) return NULL;
     pick->key = key;
     pick->tid = 0;
     pick->used_us = now;

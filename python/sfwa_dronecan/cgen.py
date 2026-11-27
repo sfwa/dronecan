@@ -148,6 +148,35 @@ def union_enumerators(t, part_name, part):
     return out
 
 
+def check_type_names(types):
+    """C names come from DSDL names with dots made underscores and macros in upper case, so two
+    valid names can give one C name: `a.b_c.D` and `a.b.c_D` are both a_b_c_D, `a.Foo` and `a.FOO`
+    share their macros, and service a.B's a_BRequest is message a.BRequest's struct.  Refuse a
+    selection with such a pair rather than emit a dronecan.c that does not compile."""
+    owner = {}
+
+    def claim(ident, what):
+        other = owner.setdefault(ident, what)
+        if other != what:
+            raise ValueError('%s and %s both give the C name %s' % (other, what, ident))
+
+    for t in types:
+        base = underscored(t.full_name)
+        claim(base, t.full_name)                                   # struct (messages), C++ interface
+        claim('DC_TYPE_' + base.upper(), t.full_name)
+        if t.kind == 'service':
+            claim(base.upper() + '_ID', t.full_name)              # dsdlc's service-level macros
+            claim(base.upper() + '_SIGNATURE', t.full_name)
+        for part_name, part in t.parts():
+            what = t.full_name if part_name == 'message' else '%s (%s)' % (t.full_name, part_name)
+            claim(prefix(t, part_name), what)
+            for m in part_macros(t, part_name, part):
+                claim(m, what)
+            if part.union:
+                for e in union_enumerators(t, part_name, part):
+                    claim(e, what)
+
+
 def field_decl(f):
     t = f.type
     n = cname(f.name)
@@ -291,6 +320,7 @@ def generate(ns, plan_or_types, names=False, symbol='dronecan_schema'):
     boot = cfg.profile == 'bootloader'
     names = cfg.names
     types = plan.types
+    check_type_names(types)
     fp = FastPath(plan, symbol)
     pub_decl, pub_defs = fp.public()
     view_decls = fp.view_struct_decls()
@@ -342,7 +372,6 @@ def generate(ns, plan_or_types, names=False, symbol='dronecan_schema'):
             h.append('#define %s_SIGNATURE (0x%016XULL)' % (d, t.data_type_signature()))
             h.append('#define %s_CRC_SEED (0x%04XU)' % (d, t.crc_seed()))
             h.append('#define %s_MAX_SIZE %d' % (d, part.max_bytes(tao=False)))
-            part_macros(t, part_name, part)
             for c in part.constants:
                 h.append('#define %s_%s %s' % (d, c.name.upper(), c_literal(c.type, c.value)))
             h += struct_decl(t, part_name, part, cfg.dsdlc and t.default_id is not None)

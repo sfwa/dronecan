@@ -799,8 +799,14 @@ class StrictEncodeError(ValueError):
 
 
 def _strict_compare(a, b, path):
-    """Raise if encoding changed a value by saturating or truncating (float rounding is fine)."""
-    for name, va in a._fields.items():
+    """Raise if encoding changed a value by saturating or truncating (float rounding is fine).
+    Only a union's active field is encoded, so only it is compared."""
+    if a._is_union:
+        active = a._union_field or next(iter(a._fields))
+        items = [(active, a._fields[active])]
+    else:
+        items = a._fields.items()
+    for name, va in items:
         vb = b._fields[name]
         where = '%s.%s' % (path, name)
         if isinstance(va, PrimitiveValue):

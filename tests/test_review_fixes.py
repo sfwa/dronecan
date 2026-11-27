@@ -30,6 +30,13 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Ninth review:
+- frames, ticks and sends stamped earlier than a session's or descriptor's last use do not make
+  it idle; closing a transport waits for calls in progress and later calls are refused;
+- strict encoding checks only a union's active field; OVERRIDE_SIGNATURE must fit 64 bits;
+- the log file driver calls the I/O hooks; a named virtual bus is created once under races;
+- DSDL names that give one C identifier are refused.
+
 Eighth review:
 - an empty C transfer with no payload pointer copies nothing; a request stamped before the
   services started leaves the uptime alone;
@@ -1792,6 +1799,216 @@ for call in (lambda: s.send(b'\\x00' * 16), lambda: s.recv(72)):
         w._process_slcan_line(b't1232abcd' + b'1234', 1.0, 2.0)             # with a timestamp
         a, b = w._output_queue.get_nowait(), w._output_queue.get_nowait()
         self.assertEqual((len(a.data), bytes(b.data)), (8, b'\xab\xcd'))
+
+
+class NinthReview(unittest.TestCase):
+    def test_c_older_frames_keep_sessions(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, {'uavcan.protocol.NodeStatus': 'both'}, frame='both')
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+static _Alignas(8) uint8_t arena_a[8192], arena_b[8192], arena_r[16384];
+static int got;
+static void h(dc_node_t* n, const dc_transfer_t* t, void* u) { (void)n; (void)t; (void)u; got++; }
+static bool accept(dc_node_t* n, uint8_t tr, uint16_t dtid, uint8_t src, uint16_t* seed) {
+    (void)n; (void)tr; (void)src;
+    if (dtid != 20000) return false;
+    *seed = 0x1234;
+    return true;
+}
+static int take(dc_node_t* n, dc_frame_t* out) {
+    int k = 0;
+    const dc_frame_t* f;
+    while (k < 4 && (f = dc_tx_peek(n, 0, 0)) != NULL) { out[k++] = *f; dc_tx_pop(n, 0); }
+    return k;
+}
+static void sender(dc_node_t* n, uint8_t* arena, size_t size, uint8_t id) {
+    dc_node_config_t c; memset(&c, 0, sizeof c);
+    c.node_id = id; c.tx_capacity = 8; c.tid_slots = 2;
+    dc_node_init(n, &c, arena, size);
+}
+int main(void) {
+    static const uint8_t p[10] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+    dc_node_t a, b, r;
+    dc_frame_t fa[4], fb[4];
+    sender(&a, arena_a, sizeof arena_a, 20);
+    sender(&b, arena_b, sizeof arena_b, 21);
+    dc_publish(&a, 20000, 0x1234, 16, p, sizeof p, 0);
+    dc_publish(&b, 20000, 0x1234, 16, p, sizeof p, 0);
+    const int na = take(&a, fa), nb = take(&b, fb);
+    if (na != 2 || nb != 2) return 2;
+    /* 1. One sender slot, taken by node 20 mid-transfer; a delayed start frame from node 21,
+     * stamped earlier, must not evict it. */
+    static const dc_subscription_t subs[] = {{DC_TRANSFER_MESSAGE, 20000, 0x1234, 16, 1, h, NULL}};
+    dc_node_config_t c; memset(&c, 0, sizeof c);
+    c.subscriptions = subs; c.subscription_count = 1; c.node_id = 10; c.tx_capacity = 4;
+    if (dc_node_init(&r, &c, arena_r, sizeof arena_r) != DC_OK) return 3;
+    dc_rx_frame(&r, &fa[0], 10000000);
+    const int late = dc_rx_frame(&r, &fb[0], 9000000);
+    dc_rx_frame(&r, &fa[1], 10001000);
+    printf("static %d %d\n", late, got);
+    /* 2. The shared pool: a tick with an earlier time must not reap the active session. */
+    got = 0;
+    memset(&c, 0, sizeof c);
+    c.node_id = 10; c.tx_capacity = 4; c.accept = accept; c.accept_handler = h;
+    c.dynamic_blocks = 32; c.dynamic_buffer_size = 64;
+    if (dc_node_init(&r, &c, arena_r, sizeof arena_r) != DC_OK) return 4;
+    dc_rx_frame(&r, &fa[0], 10000000);
+    dc_node_tick(&r, 9000000);
+    dc_rx_frame(&r, &fa[1], 10001000);
+    printf("dynamic %d\n", got);
+    /* 3. A transfer ID descriptor in use is not evicted by a call stamped earlier. */
+    memset(&c, 0, sizeof c);
+    c.node_id = 30; c.tx_capacity = 8; c.tid_slots = 1;
+    if (dc_node_init(&r, &c, arena_r, sizeof arena_r) != DC_OK) return 5;
+    const int32_t first = dc_publish(&r, 20000, 0x1234, 16, p, 2, 10000000);
+    const int32_t other = dc_publish(&r, 20001, 0x1234, 16, p, 2, 9000000);
+    printf("tid %d %d\n", (int)first, (int)other);
+    return 0;
+}
+""", extra=['-DDC_FEATURE_DYNAMIC=1'])
+        self.assertEqual(out.splitlines(), ['static -27 1', 'dynamic 1', 'tid 1 -10'])
+
+    def test_transport_close_waits_for_calls(self):
+        script = """
+import threading, time
+from sfwa_dronecan.runtime import transport as ct
+entered, release = threading.Event(), threading.Event()
+def accept(tr, dtid, src):
+    entered.set()
+    release.wait(5)
+    return None
+t = ct.Transport(accept, node_id=10)
+frame = ((16 << 24) | (20000 << 8) | 20, b'\\x01\\xc0')
+feeder = threading.Thread(target=lambda: t.rx(frame[0], frame[1], 1000))
+feeder.start()
+entered.wait(5)
+closer = threading.Thread(target=t.close)
+closer.start()
+time.sleep(0.3)
+print('waits', closer.is_alive(), flush=True)
+release.set()
+feeder.join(5)
+closer.join(5)
+print('closed', not closer.is_alive(), flush=True)
+for call in (lambda: t.rx(frame[0], frame[1], 2000), lambda: t.send(ct.MESSAGE, 20000, 1, b'', 0),
+             t.pop, lambda: t.tick(3000), t.stats):
+    try:
+        call()
+        print('ran', flush=True)
+    except ct.TransportError:
+        print('refused', flush=True)
+t.close()
+"""
+        env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, 'python'))
+        out = subprocess.run([sys.executable, '-c', script], env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(out.stdout.split('\n')[:7], ['waits True', 'closed True'] + ['refused'] * 5, out.stderr)
+
+    def test_strict_union_checks_active_field(self):
+        import dronecan
+        from dronecan import transport
+        v = dronecan.uavcan.protocol.param.Value()
+        v.real_value = 1e40                              # not representable in float32
+        with self.assertRaises(transport.StrictEncodeError):
+            v._payload(True, strict=True)
+        transport.switch_union_field(v, 'integer_value')
+        v.integer_value = 5
+        self.assertEqual(v._payload(True, strict=True), v._payload(True))     # the stale field is not sent
+        req = dronecan.uavcan.protocol.param.GetSet.Request(name='x')
+        req.value.real_value = 1e40
+        transport.switch_union_field(req.value, 'integer_value')
+        req.value.integer_value = 7
+        req._payload(True, strict=True)
+        req.value.integer_value = 1 << 70                # the active field is still checked
+        with self.assertRaises(transport.StrictEncodeError):
+            req._payload(True, strict=True)
+
+    def test_override_signature_range(self):
+        tmp = tempfile.mkdtemp()
+        ns_dir = os.path.join(tmp, 'sfwasig')
+        os.makedirs(ns_dir)
+        path = os.path.join(ns_dir, '20020.Sig.uavcan')
+        for value, ok in (('0x1FFFFFFFFFFFFFFFF', False), ('-0x1', False), ('0xCE2B6D6B6BDC0AE8', True)):
+            with open(path, 'w') as f:
+                f.write('OVERRIDE_SIGNATURE %s\nuint8 x\n' % value)
+            if ok:
+                t = dsdl.load([ns_dir]).get('sfwasig.Sig')
+                self.assertEqual(t.data_type_signature(), 0xCE2B6D6B6BDC0AE8)
+            else:
+                with self.assertRaises(dsdl.DsdlError, msg=value):
+                    dsdl.load([ns_dir])
+
+    def test_file_driver_calls_io_hooks(self):
+        import importlib
+        from dronecan.driver.common import CANFrame
+        filedrv = importlib.import_module('dronecan.driver.file')
+        tmp = tempfile.mkdtemp()
+        path = os.path.join(tmp, 'log.bin')
+        w = filedrv.file(path)
+        sent = []
+        w.add_io_hook(lambda d, f: sent.append((d, f.id)))
+        w.send_frame(CANFrame(0x1001550A, b'\x01\xc0', True, ts_monotonic=1.0))
+        w.close()
+        r = filedrv.file(path, readonly=True, speedup=-1)
+        seen = []
+        r.add_io_hook(lambda d, f: seen.append((d, f.id)))
+        frame = r.receive(1.0)
+        r.close()
+        self.assertEqual(frame.id, 0x1001550A)
+        self.assertEqual(sent, [(filedrv.file.FRAME_DIRECTION_OUTGOING, 0x1001550A)])
+        self.assertEqual(seen, [(filedrv.file.FRAME_DIRECTION_INCOMING, 0x1001550A)])
+
+    def test_named_vbus_created_once(self):
+        import threading
+        from sfwa_dronecan.vbus import VirtualBus
+        name = 'review-race-%d' % os.getpid()
+        real_init = VirtualBus.__init__
+        go = threading.Barrier(8)
+        got = []
+
+        def slow_init(self, *a, **kw):              # widen the window between lookup and register
+            import time
+            time.sleep(0.05)
+            real_init(self, *a, **kw)
+
+        VirtualBus.__init__ = slow_init
+        try:
+            def worker():
+                go.wait()
+                got.append(VirtualBus.named(name))
+            threads = [threading.Thread(target=worker) for _ in range(8)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(10)
+        finally:
+            VirtualBus.__init__ = real_init
+        self.assertEqual(len(got), 8)
+        self.assertEqual(len({id(b) for b in got}), 1)
+        self.assertIs(VirtualBus.named(name), got[0])
+
+    def test_type_names_that_collide_in_c(self):
+        tmp = tempfile.mkdtemp()
+        for rel, text in (('sfwacol/b_c/20030.D.uavcan', 'uint8 x\n'), ('sfwacol/b/20031.c_D.uavcan', 'uint8 y\n'),
+                          ('sfwacol/20032.Foo.uavcan', 'uint8 x\n'), ('sfwacol/20033.FOO.uavcan', 'uint8 y\n'),
+                          ('sfwacol/240.Svc.uavcan', 'uint8 x\n---\nuint8 y\n'),
+                          ('sfwacol/20034.SvcRequest.uavcan', 'uint8 z\n'),
+                          ('sfwacol/20035.Fine.uavcan', 'uint8 z\n')):
+            path = os.path.join(tmp, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'w') as f:
+                f.write(text)
+        ns_dir = os.path.join(tmp, 'sfwacol')
+        for pair in (('sfwacol.b_c.D', 'sfwacol.b.c_D'), ('sfwacol.Foo', 'sfwacol.FOO'),
+                     ('sfwacol.Svc', 'sfwacol.SvcRequest')):
+            with self.assertRaises(ValueError, msg=pair):
+                generate(tempfile.mkdtemp(), {n: 'both' for n in pair}, dirs=[ns_dir])
+        out = tempfile.mkdtemp()
+        generate(out, {'sfwacol.b_c.D': 'both', 'sfwacol.Foo': 'both', 'sfwacol.Svc': 'both', 'sfwacol.Fine': 'both'},
+                 dirs=[ns_dir])
+        subprocess.check_call([CC] + WARN + ['-c', os.path.join(out, 'dronecan.c'), '-o', os.path.join(out, 'x.o')])
 
 
 if __name__ == '__main__':

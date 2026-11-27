@@ -174,6 +174,7 @@ class file(AbstractDriver):
         self.curr_frame.ts_real = time.time()
         frame = self.curr_frame
         self.curr_frame = None
+        self._rx_hook(frame)              # I/O hooks see replayed frames, as with every other driver
         return frame
 
     def send_frame(self, frame, timeout=None):
@@ -200,3 +201,4 @@ class file(AbstractDriver):
         self.file.write(frame.data)
         # flush
         self.file.flush()
+        self._tx_hook(frame)

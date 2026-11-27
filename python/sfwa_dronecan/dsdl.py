@@ -510,9 +510,12 @@ class Namespace:
                 if len(tokens) != 2:
                     raise DsdlError('OVERRIDE_SIGNATURE takes one hexadecimal value', path, lineno)
                 try:
-                    t.override_signature = int(tokens[1], 16) & MASK64
+                    sig = int(tokens[1], 16)
                 except ValueError:
                     raise DsdlError('bad OVERRIDE_SIGNATURE value', path, lineno)
+                if not 0 <= sig <= MASK64:      # masking would make a typo another type's signature
+                    raise DsdlError('OVERRIDE_SIGNATURE %s is outside 0..2^64-1' % tokens[1], path, lineno)
+                t.override_signature = sig
                 continue
             if '=' in re.sub(r'\[[^\]]*\]', '', line):
                 lhs, rhs = line.split('=', 1)
