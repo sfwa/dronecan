@@ -29,14 +29,37 @@ Stats = collections.namedtuple(
              'responses_unmatched request_timeouts pool_blocks pool_free pool_peak')
 
 
+# The reassembly buffer is 16 bits wide and also holds the CAN FD padding of a transfer's last
+# frame (up to 63 bytes), so this is the longest payload a Transport can be asked to receive.
+MAX_BUFFER_SIZE = 0xFFFF - 63
+FD_PADDING = 63
+
+
 class TransportError(RuntimeError):
     pass
+
+
+def _check(name, value, lo, hi):
+    """The C binding narrows integers to 8, 16 or 32 bits: check the Python value first, or
+    destination 257 would become node 1."""
+    if isinstance(value, bool) or not isinstance(value, int) or not lo <= value <= hi:
+        raise TransportError('%s %r out of range %d..%d' % (name, value, lo, hi))
+    return value
 
 
 class Transport:
     def __init__(self, accept, node_id=0, fd=False, interfaces=1, tx_capacity=1024, blocks=4096,
                  buffer_size=8192, promiscuous=True):
-        """accept(transfer, data_type_id, source) returns the type's CRC seed, or None to decline."""
+        """accept(transfer, data_type_id, source) returns the type's CRC seed, or None to decline.
+
+        buffer_size is the longest payload to receive, at most MAX_BUFFER_SIZE: the transport adds
+        room for the CAN FD padding, since it takes CAN FD frames whichever format it sends."""
+        _check('node ID', node_id or 0, 0, 127)
+        _check('interface count', interfaces, 0, 8)
+        _check('transmit capacity', tx_capacity, 0, 0xFFFF)
+        _check('block count', blocks, 0, 0xFFFE)
+        _check('buffer size', buffer_size, 0, MAX_BUFFER_SIZE)
+        self._node = None
         self._lib = native.lib()
         self._accept_py = accept
         self._delivered = []
@@ -44,7 +67,7 @@ class Transport:
         self._accept_cb = native.ACCEPT_FN(self._on_accept)
         self._deliver_cb = native.DELIVER_FN(self._on_deliver)
         self._node = self._lib.dcpy_node_new(node_id or 0, 1 if fd else 0, interfaces, tx_capacity, blocks,
-                                             min(buffer_size, 0xFFFF), 1 if promiscuous else 0, self._accept_cb,
+                                             buffer_size + FD_PADDING, 1 if promiscuous else 0, self._accept_cb,
                                              self._deliver_cb, None)
         if not self._node:
             raise TransportError('could not create the transport (out of memory or bad configuration)')
@@ -78,6 +101,7 @@ class Transport:
                                                 prio, iface, bool(canfd), ts))
 
     def set_node_id(self, node_id):
+        _check('node ID', node_id, 0, 127)
         with self._lock:
             self._lib.dcpy_node_set_id(self._node, node_id)
             self.node_id = node_id
@@ -85,6 +109,7 @@ class Transport:
     def rx(self, can_id, data, now_us, iface=0, fd=False):
         """Feed one frame.  Returns (result code, list of completed transfers)."""
         data = bytes(data)
+        _check('interface', iface, 0, 7)
         with self._lock:
             r = self._lib.dcpy_rx(self._node, can_id & 0x1FFFFFFF, data, len(data), iface, 1 if fd else 0,
                                   int(now_us))
@@ -93,8 +118,22 @@ class Transport:
 
     def send(self, transfer, data_type_id, crc_seed, payload, transfer_id, priority=16, destination=0, fd=False,
              iface_mask=0, deadline_us=0, now_us=0):
-        """Queue a transfer.  Returns the number of frames queued."""
+        """Queue a transfer.  Returns the number of frames queued.  transfer_id is taken modulo 32."""
         payload = bytes(payload)
+        _check('transfer kind', transfer, RESPONSE, MESSAGE)
+        _check('data type ID', data_type_id, 0, 0xFFFF)
+        _check('CRC seed', crc_seed, 0, 0xFFFF)
+        if transfer == MESSAGE:
+            _check('destination', destination, 0, 127)          # not sent: messages are broadcast
+        else:
+            _check('destination node ID', destination, 1, 127)
+        _check('priority', priority, 0, 31)
+        _check('transfer ID', transfer_id, 0, (1 << 64) - 1)
+        _check('interface mask', iface_mask, 0, 0xFF)
+        _check('deadline', int(deadline_us), 0, (1 << 64) - 1)
+        _check('time', int(now_us), 0, (1 << 64) - 1)
+        if len(payload) > 0xFFFF:
+            raise TransportError('payload of %d bytes is longer than 65535' % len(payload))
         with self._lock:
             r = self._lib.dcpy_send(self._node, transfer, data_type_id, crc_seed, destination, priority,
                                     transfer_id & 0x1F, 1 if fd else 0, iface_mask, payload, len(payload),
@@ -106,6 +145,8 @@ class Transport:
 
     def pop(self, iface=IFACE_ALL, now_us=0):
         """Next frame to transmit, or None."""
+        if iface != IFACE_ALL:
+            _check('interface', iface, 0, 7)
         with self._lock:
             n = self._lib.dcpy_tx_pop(self._node, iface, int(now_us), ctypes.byref(self._buf_id), self._buf_data,
                                       ctypes.byref(self._buf_flags), ctypes.byref(self._buf_mask))

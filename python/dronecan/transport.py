@@ -1006,7 +1006,7 @@ class Transfer(object):
                                 .format("service" if self.service_not_message else "message", self.data_type_id))
         n = sum(len(f.bytes) for f in frames)
         rx = _ctransport.Transport(lambda tr, dtid, src: datatype.base_crc, node_id=0, tx_capacity=1,
-                                   blocks=max(8, len(frames) * 2 + 8), buffer_size=min(n + 64, 0xFFFF),
+                                   blocks=max(8, len(frames) * 2 + 8), buffer_size=min(n, _ctransport.MAX_BUFFER_SIZE),
                                    promiscuous=True)
         try:
             delivered, last = [], 0
@@ -1019,6 +1019,7 @@ class Transfer(object):
         if not delivered:
             raise TransferError('Transfer could not be reassembled: %s' % _ctransport.RX_RESULTS.get(last, last))
         r = delivered[0]
+        self.payload_bytes = r.payload          # the reassembled wire payload, as received transfers carry
         self._decode(datatype, r.payload, r.canfd or any(f.canfd for f in frames))
 
     def _decode(self, datatype, payload, canfd):

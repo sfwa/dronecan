@@ -13,7 +13,9 @@ static bool node_fd(const dc_services_t* s) { return s->node->cfg.fd; }
 
 static void update_status(dc_services_t* s, uint64_t now)
 {
-    /* Whole seconds since init, counted up so no 64-bit division is linked. */
+    /* Whole seconds since init, counted up so no 64-bit division is linked.  A timestamp from
+     * before init (a frame captured earlier and drained late) leaves the uptime as it is. */
+    if (now < s->uptime_base_us) return;
     while (now - s->uptime_base_us >= 1000000U) {
         s->uptime_base_us += 1000000U;
         s->info.status.uptime_sec++;

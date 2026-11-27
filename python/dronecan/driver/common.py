@@ -10,6 +10,10 @@
 import time
 import sys
 from logging import getLogger
+try:
+    import queue
+except ImportError:
+    import Queue as queue  # noqa: N813 (Python 2)
 from .. import UAVCANException
 
 
@@ -22,6 +26,28 @@ class DriverError(UAVCANException):
 
 class TxQueueFullError(DriverError):
     pass
+
+
+class RxOverflow:
+    """What a driver's I/O process does when its bounded receive queue is full because nobody
+    drains it: the newest frame is dropped and counted (logged on the first drop and every 1000th),
+    and the process keeps running, so frames flow again once the consumer catches up."""
+
+    LOG_EVERY = 1000
+
+    def __init__(self, name):
+        self.name = name
+        self.dropped = 0
+
+    def put(self, rx_queue, item):
+        try:
+            rx_queue.put_nowait(item)
+            return True
+        except queue.Full:
+            self.dropped += 1
+            if self.dropped == 1 or self.dropped % self.LOG_EVERY == 0:
+                logger.warning('%s: receive queue full, %d frame(s) dropped so far', self.name, self.dropped)
+            return False
 
 
 class CANFrame:

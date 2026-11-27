@@ -30,6 +30,15 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Eighth review:
+- an empty C transfer with no payload pointer copies nothing; a request stamped before the
+  services started leaves the uptime alone;
+- the Python transport checks its arguments before ctypes narrows them, and keeps room for CAN FD
+  padding; Transfer.from_frames keeps the wire payload;
+- the SocketCAN fallback raises write and read errors; a full multicast receive queue drops frames
+  without stopping the worker; SLCAN records must match their DLC;
+- a parameter read by name has no index; union enumerators and constants that collide in C are refused.
+
 Sixth review:
 - GetNodeInfo responses are encoded in each service instance's own buffer; a transmit mask
   naming no configured interface is refused; one allocation stage per tick; CAN FD
@@ -1528,6 +1537,261 @@ int main(void) {
         self.assertEqual(len(got), 1)
         self.assertEqual(got[0][1], uid)
         self.assertNotEqual(got[0][0], 0)
+
+
+class EighthReview(unittest.TestCase):
+    def test_c_empty_payload_and_early_timestamps(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, {'uavcan.protocol.NodeStatus': 'both', 'uavcan.protocol.GetNodeInfo': 'both'},
+                 frame='both', services=('node',))
+        src = os.path.join(tmp, 't.c')
+        with open(src, 'w') as f:
+            f.write(r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+static _Alignas(8) uint8_t arena[1 << 15];
+int main(void) {
+    dc_node_t n; dc_node_config_t c;
+    memset(&c, 0, sizeof c);
+    c.node_id = 10; c.tx_capacity = 16; c.tid_slots = 2;
+    if (dc_node_init(&n, &c, arena, sizeof arena) != DC_OK) return 2;
+    /* An empty transfer with no payload pointer: no copy from NULL (UBSan stops on one). */
+    dc_tx_t x; memset(&x, 0, sizeof x);
+    x.transfer = DC_TRANSFER_MESSAGE; x.data_type_id = 20000; x.priority = 16; x.payload = NULL; x.length = 0;
+    printf("empty %d\n", (int)dc_send(&n, &x, 1000000));
+    x.fd = true;
+    printf("emptyfd %d\n", (int)dc_send(&n, &x, 1000000));
+    /* A request stamped before the services started (drained late) leaves the uptime alone. */
+    static dc_services_t s; memset(&s, 0, sizeof s);
+    dc_services_init(&s, &n, 5000000);
+    dc_transfer_t req; memset(&req, 0, sizeof req);
+    req.transfer = DC_TRANSFER_REQUEST; req.data_type_id = UAVCAN_PROTOCOL_GETNODEINFO_REQUEST_ID;
+    req.source = 20; req.destination = 10; req.priority = 30; req.timestamp_us = 1000000;
+    dc_services_on_get_node_info(&n, &req, &s);
+    printf("uptime %u\n", (unsigned)s.info.status.uptime_sec);
+    req.timestamp_us = 7500000;
+    dc_services_on_get_node_info(&n, &req, &s);
+    printf("uptime %u\n", (unsigned)s.info.status.uptime_sec);
+    return 0;
+}
+""")
+        exe = os.path.join(tmp, 't')
+        subprocess.check_call([CC] + WARN + ['-g', '-O1', '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
+                                             '-I' + tmp, src, os.path.join(tmp, 'dronecan.c'), '-o', exe])
+        try:
+            r = subprocess.run([exe], capture_output=True, text=True, timeout=60)
+        except subprocess.TimeoutExpired:
+            self.fail('the uptime count ran on from an early timestamp')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), ['empty 1', 'emptyfd 1', 'uptime 0', 'uptime 2'])
+
+    def test_transport_checks_ranges_before_narrowing(self):
+        from sfwa_dronecan.runtime import transport as ct
+        t = ct.Transport(lambda *a: None, node_id=10)
+        try:
+            bad = [dict(destination=257), dict(destination=0), dict(destination=128), dict(destination=-1),
+                   dict(priority=256), dict(priority=32), dict(iface_mask=256), dict(transfer_id=-1)]
+            for kw in bad:
+                args = dict(transfer=ct.REQUEST, data_type_id=1, crc_seed=0x1234, payload=b'', transfer_id=0,
+                            destination=20)
+                args.update(kw)
+                with self.assertRaises(ct.TransportError, msg=kw):
+                    t.send(**args)
+            for kw in (dict(transfer=3), dict(data_type_id=0x10000), dict(crc_seed=0x10000),
+                       dict(destination=300)):
+                args = dict(transfer=ct.MESSAGE, data_type_id=20000, crc_seed=0x1234, payload=b'', transfer_id=0)
+                args.update(kw)
+                with self.assertRaises(ct.TransportError, msg=kw):
+                    t.send(**args)
+            self.assertEqual(t.drain(), [])                         # nothing went out, least of all to node 1
+            self.assertEqual(t.send(ct.REQUEST, 1, 0x1234, b'', 0, destination=20), 1)
+            self.assertEqual(len(t.drain()), 1)
+            with self.assertRaises(ct.TransportError):
+                t.set_node_id(266)
+            with self.assertRaises(ct.TransportError):
+                t.rx(0x1000, b'\xc0', 0, iface=256)
+        finally:
+            t.close()
+        for kw in (dict(node_id=138), dict(buffer_size=ct.MAX_BUFFER_SIZE + 1), dict(tx_capacity=0x10000),
+                   dict(blocks=0x10000)):
+            with self.assertRaises(ct.TransportError, msg=kw):
+                ct.Transport(lambda *a: None, **kw)
+
+    def test_transport_fd_padding_room(self):
+        from sfwa_dronecan.runtime import transport as ct
+        n = ct.MAX_BUFFER_SIZE                   # its last CAN FD frame needs 2 bytes of padding
+        payload = bytes(i & 0xFF for i in range(n))
+        tx = ct.Transport(lambda *a: None, node_id=10, fd=True, tx_capacity=1100, blocks=1200, buffer_size=64,
+                          promiscuous=False)
+        rx = ct.Transport(lambda tr, dtid, src: 0x1234, node_id=20, fd=True, blocks=8000, buffer_size=n)
+        try:
+            frames = tx.send(ct.MESSAGE, 20000, 0x1234, payload, 0, fd=True)
+            got, last = [], None
+            for i, f in enumerate(tx.drain()):
+                last, out = rx.rx(f.id, f.data, 1000 + i, fd=f.fd)
+                got += out
+            self.assertEqual(len(got), 1, ct.RX_RESULTS.get(last, last))
+            self.assertEqual(got[0].payload[:n], payload)
+            self.assertGreater(frames, 1000)
+        finally:
+            tx.close()
+            rx.close()
+
+    def test_from_frames_keeps_payload_bytes(self):
+        import dronecan
+        from dronecan import transport
+        for canfd in (False, True):
+            m = dronecan.uavcan.protocol.debug.LogMessage(text='frames ' * 12, source='review')
+            t = transport.Transfer(payload=m, source_node_id=20, transfer_id=3, canfd=canfd)
+            wire = bytes(t.payload_bytes)
+            back = transport.Transfer()
+            back.from_frames(t.to_frames())
+            self.assertEqual(bytes(back.payload_bytes)[:len(wire)], wire)
+            self.assertEqual(back.payload.text.decode() if hasattr(back.payload.text, 'decode') else
+                             str(back.payload.text), 'frames ' * 12)
+
+    def test_socketcan_fallback_raises_write_errors(self):
+        if not sys.platform.startswith('linux'):
+            self.skipTest('SocketCAN is Linux only')
+        script = """
+import ctypes, errno, importlib, socket
+if hasattr(socket, 'CAN_RAW'):
+    del socket.CAN_RAW
+sc = importlib.import_module('dronecan.driver.socketcan')
+class FakeLibc:
+    def write(self, fd, buf, n):
+        ctypes.set_errno(errno.ENOBUFS)
+        return -1
+    def read(self, fd, buf, n):
+        ctypes.set_errno(errno.EAGAIN)
+        return -1
+sc.libc = FakeLibc()
+s = sc.CANSocket(5)
+for call in (lambda: s.send(b'\\x00' * 16), lambda: s.recv(72)):
+    try:
+        print('returned', call())
+    except OSError as ex:
+        print(errno.errorcode[ex.errno])
+"""
+        env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, 'python'))
+        out = subprocess.run([sys.executable, '-c', script], env=env, capture_output=True, text=True, check=True)
+        self.assertEqual(out.stdout.split(), ['ENOBUFS', 'EAGAIN'])
+
+    def test_mcast_full_queue_keeps_worker(self):
+        import errno
+        import importlib
+        import queue
+        import socket
+        import struct
+        import threading
+        import time
+        import types
+        mcast = importlib.import_module('dronecan.driver.mcast')
+        packets = []
+
+        class FakeSock:
+            def __init__(self, *a):
+                pass
+
+            def setsockopt(self, *a):
+                pass
+
+            bind = setblocking = connect = close = send = setsockopt
+
+            def getsockname(self):
+                return ('127.0.0.1', 1)
+
+            def fileno(self):
+                return 0
+
+            def recvfrom(self, n):
+                if not packets:
+                    raise OSError(errno.EAGAIN, 'empty')
+                return packets.pop(0), ('127.0.0.1', 2)
+
+        fake = types.SimpleNamespace(**{k: getattr(socket, k) for k in dir(socket) if k.isupper()})
+        fake.socket, fake.error, fake.inet_aton = FakeSock, OSError, socket.inet_aton
+
+        def packet(can_id):
+            body = struct.pack('<HI', 0, can_id | (1 << 31)) + b'\xc0'
+            return struct.pack('<HH', mcast.MCAST_MAGIC, mcast.common.crc16_from_bytes(body)) + body
+
+        rx, tx, stop = queue.Queue(maxsize=2), queue.Queue(), queue.Queue()
+        saved = mcast.socket, mcast.select, mcast.signal
+        mcast.socket = fake
+        mcast.select = types.SimpleNamespace(select=lambda *a: None)
+        mcast.signal = types.SimpleNamespace(signal=lambda *a: None, SIGINT=None, SIG_IGN=None)   # not main thread
+        packets.extend(packet(100 + i) for i in range(5))
+        worker = threading.Thread(target=mcast.io_process, args=('mcast:0', tx, rx, stop, os.getpid()), daemon=True)
+        try:
+            with self.assertLogs('dronecan.driver', 'WARNING'):
+                worker.start()
+                deadline = time.monotonic() + 10
+                while (packets or not rx.full()) and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                time.sleep(0.1)
+            self.assertTrue(worker.is_alive())
+            self.assertEqual([rx.get_nowait().id for _ in range(2)], [100, 101])   # the rest were dropped
+            packets.append(packet(200))
+            self.assertEqual(rx.get(timeout=10).id, 200)                           # and frames still flow
+        finally:
+            stop.put('QUIT')
+            worker.join(5)
+            mcast.socket, mcast.select, mcast.signal = saved
+
+    def test_param_get_by_name_has_no_index(self):
+        import types
+        import dronecan
+        from dronecan.app.param_client import ParamClient
+        GetSet = dronecan.uavcan.protocol.param.GetSet
+
+        class FakeNode:
+            def request(self, payload, target, callback, priority=None, timeout=None):
+                r = GetSet.Response(name='speed')
+                r.value.integer_value = 3
+                callback(types.SimpleNamespace(response=r))
+
+        got = []
+        client = ParamClient(FakeNode(), 20)
+        client.get('speed', got.append)
+        client.get(0, got.append)
+        self.assertEqual([(p.index, p.name, p.value) for p in got], [(None, 'speed', 3), (0, 'speed', 3)])
+
+    def test_union_and_constant_names_that_collide_in_c(self):
+        tmp = tempfile.mkdtemp()
+        ns_dir = os.path.join(tmp, 'sfwacase')
+        os.makedirs(ns_dir)
+        sources = {'Case': '@union\nuint8 x\nuint16 X\n', 'Macro': '@union\nuint8 max_size\nuint16 b\n',
+                   'Const': '@union\nuint8 A = 1\nuint8 a\nuint16 b\n', 'Twice': 'uint8 K = 1\nuint8 k = 2\nuint8 v\n',
+                   'Fine': '@union\nuint8 x\nuint16 y\n'}
+        for i, (name, text) in enumerate(sorted(sources.items())):
+            with open(os.path.join(ns_dir, '%d.%s.uavcan' % (20010 + i, name)), 'w') as f:
+                f.write(text)
+        for name in ('Case', 'Macro', 'Const', 'Twice'):
+            with self.assertRaises(ValueError, msg=name):
+                generate(tempfile.mkdtemp(), {'sfwacase.' + name: 'both'}, dirs=[ns_dir])
+        out = tempfile.mkdtemp()
+        generate(out, {'sfwacase.Fine': 'both'}, dirs=[ns_dir])
+        subprocess.check_call([CC] + WARN + ['-c', os.path.join(out, 'dronecan.c'), '-o', os.path.join(out, 'x.o')])
+
+    def test_slcan_record_length_matches_dlc(self):
+        import queue
+        from dronecan.driver import slcan
+        from dronecan.driver.common import DriverError
+        w = slcan.RxWorker.__new__(slcan.RxWorker)
+        w._output_queue = queue.Queue()
+        stamp = type('Stamp', (), {'update': lambda self, hw, local: local})()
+        w._ts_estimator_mono = w._ts_estimator_real = stamp
+        for bad in (b't1238' + b'00' * 7, b't1238' + b'00' * 7 + b'0', b't1238' + b'00' * 8 + b'12',
+                    b'T123456788' + b'11' * 3, b'D123456789' + b'00' * 11, b't12', b'T1234'):
+            with self.assertRaises(DriverError, msg=bad):
+                w._process_slcan_line(bad, 1.0, 2.0)
+        self.assertTrue(w._output_queue.empty())
+        w._process_slcan_line(b't1238' + b'00' * 8, 1.0, 2.0)
+        w._process_slcan_line(b't1232abcd' + b'1234', 1.0, 2.0)             # with a timestamp
+        a, b = w._output_queue.get_nowait(), w._output_queue.get_nowait()
+        self.assertEqual((len(a.data), bytes(b.data)), (8, b'\xab\xcd'))
 
 
 if __name__ == '__main__':

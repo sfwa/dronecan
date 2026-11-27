@@ -42,7 +42,7 @@ import errno
 import select
 import dronecan.dsdl.common as common
 from logging import getLogger
-from .common import DriverError, CANFrame, AbstractDriver
+from .common import DriverError, CANFrame, AbstractDriver, RxOverflow
 
 try:
     import queue
@@ -97,6 +97,7 @@ def io_process(url, tx_queue, rx_queue, exit_queue, parent_pid):
     port_out = None
     myport = None
     need_connect = True
+    overflow = RxOverflow('mcast')
 
     def connect():
         nonlocal port, port_out, myport
@@ -216,7 +217,7 @@ def io_process(url, tx_queue, rx_queue, exit_queue, parent_pid):
         is_canfd = flags & MCAST_FLAG_CANFD != 0
         canid = message_id & 0x1FFFFFFF
         frame = CANFrame(canid, data[10:], is_extended, canfd=is_canfd)
-        rx_queue.put_nowait(frame)
+        overflow.put(rx_queue, frame)      # a full queue drops the frame; the process keeps running
 
 
 # UDP multicast CAN driver

@@ -74,12 +74,13 @@ class ParamClient(object):
         """callback(Param or None)."""
         req = dronecan.uavcan.protocol.param.GetSet.Request()
         if isinstance(name_or_index, int):
-            req.index = name_or_index
+            req.index = index = name_or_index
         else:
             req.name = name_or_index
+            index = None                # the response does not say which index the name has
 
         def done(r):
-            callback(None if r is None or len(r.name) == 0 else self._param(req.index, r))
+            callback(None if r is None or len(r.name) == 0 else self._param(index, r))
         self._request(req, done)
 
     def set(self, name, value, callback=None):

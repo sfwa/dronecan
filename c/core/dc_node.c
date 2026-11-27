@@ -654,10 +654,12 @@ int32_t dc_send(dc_node_t* n, const dc_tx_t* x, uint64_t now)
         }
         const uint32_t room = (uint32_t)(cap - at);
         const uint32_t take = left < room ? left : room;
-        dc_copy(&f->data[at], src, take);
-        src += take;
-        left -= take;
-        at = (uint8_t)(at + take);
+        if (take != 0U) {                        /* an empty transfer may pass payload == NULL */
+            dc_copy(&f->data[at], src, take);
+            src += take;
+            left -= take;
+            at = (uint8_t)(at + take);
+        }
         if (k + 1U == frames && fd) {            /* CAN FD: pad the last frame to a valid length */
             const uint8_t padded = (uint8_t)(fd_round((uint8_t)(at + 1U)) - 1U);
             dc_zero(&f->data[at], (size_t)(padded - at));

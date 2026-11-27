@@ -132,9 +132,17 @@ except Exception:
                 raise DriverError('Invalid socket fd')
             self.fd = fd
 
+        @staticmethod
+        def _checked(result):
+            # libc reports failure as -1 and errno, where socket methods raise OSError.
+            if result < 0:
+                err = ctypes.get_errno()
+                raise OSError(err, os.strerror(err))
+            return result
+
         def recv(self, bufsize):
             buf = ctypes.create_string_buffer(bufsize)
-            nbytes = libc.read(self.fd, ctypes.byref(buf), bufsize)
+            nbytes = self._checked(libc.read(self.fd, ctypes.byref(buf), bufsize))
             return buf[0:nbytes]
 
         def send(self, data, canfd=None):
@@ -146,7 +154,7 @@ except Exception:
             else:
                 frame = can_frame()
             ctypes.memmove(ctypes.byref(frame), data, min(len(data), ctypes.sizeof(frame)))
-            return libc.write(self.fd, ctypes.byref(frame), ctypes.sizeof(frame))
+            return self._checked(libc.write(self.fd, ctypes.byref(frame), ctypes.sizeof(frame)))
 
         def fileno(self):
             return self.fd

@@ -14,7 +14,7 @@ import select
 import signal
 import multiprocessing
 from logging import getLogger
-from .common import DriverError, CANFrame, AbstractDriver
+from .common import DriverError, CANFrame, AbstractDriver, RxOverflow
 from pymavlink import mavutil
 
 try:
@@ -85,6 +85,7 @@ def io_process(url, bus, target_system, baudrate, tx_queue, rx_queue, exit_queue
     last_loss_print_t = time.time()
     exit_proc = False
     readonly = False
+    overflow = RxOverflow('mavcan')
 
     def connect():
         nonlocal conn, baudrate, readonly
@@ -252,7 +253,7 @@ def io_process(url, bus, target_system, baudrate, tx_queue, rx_queue, exit_queue
         is_canfd = m.get_type() == 'CANFD_FRAME'
         canid = m.id & 0x1FFFFFFF
         frame = CANFrame(canid, m.data[:m.len], is_extended, canfd=is_canfd)
-        rx_queue.put_nowait(frame)
+        overflow.put(rx_queue, frame)      # a full queue drops the frame; the process keeps running
 
 
 # MAVLink CAN driver

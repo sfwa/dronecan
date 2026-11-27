@@ -118,6 +118,36 @@ def check_member_names(t, part):
         seen.add(n)
 
 
+def part_macros(t, part_name, part):
+    """The part's macro names (ID, SIGNATURE, CRC_SEED, MAX_SIZE, constants in upper case) and what
+    each names.  Upper case can make two constants one name (`a` and `A`), or a constant one of the
+    fixed macros (`max_size`): refuse those rather than emit a header that does not compile."""
+    d = define(t, part_name)
+    taken = {d + s: 'a macro' for s in ('_ID', '_SIGNATURE', '_CRC_SEED', '_MAX_SIZE')}
+    for c in part.constants:
+        m = d + '_' + c.name.upper()
+        if m in taken:
+            raise ValueError('%s: constant %s gives the C name %s, which %s already has'
+                             % (t.full_name, c.name, m, taken[m]))
+        taken[m] = 'constant ' + c.name
+    return taken
+
+
+def union_enumerators(t, part_name, part):
+    """dsdlc's names, NAME_FIELD in upper case.  Upper case can make two fields one name (`x` and
+    `X`), or a field the name of one of the part's macros (`max_size`, a constant): refuse those."""
+    taken = part_macros(t, part_name, part)
+    out = []
+    for f in part.fields:
+        e = '%s_%s' % (prefix(t, part_name).upper(), f.name.upper())
+        if e in taken:
+            raise ValueError('%s: union field %s gives the C name %s, which %s already has'
+                             % (t.full_name, f.name, e, taken[e]))
+        taken[e] = 'field ' + f.name
+        out.append(e)
+    return out
+
+
 def field_decl(f):
     t = f.type
     n = cname(f.name)
@@ -136,8 +166,7 @@ def struct_decl(t, part_name, part, cxx_iface=False):
     fields = [f for f in part.fields if f.name is not None]
     if part.union:
         out.append('enum %s_type_t {' % name)
-        for f in part.fields:
-            out.append('    %s_%s,' % (name.upper(), f.name.upper()))
+        out += ['    %s,' % e for e in union_enumerators(t, part_name, part)]
         out.append('};')
     if cxx_iface:
         out += ['#if defined(__cplusplus) && defined(DRONECAN_CXX_WRAPPERS)',
@@ -313,6 +342,7 @@ def generate(ns, plan_or_types, names=False, symbol='dronecan_schema'):
             h.append('#define %s_SIGNATURE (0x%016XULL)' % (d, t.data_type_signature()))
             h.append('#define %s_CRC_SEED (0x%04XU)' % (d, t.crc_seed()))
             h.append('#define %s_MAX_SIZE %d' % (d, part.max_bytes(tao=False)))
+            part_macros(t, part_name, part)
             for c in part.constants:
                 h.append('#define %s_%s %s' % (d, c.name.upper(), c_literal(c.type, c.value)))
             h += struct_decl(t, part_name, part, cfg.dsdlc and t.default_id is not None)

@@ -259,6 +259,8 @@ class RxWorker:
             return
 
         # Parsing ID and DLC
+        if line_len < 2 + id_len:
+            raise DriverError('Truncated SLCAN record')
         packet_id = int(line[1:1 + id_len], 16)
         packet_len = CANFrame.dlc_to_datalength(int(chr(line[1 + id_len]), 16))
 
@@ -272,7 +274,12 @@ class RxWorker:
         # Parsing the payload, detecting timestamp
         # <type> <id> <dlc> <data>         [timestamp]
         # 1      3|8  1     packet_len * 2 [4]
-        with_timestamp = line_len > (2 + id_len + packet_len * 2)
+        # Any other length is a truncated or malformed record: a shorter frame would carry
+        # corrupted data, so it is refused rather than parsed.
+        data_end = 2 + id_len + packet_len * 2
+        if line_len not in (data_end, data_end + 4):
+            raise DriverError('SLCAN record length %d does not match its DLC (%d data bytes)' % (line_len, packet_len))
+        with_timestamp = line_len == data_end + 4
 
         packet_data = binascii.a2b_hex(line[2 + id_len:2 + id_len + packet_len * 2])
 

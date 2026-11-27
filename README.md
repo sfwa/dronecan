@@ -189,6 +189,9 @@ What changes against pydronecan:
   allocator, file server and collectors; `sfwa_dronecan.aio` wraps a node for asyncio.
 
 - The multicast driver (`mcast:`) honours `SITL_MULTICAST_IF_ADDR` as ArduPilot SITL does.
+- When nobody drains the receive queue of the multicast or MAVLink driver, new frames are
+  dropped and counted in a logged warning; the I/O process keeps running (pydronecan's dies).
+- SLCAN records whose length does not match their DLC are refused, not parsed short.
 
 Checks:
 
