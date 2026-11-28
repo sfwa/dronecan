@@ -161,10 +161,13 @@ class HandlerDispatcher(object):
                 if result is None:
                     raise UAVCANException('Service request handler did not return a response [%r, %r]' %
                                           (dronecan_type, handler))
+                # Reply in the request's frame format: a classic-only requester of a node that
+                # sends CAN FD by default (or the reverse) must still receive the response.
                 self._node.respond(result,
                                    transfer.source_node_id,
                                    transfer.transfer_id,
-                                   transfer.transfer_priority)
+                                   transfer.transfer_priority,
+                                   canfd=transfer.canfd)
             else:
                 if result is not None:
                     raise UAVCANException('Message request handler did not return None [%r, %r]' %

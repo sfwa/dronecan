@@ -9,7 +9,8 @@
 
 #if DC_FEATURE_SERVICES
 
-static bool node_fd(const dc_services_t* s) { return s->node->cfg.fd; }
+/* The format dc_publish sends in, so payloads are encoded for the frames that carry them. */
+static bool node_fd(const dc_services_t* s) { return dc_node_sends_fd(s->node); }
 
 static void update_status(dc_services_t* s, uint64_t now)
 {

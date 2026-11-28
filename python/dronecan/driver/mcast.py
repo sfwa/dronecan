@@ -97,6 +97,7 @@ def io_process(url, tx_queue, rx_queue, exit_queue, parent_pid):
     port_out = None
     myself = None          # (address, port) our packets come from: loopback copies are dropped
     need_connect = True
+    pending = None         # (packet, attempts): a frame whose send failed, sent again after reconnecting
     overflow = RxOverflow('mcast')
 
     def connect():
@@ -167,21 +168,38 @@ def io_process(url, tx_queue, rx_queue, exit_queue, parent_pid):
             connect()
             continue
 
-        while not tx_queue.empty():
-            frame = tx_queue.get()
-            message_id = frame.id
-            if frame.extended:
-                message_id |= 1<<31
-            flags = MCAST_FLAG_CANFD if frame.canfd else 0
-            body = struct.pack("<HI", flags, message_id) + frame.data
-            hdr = struct.pack("<HH", MCAST_MAGIC, common.crc16_from_bytes(body))
-            pkt = hdr + body
+        while pending is not None or not tx_queue.empty():
+            if pending is not None:
+                pkt, attempts = pending
+                pending = None
+            else:
+                frame = tx_queue.get()
+                message_id = frame.id
+                if frame.extended:
+                    message_id |= 1<<31
+                flags = MCAST_FLAG_CANFD if frame.canfd else 0
+                body = struct.pack("<HI", flags, message_id) + frame.data
+                hdr = struct.pack("<HH", MCAST_MAGIC, common.crc16_from_bytes(body))
+                pkt = hdr + body
+                attempts = 0
 
             try:
                 port_out.send(pkt)
             except Exception as ex:
+                # The socket or interface failed. The frame is already off the queue and the
+                # transmit hook has reported it sent, so keep it and send it again once
+                # reconnected rather than lose it (and with it the rest of its transfer). A frame
+                # that fails on a fresh connection too is dropped, so one bad packet cannot stall
+                # the queue.
+                if attempts == 0:
+                    logger.warning('mcast: send failed (%s); reconnecting', ex)
+                    pending = (pkt, 1)
+                else:
+                    logger.warning('mcast: frame not sent after reconnecting: %s', ex)
                 need_connect = True
-                continue
+                break
+        if need_connect:
+            continue
 
         try:
             select.select([port.fileno()], [], [], 0.01)

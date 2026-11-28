@@ -137,6 +137,10 @@ static void block_free(dc_node_t* n, uint16_t i)
     n->free_count++;
 }
 
+/* A region of the arena.  A configuration that needs no arena may pass NULL: every offset is then 0,
+ * and NULL + 0 is still undefined in C, so it is not computed. */
+static uint8_t* region(uint8_t* a, size_t offset) { return a != NULL ? a + offset : NULL; }
+
 int dc_node_init(dc_node_t* n, const dc_node_config_t* c, void* arena, size_t arena_size)
 {
     if (n == NULL || c == NULL || (arena == NULL && arena_size != 0)) return DC_ERR_ARGUMENT;
@@ -157,9 +161,9 @@ int dc_node_init(dc_node_t* n, const dc_node_config_t* c, void* arena, size_t ar
     n->cfg = *c;
     if (n->cfg.interfaces == 0U) n->cfg.interfaces = 1U;
     n->node_id = c->node_id;
-    n->pools = (dc_pool_t*)(void*)(a + l.pools);
-    dc_session_t* sess = (dc_session_t*)(void*)(a + l.sessions);
-    uint8_t* buf = a + l.buffers;
+    n->pools = (dc_pool_t*)(void*)region(a, l.pools);
+    dc_session_t* sess = (dc_session_t*)(void*)region(a, l.sessions);
+    uint8_t* buf = region(a, l.buffers);
     for (uint16_t i = 0; i < c->subscription_count; i++) {
         dc_pool_t* p = &n->pools[i];
         p->sessions = sess;
@@ -169,19 +173,19 @@ int dc_node_init(dc_node_t* n, const dc_node_config_t* c, void* arena, size_t ar
         sess += p->count;
         buf += (size_t)p->count * p->buffer_size;
     }
-    n->blocks = a + l.blocks;
+    n->blocks = region(a, l.blocks);
     n->block_size = pool_block_size(c);
     n->block_count = (uint16_t)(c->tx_capacity + (dyn ? c->dynamic_blocks : 0U));
     n->free_head = NONE;
     for (uint16_t i = n->block_count; i-- > 0U;) block_free(n, i);
     n->peak_used = 0;
     if (dyn) {
-        n->buckets = (uint16_t*)(void*)(a + l.buckets);
+        n->buckets = (uint16_t*)(void*)region(a, l.buckets);
         for (unsigned i = 0; i < DC_DYNAMIC_BUCKETS; i++) n->buckets[i] = NONE;
-        n->delivery = a + l.delivery;
+        n->delivery = region(a, l.delivery);
     }
-    n->tids = (dc_tid_slot_t*)(void*)(a + l.tids);
-    n->pending = (dc_pending_t*)(void*)(a + l.pending);
+    n->tids = (dc_tid_slot_t*)(void*)region(a, l.tids);
+    n->pending = (dc_pending_t*)(void*)region(a, l.pending);
     n->tx_head = NONE;
     return DC_OK;
 }
@@ -619,9 +623,9 @@ static void tx_release(dc_node_t* n, uint16_t* link)
     tx_changed(n);
 }
 
-/* The format dc_publish and dc_request send in: the node's choice when the build has both, else
- * the build's only one (its codecs encode for that one whatever `fd` says). */
-static bool send_fd(const dc_node_t* n)
+/* The node's choice when the build has both formats, else the build's only one (its codecs encode
+ * for that one whatever `fd` says). */
+bool dc_node_sends_fd(const dc_node_t* n)
 {
     return DC_FRAME_CLASSIC ? (DC_FRAME_FD && n->cfg.fd) : true;
 }
@@ -801,7 +805,7 @@ int32_t dc_publish(dc_node_t* n, uint16_t dtid, uint16_t seed, uint8_t priority,
     x.crc_seed = seed;
     x.priority = priority;
     x.transfer_id = slot->tid;
-    x.fd = send_fd(n);
+    x.fd = dc_node_sends_fd(n);
     x.payload = payload;
     x.length = length;
     const int32_t r = dc_send(n, &x, now);
@@ -839,7 +843,7 @@ int32_t dc_request(dc_node_t* n, uint8_t server, uint16_t dtid, uint16_t seed, u
     x.destination = server;
     x.priority = priority;
     x.transfer_id = slot->tid;
-    x.fd = send_fd(n);
+    x.fd = dc_node_sends_fd(n);
     x.payload = payload;
     x.length = length;
     const int32_t r = dc_send(n, &x, now);

@@ -297,6 +297,24 @@ def feature_defines(plan):
     return out
 
 
+def tiny_stored_bytes(length, fd):
+    """Bytes dc_tiny_receive stores for the longest transfer of at most `length` payload bytes: the
+    payload, plus on CAN FD the padding of the last frame (the 2-byte transfer CRC is not stored)."""
+    if not fd:
+        return length
+
+    def padded(n):
+        last = n + 2                       # the stream: transfer CRC, then the payload
+        while last > 63:
+            last -= 63
+        data = last + 1                    # with the tail byte
+        dlc = data if data <= 8 else min(x for x in (12, 16, 20, 24, 32, 48, 64) if x >= data)
+        return n + dlc - data
+
+    # The padding is under 16 bytes, so a shorter transfer than length - 15 cannot store more.
+    return max(padded(n) for n in range(max(0, length - 15), length + 1))
+
+
 def accept_entries(plan):
     """(transfer, data type ID, CRC seed, max bytes) for every part the bootloader receives."""
     rows = []
@@ -388,9 +406,15 @@ def generate(ns, plan_or_types, names=False, symbol='dronecan_schema'):
         h += dsdlc_declarations(plan, fp)
     if boot:
         rows = accept_entries(plan)
-        biggest = max([r[3] for r in rows] or [0]) + (16 if cfg.frame == 'fd' else 0)
+        fd = cfg.frame == 'fd'
+        for r in rows:
+            if tiny_stored_bytes(r[3], fd) > 0xFFFF:
+                raise ValueError('bootloader profile: %s %s (%d bytes%s) does not fit the 16-bit reassembly '
+                                 'buffer; leave it out%s' % (r[4], r[5], r[3], ' with CAN FD padding' if fd else '',
+                                                             ' or build for classic frames' if fd else ''))
+        biggest = max([r[3] for r in rows] or [0]) + (16 if fd else 0)
         h.append('/* Reassembly buffer the bootloader transport needs for the accepted types. */')
-        h.append('#define DC_TINY_BUFFER_SIZE %d' % max(biggest, 1))
+        h.append('#define DC_TINY_BUFFER_SIZE %d' % min(max(biggest, 1), 0xFFFF))
         h.append('')
     h += ['#ifdef __cplusplus', '}', '#endif', '', '#endif /* DRONECAN_H */', '']
 

@@ -192,6 +192,12 @@ What changes against pydronecan:
 - When nobody drains the receive queue of the multicast or MAVLink driver, new frames are
   dropped and counted in a logged warning; the I/O process keeps running (pydronecan's dies).
 - SLCAN records whose length does not match their DLC are refused, not parsed short.
+- The multicast and MAVLink drivers send a frame again after reconnecting when its send fails,
+  instead of dropping it.
+- Automatic service handlers reply in the request's frame format (CAN FD or classic), not the
+  node's default.
+- The allocator records a different node found on an ID it allocated (one configured
+  statically, say), so the node it was allocated to is given a free ID when it next asks.
 
 Checks:
 

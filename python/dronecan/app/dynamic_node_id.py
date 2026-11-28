@@ -122,11 +122,21 @@ class CentralizedServer(object):
         # unique ID might not be available if we see a node not participating in
         # DNA and haven't got it or it didn't share that
         unique_id = event.entry.info.hardware_version.unique_id.to_bytes() if event.entry.info else None
-        # set unique ID for this node ID (possibly to None in case we never get
-        # one) if we don't have one yet (though maybe we should raise a
-        # conflict if we do)
-        if self._allocation_table.get_unique_id(event.entry.node_id) is None:
-            self._allocation_table.set(unique_id, event.entry.node_id)
+        if unique_id is not None and unique_id == bytes(len(unique_id)):
+            unique_id = None        # all zeros: the node did not say who it is
+        node_id = event.entry.node_id
+        recorded = self._allocation_table.get_unique_id(node_id)
+        if recorded is None:
+            # set unique ID for this node ID (possibly to None in case we never get one)
+            self._allocation_table.set(unique_id, node_id)
+        elif unique_id is not None and bytes(recorded) != unique_id:
+            # sfwa-dronecan: a different node now holds an ID allocated earlier (say one configured
+            # statically). Record the node that holds it, so the node it was allocated to gets a
+            # free ID when it next asks instead of the same one again. A node whose unique ID is
+            # not known yet may be the allocated node itself, back online: its mapping is kept.
+            logger.warning('[CentralizedServer] Node ID %d, allocated to %s, is used by %s', node_id,
+                           _unique_id_to_string(recorded), _unique_id_to_string(unique_id))
+            self._allocation_table.set(unique_id, node_id)
 
     def close(self):
         """Stops the instance and closes the allocation table storage.

@@ -30,6 +30,15 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Twelfth review:
+- one-format builds encode the built-in services for the format they send; the bootloader
+  transport sends only messages, requests and responses, and refuses (at generation) accepted
+  parts whose padded transfer does not fit its 16-bit buffer; a node needing no arena may pass
+  NULL without pointer arithmetic on it;
+- Python automatic service replies use the request's frame format; a multicast frame whose send
+  fails is sent again after reconnecting; the allocator records a different node found on an
+  allocated ID.
+
 Eleventh review:
 - C sends refuse a frame format the build leaves out and unknown transfer kinds; dc_publish sends
   in a one-format build's format; a failed send gives its transfer ID slot back; a subscription
@@ -2090,8 +2099,9 @@ int main(void) {
         r = subprocess.run([exe], capture_output=True, text=True, check=True)
         self.assertEqual(r.stdout.split(), ['0', str(100 * 7 & 0xFF), str(65534 * 7 & 0xFF)])
 
-    def _mcast_worker(self, packets, sockname):
-        """Run the multicast I/O process in a thread on fake sockets; returns (rx queue, stop)."""
+    def _mcast_worker(self, packets, sockname, on_send=None, frames=()):
+        """Run the multicast I/O process in a thread on fake sockets; returns (module, rx queue, stop).
+        on_send(packet) is called for each send; `frames` are queued for transmit before it starts."""
         import errno
         import importlib
         import queue
@@ -2107,7 +2117,11 @@ int main(void) {
             def setsockopt(self, *a):
                 pass
 
-            bind = setblocking = connect = close = send = setsockopt
+            bind = setblocking = connect = close = setsockopt
+
+            def send(self, pkt):
+                if on_send is not None:
+                    on_send(pkt)
 
             def getsockname(self):
                 return sockname
@@ -2127,6 +2141,8 @@ int main(void) {
         mcast.socket = fake
         mcast.select = types.SimpleNamespace(select=lambda *a: None)
         mcast.signal = types.SimpleNamespace(signal=lambda *a: None, SIGINT=None, SIG_IGN=None)
+        for f in frames:
+            tx.put(f)
         worker = threading.Thread(target=mcast.io_process, args=('mcast:0', tx, rx, stop, os.getpid()), daemon=True)
 
         def finish():
@@ -2481,6 +2497,186 @@ int main(void) {
         self.assertEqual(results[1][:3], ['0 0 1', '1 0 2', '2 0 3'])
         self.assertNotEqual(results[1][3].split()[1], '0')
         self.assertEqual(results[1][3].split()[2], '3')
+
+
+class TwelfthReview(unittest.TestCase):
+    def test_c_one_format_services_encode_for_send_format(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, {'uavcan.protocol.NodeStatus': 'both', 'uavcan.protocol.GetNodeInfo': 'both',
+                       'uavcan.protocol.dynamic_node_id.Allocation': 'both'},
+                 frame='fd', services=('node', 'allocation'))
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+static _Alignas(8) uint8_t arena[1 << 14];
+static uint32_t rnd(void* u) { (void)u; return 12345U; }
+int main(void) {
+    dc_node_t n; dc_node_config_t c; memset(&c, 0, sizeof c);
+    c.node_id = 0; c.tx_capacity = 16; c.tid_slots = 2;        /* c.fd left false: the build is FD only */
+    if (dc_node_init(&n, &c, arena, sizeof arena) != DC_OK) return 2;
+    static dc_services_t s;
+    for (int i = 0; i < 16; i++) s.info.hardware_version.unique_id[i] = (uint8_t)(i + 1);
+    s.random = rnd;
+    dc_services_init(&s, &n, 1000000);
+    dc_services_tick(&s, 5000000);
+    const dc_frame_t* f = dc_tx_peek(&n, 0, 5000000);
+    if (f == NULL) return 3;
+    struct uavcan_protocol_dynamic_node_id_Allocation m;
+    const int32_t r = dc_decode_uavcan_protocol_dynamic_node_id_Allocation(f->data, (size_t)(f->len - 1U), &m, false);
+    printf("%d %d %u %d\n", r >= 0, (f->flags & DC_FRAME_FLAG_FD) != 0, m.unique_id.len,
+           (int)m.first_part_of_unique_id);
+    return 0;
+}
+""")
+        # The whole unique ID in one CAN FD request, as the frames that carry it.
+        self.assertEqual(out.split(), ['1', '1', '16', '1'])
+
+    def test_python_auto_reply_uses_request_format(self):
+        import dronecan as dc
+        from dronecan.node import Node
+        from sfwa_dronecan.vbus import VirtualBus, VirtualClock
+        for server_fd, request_fd in ((True, False), (False, True)):
+            clock = VirtualClock()
+            bus = VirtualBus(clock)
+            server = Node(bus.attach(), node_id=10, clock=clock, send_canfd=server_fd)
+            client = Node(bus.attach(), node_id=20, clock=clock)
+            got = []
+            client.request(dc.uavcan.protocol.GetNodeInfo.Request(), 10,
+                           lambda e: got.append(e.transfer.canfd if e is not None else None), canfd=request_fd)
+            bus.run(0.5, nodes=[server, client])
+            self.assertEqual(got, [request_fd], (server_fd, request_fd))
+
+    def test_bootloader_refuses_unknown_transfer_kind(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, {'uavcan.protocol.GetNodeInfo': 'both'}, profile='bootloader')
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+static int nsent;
+void dc_frame_send(const dc_frame_t* f) { (void)f; nsent++; }
+int main(void) {
+    static uint8_t buf[DC_TINY_BUFFER_SIZE];
+    dc_tiny_t t;
+    dc_tiny_init(&t, 20, buf, sizeof buf);
+    const uint8_t p[2] = {1, 2};
+    dc_tiny_send(&t, 3, UAVCAN_PROTOCOL_GETNODEINFO_REQUEST_ID, 0x1234, 30, 16, 0, p, 2);
+    dc_tiny_send(&t, 255, UAVCAN_PROTOCOL_GETNODEINFO_REQUEST_ID, 0x1234, 30, 16, 0, p, 2);
+    printf("%d\n", nsent);
+    dc_tiny_send(&t, DC_TRANSFER_RESPONSE, UAVCAN_PROTOCOL_GETNODEINFO_REQUEST_ID, 0x1234, 30, 16, 0, p, 2);
+    printf("%d\n", nsent);
+    return 0;
+}
+""")
+        self.assertEqual(out.split(), ['0', '1'])
+
+    def test_bootloader_buffer_fits_16_bits(self):
+        import re
+        from sfwa_dronecan.cgen import tiny_stored_bytes
+        tmp = tempfile.mkdtemp()
+        ns_dir = os.path.join(tmp, 'sfwaboot')
+        os.makedirs(ns_dir)
+        with open(os.path.join(ns_dir, '20050.Whole.uavcan'), 'w') as f:
+            f.write('uint8[65535] data\n')
+        with open(os.path.join(ns_dir, '20051.Most.uavcan'), 'w') as f:
+            f.write('uint8[65533] data\n')
+        # On CAN FD a 65535-byte part plus padding cannot be held: refused, not a wrapped capacity.
+        with self.assertRaises(ValueError):
+            generate(tempfile.mkdtemp(), {'sfwaboot.Whole': 'both'}, dirs=[ns_dir], profile='bootloader', frame='fd')
+        # The largest that fits gets a buffer its uint16_t capacity can describe, and big enough.
+        header = generate(tempfile.mkdtemp(), {'sfwaboot.Most': 'both'}, dirs=[ns_dir], profile='bootloader',
+                          frame='fd')
+        size = int(re.search(r'#define DC_TINY_BUFFER_SIZE (\d+)', header).group(1))
+        self.assertLessEqual(size, 0xFFFF)
+        self.assertGreaterEqual(size, tiny_stored_bytes(65533, True))
+        # Classic frames carry no padding: 65535 bytes fit.
+        header = generate(tempfile.mkdtemp(), {'sfwaboot.Whole': 'both'}, dirs=[ns_dir], profile='bootloader')
+        self.assertIn('#define DC_TINY_BUFFER_SIZE 65535\n', header)
+
+    def test_c_null_arena_needs_no_pointer_arithmetic(self):
+        import shutil
+        clang = shutil.which('clang')
+        if clang is None:
+            self.skipTest('needs clang (its pointer-overflow check traps without a runtime)')
+        tmp = tempfile.mkdtemp()
+        generate(tmp, {'uavcan.protocol.NodeStatus': 'both'}, frame='both')
+        src = os.path.join(tmp, 't.c')
+        with open(src, 'w') as f:
+            f.write(r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+int main(void) {
+    dc_node_t n; dc_node_config_t c;
+    memset(&c, 0, sizeof c);
+    printf("%u %d\n", (unsigned)dc_node_arena_size(&c), dc_node_init(&n, &c, NULL, 0));
+    return 0;
+}
+""")
+        exe = os.path.join(tmp, 't')
+        subprocess.check_call([clang] + WARN + ['-O1', '-fsanitize=pointer-overflow', '-fsanitize-trap=pointer-overflow',
+                                                '-I' + tmp, src, os.path.join(tmp, 'dronecan.c'), '-o', exe])
+        r = subprocess.run([exe], capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout.split()), (0, ['0', '0']))
+
+    def test_mcast_send_failure_resends(self):
+        import struct
+        import time
+        from dronecan.driver.common import CANFrame
+        sent, failures = [], [1]
+
+        def on_send(pkt):
+            if failures[0]:
+                failures[0] -= 1
+                raise OSError(101, 'Network is unreachable')
+            sent.append(struct.unpack('<HHHI', pkt[:10])[3] & 0x1FFFFFFF)
+
+        frames = [CANFrame(0x1001, bytearray(b'\x01\x80'), True), CANFrame(0x1002, bytearray(b'\x02\x40'), True)]
+        _, rx, finish = TenthReview._mcast_worker(self, [], ('10.0.0.1', 5000), on_send=on_send, frames=frames)
+        try:
+            deadline = time.time() + 10
+            while len(sent) < 2 and time.time() < deadline:
+                time.sleep(0.02)
+        finally:
+            finish()
+        self.assertEqual(sent, [0x1001, 0x1002])        # the failed frame, again and in order
+
+    def test_allocator_replaces_stale_mapping(self):
+        import types
+        import dronecan as dc
+        ns = types.SimpleNamespace
+
+        def info(uid):
+            return ns(hardware_version=ns(unique_id=ns(to_bytes=lambda: uid))) if uid is not None else None
+
+        node = ns(is_anonymous=False, node_id=127, _clock=lambda: 0.0, node_info=info(bytes([9] * 16)),
+                  add_handler=lambda *a, **k: ns(remove=lambda: None))
+        monitor = ns(add_update_handler=lambda h: ns(remove=lambda: None), find_all=lambda f: [],
+                     are_all_nodes_discovered=lambda: True)
+        srv = dc.app.dynamic_node_id.CentralizedServer(node, monitor)
+        ev = dc.app.node_monitor.NodeMonitor.UpdateEvent
+
+        def event(node_id, uid, kind=ev.EVENT_ID_INFO_UPDATE):
+            return ns(EVENT_ID_NEW=ev.EVENT_ID_NEW, EVENT_ID_INFO_UPDATE=ev.EVENT_ID_INFO_UPDATE,
+                      event_id=kind, entry=ns(node_id=node_id, info=info(uid)))
+
+        def allocate(uid):
+            sent = []
+            srv._query = uid
+            srv._allocate(ns(message=ns(node_id=0), node=ns(broadcast=sent.append)))
+            return sent[0].node_id
+
+        a, b, c = bytes(range(1, 17)), bytes(range(101, 117)), bytes(range(201, 217))
+        srv._allocation_table.set(a, 42)
+        srv._allocation_table.set(c, 43)
+        srv._handle_monitor_event(event(42, b))                       # node b found on a's old ID
+        srv._handle_monitor_event(event(43, None, ev.EVENT_ID_NEW))    # 43 back, not identified yet
+        try:
+            self.assertNotIn(allocate(a), (42, 43))
+            self.assertEqual(allocate(c), 43)                         # may be c itself: kept
+        finally:
+            srv.close()
 
 
 if __name__ == '__main__':
