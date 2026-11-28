@@ -147,8 +147,9 @@ void dc_tiny_send(const dc_tiny_t* t, uint8_t transfer, uint16_t dtid, uint16_t 
             id |= ((uint32_t)(dc_crc16(0xFFFFU, payload, length) & 0x3FFFU) << 10) | ((uint32_t)(dtid & 3U) << 8);
         }
     } else {
-        id |= ((uint32_t)(dtid & 0xFFU) << 16) | (transfer == DC_TRANSFER_REQUEST ? 0x8000U : 0U) |
-              ((uint32_t)(dst & 0x7FU) << 8) | 0x80U;
+        if (dtid > 0xFFU || dst == 0U || dst > 127U) return;     /* not a service endpoint (4.1) */
+        id |= ((uint32_t)dtid << 16) | (transfer == DC_TRANSFER_REQUEST ? 0x8000U : 0U) |
+              ((uint32_t)dst << 8) | 0x80U;
     }
     f.id = id;
     tid &= 0x1FU;

@@ -302,6 +302,10 @@ class MAVCAN(AbstractDriver):
                 else:
                     frame = self.rx_queue.get(timeout=max(timeout, 0.001))
             except queue.Empty:
+                if self.proc is not None and not self.proc.is_alive():
+                    # The I/O process has exited (it could not open the link, say): report it
+                    # instead of waiting for frames that cannot come.
+                    raise DriverError('mavcan: the I/O process has exited (exit code %s)' % self.proc.exitcode)
                 if timeout is None:
                     continue
                 return None

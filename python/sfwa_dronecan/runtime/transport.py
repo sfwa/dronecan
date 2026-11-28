@@ -7,9 +7,13 @@ are taken with pop().
 """
 import collections
 import ctypes
+import logging
+import operator
 import threading
 
 from . import native
+
+logger = logging.getLogger(__name__)
 
 MESSAGE, REQUEST, RESPONSE = 2, 1, 0       # DC_TRANSFER_*
 IFACE_ALL = 0xFF
@@ -113,9 +117,21 @@ class Transport:
     def _on_accept(self, _user, transfer, data_type_id, source):
         try:
             seed = self._accept_py(transfer, data_type_id, source)
+            if seed is None:
+                return -1
+            if isinstance(seed, bool):
+                raise TypeError('a CRC seed, not a bool')
+            seed = operator.index(seed)
         except Exception:
+            logger.warning('accept callback failed for data type %d', data_type_id, exc_info=True)
             return -1
-        return -1 if seed is None else int(seed)
+        if not 0 <= seed <= 0xFFFF:
+            # Not narrowed to another 16-bit seed (whose transfers would then fail their CRC):
+            # the transfer is declined and the bad value reported.
+            logger.warning('accept callback returned CRC seed %r for data type %d: not 0..65535; declined',
+                           seed, data_type_id)
+            return -1
+        return seed
 
     def _on_deliver(self, _user, payload, length, dtid, transfer, source, dest, tid, prio, iface, canfd, ts):
         self._delivered.append(ReceivedTransfer(ctypes.string_at(payload, length), dtid, transfer, source, dest, tid,
@@ -130,11 +146,11 @@ class Transport:
     def rx(self, can_id, data, now_us, iface=0, fd=False):
         """Feed one frame.  Returns (result code, list of completed transfers)."""
         data = bytes(data)
+        _check('CAN ID', can_id, 0, 0x1FFFFFFF)         # 29 bits: not masked into another identifier
         _check('interface', iface, 0, 7)
         now_us = _time(now_us)
         with self._lock:
-            r = self._lib.dcpy_rx(self._live(), can_id & 0x1FFFFFFF, data, len(data), iface, 1 if fd else 0,
-                                  now_us)
+            r = self._lib.dcpy_rx(self._live(), can_id, data, len(data), iface, 1 if fd else 0, now_us)
             out, self._delivered = self._delivered, []
         return r, out
 

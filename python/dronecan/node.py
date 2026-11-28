@@ -78,6 +78,10 @@ class Scheduler(object):
         Note that the scheduler features zero phase drift.
         :returns: EventHandle object. Call .remove() on it to cancel the event.
         """
+        if not period_seconds > 0:
+            # A zero or negative period would re-register the event as already due, and the
+            # scheduler would run it forever without returning.
+            raise ValueError('periodic() needs a positive period, got %r' % (period_seconds,))
         priority = 0
 
         def caller(scheduled_deadline):
@@ -181,7 +185,9 @@ class HandlerDispatcher(object):
         self._handlers = list(filter(lambda x: x[0] != dronecan_type, self._handlers))
 
     def call_handlers(self, transfer):
-        for dronecan_type, wrapper, _ in self._handlers:
+        # A snapshot: a handler may remove itself (or add one) while the transfer is dispatched,
+        # and that must not make the next handler miss it.
+        for dronecan_type, wrapper, _ in list(self._handlers):
             if dronecan_type is None or dronecan_type == get_dronecan_data_type(transfer.payload):
                 try:
                     wrapper(transfer)
@@ -256,8 +262,11 @@ class Node(Scheduler):
         self._node_id = node_id
         self._send_canfd = send_canfd
 
+        # Receive buffer: the longest payload the transport takes, so any loaded type (vendor types
+        # loaded later too) is delivered, not refused as too long. It is one delivery buffer;
+        # reassembly is in shared blocks, so the size costs only that buffer.
         self._transport = ctransport.Transport(self._accept_transfer, node_id=node_id or 0, fd=send_canfd,
-                                               promiscuous=True)
+                                               buffer_size=ctransport.MAX_BUFFER_SIZE, promiscuous=True)
         self._last_tick = 0
         self._outstanding_requests = {}
         self._outstanding_request_callbacks = {}
@@ -322,7 +331,7 @@ class Node(Scheduler):
         return int((ts_monotonic if ts_monotonic is not None else self._clock()) * 1e6)
 
     def _recv_frame(self, raw_frame):
-        if not raw_frame.extended:
+        if not raw_frame.extended or not 0 <= raw_frame.id <= 0x1FFFFFFF:
             return
         ts_mono = getattr(raw_frame, 'ts_monotonic', None)
         _, completed = self._transport.rx(raw_frame.id, bytes(raw_frame.data), self._now_us(ts_mono),

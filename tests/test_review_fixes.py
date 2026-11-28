@@ -30,6 +30,17 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Thirteenth review:
+- Python nodes receive any payload the transport takes (vendor types over 8 KB); the runtime
+  transport refuses CAN IDs past 29 bits and accept callbacks' seeds outside 16 bits; a
+  vendor-only load_dsdl keeps the standard namespaces; the multicast and MAVLink drivers report a
+  dead I/O process; assigned compound fields are deep copies (types are shared, not copied);
+- the bootloader refuses service type IDs over 255 and destinations outside 1..127;
+- periodic() needs a positive period; reserved log levels are logged; the allocator's range must
+  lie in 1..125; a chosen anonymous discriminator is kept; multicast frames longer than their
+  format are dropped; log headers with unknown flags are refused; a handler removing itself does
+  not hide the next one.
+
 Twelfth review:
 - one-format builds encode the built-in services for the format they send; the bootloader
   transport sends only messages, requests and responses, and refuses (at generation) accepted
@@ -2677,6 +2688,262 @@ int main(void) {
             self.assertEqual(allocate(c), 43)                         # may be c itself: kept
         finally:
             srv.close()
+
+
+class ThirteenthReview(unittest.TestCase):
+    VENDOR = 'uint8[10000] data\n'
+
+    def _vendor_dir(self):
+        ns_dir = os.path.join(tempfile.mkdtemp(), 'sfwavendor')
+        os.makedirs(ns_dir)
+        with open(os.path.join(ns_dir, '20120.Big.uavcan'), 'w') as f:
+            f.write(self.VENDOR)
+        return ns_dir
+
+    def _python(self, script, *args):
+        env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, 'python'))
+        r = subprocess.run([sys.executable, '-c', script] + list(args), env=env, capture_output=True, text=True,
+                           timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.split()
+
+    def test_python_node_receives_long_vendor_types(self):
+        out = self._python("""
+import sys
+import dronecan
+from dronecan.node import Node
+from sfwa_dronecan.vbus import VirtualBus, VirtualClock
+dronecan.load_dsdl(sys.argv[1])
+Big = dronecan.thirdparty.sfwavendor.Big
+clock = VirtualClock()
+bus = VirtualBus(clock)
+a, b = Node(bus.attach(), node_id=10, clock=clock), Node(bus.attach(), node_id=20, clock=clock)
+got = []
+b.add_handler(Big, lambda e: got.append(len(e.message.data)))
+a.broadcast(Big(data=[i & 0xFF for i in range(10000)]), canfd=True)
+bus.run(1.0, nodes=[a, b])
+print(got)
+""", self._vendor_dir())
+        self.assertEqual(out, ['[10000]'])
+
+    def test_runtime_rx_refuses_out_of_range_ids(self):
+        from sfwa_dronecan.runtime.transport import Transport, TransportError
+        t = Transport(lambda *a: 0x1234, node_id=1)
+        try:
+            for bad in (-1, 1 << 29, (1 << 29) | 0x0155A0A):
+                with self.assertRaises(TransportError, msg=bad):
+                    t.rx(bad, b'\x01\xc0', 1000)
+            self.assertEqual(t.rx(0x0155A0A, b'\x01\xc0', 1000)[0], 1)      # a valid ID is still taken
+        finally:
+            t.close()
+
+    def test_vendor_only_load_keeps_standard_namespaces(self):
+        out = self._python("""
+import sys
+import dronecan
+dronecan.load_dsdl(sys.argv[1], exclude_dist=True)
+print(dronecan.uavcan.protocol.NodeStatus().health, dronecan.uavcan.Timestamp().usec,
+      'equipment' in dronecan.uavcan.__dict__, dronecan.thirdparty.sfwavendor.Big.full_name,
+      dronecan.thirdparty.dronecan is not None and 'protocol' in dronecan.thirdparty.dronecan.__dict__,
+      'protocol' in dronecan.dronecan.__dict__)
+""", self._vendor_dir())
+        self.assertEqual(out, ['0', '0', 'True', 'sfwavendor.Big', 'True', 'True'])
+
+    def _dead_receive(self, driver):
+        import importlib
+        import queue
+        import threading
+        import types
+        from dronecan.driver.common import DriverError
+        mod = importlib.import_module('dronecan.driver.' + driver)
+        d = object.__new__(getattr(mod, {'mcast': 'mcast', 'mavcan': 'MAVCAN'}[driver]))
+        d.rx_queue = queue.Queue()
+        d.proc = types.SimpleNamespace(is_alive=lambda: False, exitcode=1, join=lambda: None)
+        result = []
+
+        def run():
+            try:
+                d.receive(None)
+                result.append('returned')
+            except DriverError as ex:
+                result.append(type(ex).__name__)
+        worker = threading.Thread(target=run, daemon=True)
+        worker.start()
+        worker.join(4)
+        return result
+
+    def test_driver_receive_reports_dead_worker(self):
+        import sys as _sys
+        import types
+        fake = types.ModuleType('pymavlink')               # the MAVLink driver imports it at load
+        fake.mavutil = types.ModuleType('pymavlink.mavutil')
+        saved = {k: _sys.modules.get(k) for k in ('pymavlink', 'pymavlink.mavutil')}
+        if saved['pymavlink'] is None:
+            _sys.modules['pymavlink'], _sys.modules['pymavlink.mavutil'] = fake, fake.mavutil
+        try:
+            for driver in ('mcast', 'mavcan'):
+                self.assertEqual(self._dead_receive(driver), ['DriverError'], driver)
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    _sys.modules.pop(k, None)
+
+    def test_compound_field_assignment_is_a_copy(self):
+        import dronecan as dc
+        status = dc.uavcan.protocol.NodeStatus(uptime_sec=5)
+        info = dc.uavcan.protocol.GetNodeInfo.Response()
+        info.status = status
+        status.uptime_sec = 9
+        self.assertEqual(info.status.uptime_sec, 5)
+        version = dc.uavcan.protocol.SoftwareVersion(major=1)
+        hw = dc.uavcan.protocol.HardwareVersion(major=2)
+        info.software_version = version
+        info.hardware_version = hw
+        hw.unique_id[0] = 7                      # a nested array of the assigned value
+        self.assertEqual(info.hardware_version.unique_id[0], 0)
+        # The copy keeps the type itself (handlers and introspection compare types).
+        self.assertIs(dc.get_dronecan_data_type(info.status), dc.get_dronecan_data_type(status))
+
+    def test_bootloader_refuses_bad_service_endpoints(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, {'uavcan.protocol.GetNodeInfo': 'both'}, profile='bootloader')
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+static int nsent; static uint32_t last;
+void dc_frame_send(const dc_frame_t* f) { nsent++; last = f->id; }
+int main(void) {
+    static uint8_t buf[DC_TINY_BUFFER_SIZE];
+    dc_tiny_t t;
+    dc_tiny_init(&t, 20, buf, sizeof buf);
+    const uint8_t p[2] = {1, 2};
+    dc_tiny_send(&t, DC_TRANSFER_REQUEST, 256, 0x1234, 30, 16, 0, p, 2);
+    dc_tiny_send(&t, DC_TRANSFER_REQUEST, 1, 0x1234, 128, 16, 0, p, 2);
+    dc_tiny_send(&t, DC_TRANSFER_RESPONSE, 1, 0x1234, 0, 16, 0, p, 2);
+    printf("%d\n", nsent);
+    dc_tiny_send(&t, DC_TRANSFER_REQUEST, 255, 0x1234, 127, 16, 0, p, 2);
+    printf("%d %08X\n", nsent, (unsigned)last);
+    return 0;
+}
+""")
+        self.assertEqual(out.split(), ['0', '1', '%08X' % ((16 << 24) | (255 << 16) | 0x8000 | (127 << 8) | 0x80 | 20)])
+
+    def test_periodic_needs_positive_period(self):
+        from dronecan.node import Node
+        from sfwa_dronecan.vbus import VirtualBus, VirtualClock
+        clock = VirtualClock()
+        node = Node(VirtualBus(clock).attach(), node_id=10, clock=clock)
+        for bad in (0, -1, 0.0):
+            with self.assertRaises(ValueError, msg=bad):
+                node.periodic(bad, lambda: None)
+        node.periodic(0.5, lambda: None).remove()
+
+    def test_log_monitor_reserved_levels(self):
+        import types
+        import dronecan as dc
+        ns = types.SimpleNamespace
+        mon = dc.app.log_message_monitor.LogMessageMonitor(ns(add_handler=lambda *a: ns(remove=lambda: None)))
+        for level, want, text in ((5, 'ERROR', b'hot'), (2, 'WARNING', b'\xffhot')):   # also not UTF-8
+            with self.assertLogs('dronecan.app.log_message_monitor', 'DEBUG') as logs:
+                mon._on_message(ns(transfer=ns(source_node_id=3),
+                                   message=ns(level=ns(value=level), source=b'esc', text=text)))
+            self.assertEqual([r.levelname for r in logs.records], [want], level)
+            self.assertIn('hot', logs.output[0])
+
+    def test_allocator_range_must_be_valid(self):
+        import types
+        import dronecan as dc
+        ns = types.SimpleNamespace
+        node = ns(is_anonymous=False, node_id=127, _clock=lambda: 0.0,
+                  node_info=ns(hardware_version=ns(unique_id=ns(to_bytes=lambda: bytes([9] * 16)))),
+                  add_handler=lambda *a, **k: ns(remove=lambda: None))
+        monitor = ns(add_update_handler=lambda h: ns(remove=lambda: None), find_all=lambda f: [],
+                     are_all_nodes_discovered=lambda: True)
+        for bad in ((100, 200), (10, 5), (0, 5), (1, 126)):
+            with self.assertRaises(ValueError, msg=bad):
+                dc.app.dynamic_node_id.CentralizedServer(node, monitor, dynamic_node_id_range=bad)
+        dc.app.dynamic_node_id.CentralizedServer(node, monitor, dynamic_node_id_range=(1, 125)).close()
+
+    def test_runtime_accept_refuses_bad_seeds(self):
+        from sfwa_dronecan.runtime.transport import Transport
+        for seed in (65536, -1, 1.5, True):
+            t = Transport(lambda *a, s=seed: s, node_id=1)
+            try:
+                with self.assertLogs('sfwa_dronecan.runtime.transport', 'WARNING'):
+                    r, got = t.rx(0x0155A0A, b'\x01\xc0', 1000)
+                self.assertEqual(got, [], seed)                  # declined, not narrowed to another seed
+            finally:
+                t.close()
+
+    def test_anonymous_discriminator_kept(self):
+        import dronecan as dc
+        from dronecan import transport
+        m = dc.uavcan.protocol.dynamic_node_id.Allocation(first_part_of_unique_id=True, unique_id=[1, 2, 3])
+        t = transport.Transfer(payload=m, source_node_id=0, discriminator=0x1234)
+        frames = t.to_frames()
+        self.assertEqual(len(frames), 1)
+        self.assertEqual(frames[0].message_id, t.message_id)
+        self.assertEqual((frames[0].message_id >> 10) & 0x3FFF, 0x1234)
+        t.discriminator = 0x4000
+        with self.assertRaises(transport.TransferError):
+            t.to_frames()
+
+    def test_mcast_refuses_lengths_beyond_the_format(self):
+        import importlib
+        import struct
+        import time
+        m = importlib.import_module('dronecan.driver.mcast')
+
+        def packet(can_id, data, fd):
+            body = struct.pack('<HI', m.MCAST_FLAG_CANFD if fd else 0, can_id | (1 << 31)) + data
+            return struct.pack('<HH', m.MCAST_MAGIC, m.common.crc16_from_bytes(body)) + body, ('10.0.0.2', 5000)
+
+        packets = [packet(1, bytes(9), False),          # classic with 9 bytes: dropped
+                   packet(2, bytes(8), False),
+                   packet(3, bytes(65), True),          # CAN FD with 65 bytes: dropped
+                   packet(4, bytes(64), True)]
+        _, rx, finish = TenthReview._mcast_worker(self, packets, ('10.0.0.1', 5000))
+        try:
+            got = [(f.id, len(f.data), f.canfd) for f in (rx.get(timeout=10) for _ in range(2))]
+            time.sleep(0.1)
+            self.assertTrue(rx.empty())
+        finally:
+            finish()
+        self.assertEqual(got, [(2, 8, False), (4, 64, True)])
+
+    def test_log_refuses_unknown_header_flags(self):
+        import importlib
+        from dronecan.driver.common import DriverError
+        filedrv = importlib.import_module('dronecan.driver.file')
+        path = os.path.join(tempfile.mkdtemp(), 'flags.bin')
+        _log(path, [(1.0, 0x1001550A, True, b'\x01', False)])
+        with open(path, 'rb') as f:
+            record = bytearray(f.read())
+        record[14] |= 0x02                                   # a flag bit no writer sets
+        with open(path, 'wb') as f:
+            f.write(bytes(record))
+        with self.assertRaises(DriverError):
+            filedrv.file(path, readonly=True)
+
+    def test_handler_removing_itself_does_not_hide_the_next(self):
+        import dronecan as dc
+        from dronecan.node import Node
+        from sfwa_dronecan.vbus import VirtualBus, VirtualClock
+        clock = VirtualClock()
+        bus = VirtualBus(clock)
+        a, b = Node(bus.attach(), node_id=10, clock=clock), Node(bus.attach(), node_id=20, clock=clock)
+        calls = []
+        handles = []
+
+        def once(e):
+            calls.append('once')
+            handles[0].remove()
+        handles.append(b.add_handler(dc.uavcan.protocol.debug.KeyValue, once))
+        b.add_handler(dc.uavcan.protocol.debug.KeyValue, lambda e: calls.append('next'))
+        a.broadcast(dc.uavcan.protocol.debug.KeyValue(key='k', value=1))
+        bus.run(0.2, nodes=[a, b])
+        self.assertEqual(calls, ['once', 'next'])
 
 
 if __name__ == '__main__':

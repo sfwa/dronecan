@@ -95,6 +95,14 @@ class CentralizedServer(object):
         if node.is_anonymous:
             raise UAVCANException('Dynamic node ID server cannot be launched on an anonymous node')
 
+        self._dynamic_node_id_range = dynamic_node_id_range or CentralizedServer.DEFAULT_NODE_ID_RANGE
+        low, high = self._dynamic_node_id_range
+        if not (isinstance(low, int) and isinstance(high, int) and 1 <= low <= high <= 125):
+            # sfwa-dronecan: the response's node_id is 7 bits and 126, 127 are reserved for
+            # maintenance tools, so a range outside 1..125 would record one ID and send another.
+            raise ValueError('dynamic node ID range %r must be ordered and within 1..125'
+                             % (self._dynamic_node_id_range,))
+
         self._node_monitor = node_monitor
 
         self._allocation_table = CentralizedServer.AllocationTable(database_storage or self.DATABASE_STORAGE_MEMORY)
@@ -102,7 +110,6 @@ class CentralizedServer(object):
         self._query_timestamp = 0
         self._node_monitor_event_handle = node_monitor.add_update_handler(self._handle_monitor_event)
 
-        self._dynamic_node_id_range = dynamic_node_id_range or CentralizedServer.DEFAULT_NODE_ID_RANGE
         self._handle = node.add_handler(uavcan.protocol.dynamic_node_id.Allocation,  # @UndefinedVariable
                                         self._on_allocation_message)
 

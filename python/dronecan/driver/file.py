@@ -83,7 +83,8 @@ class file(AbstractDriver):
         # message ID would pass it: refuse a header that no frame could have produced.
         is_extended = (msgid & (1<<31)) != 0
         is_canfd = flags & FILE_FLAG_CANFD != 0
-        if msgid & 0x60000000 or (not is_extended and msgid > 0x7FF) or length > (64 if is_canfd else 8):
+        if flags & ~FILE_FLAG_CANFD or msgid & 0x60000000 or (not is_extended and msgid > 0x7FF) or \
+                length > (64 if is_canfd else 8):
             raise DriverError("invalid frame header")
         # read data
         data = self.file.read(length)

@@ -36,6 +36,14 @@ class Type:
     def __str__(self):
         return self.get_normalized_definition()
 
+    # A parsed type is a shared definition: copying a value (copy.deepcopy of a message, say)
+    # keeps referring to the same type object rather than duplicating it.
+    def __copy__(self):
+        return self
+
+    def __deepcopy__(self, memo):
+        return self
+
     def get_data_type_signature(self):
         return None
 

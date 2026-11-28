@@ -326,7 +326,8 @@ void dc_tiny_init(dc_tiny_t* t, uint8_t node_id, uint8_t* buffer, uint16_t capac
 bool dc_tiny_receive(dc_tiny_t* t, const dc_frame_t* frame, uint32_t now_ms, dc_transfer_t* out);
 /* Send a transfer as frames through dc_frame_send.  Anonymous when the node ID is 0, and then
  * only single-frame messages with data type ID 0..3 are sent (4.1); anything else is dropped, as is
- * a transfer kind other than DC_TRANSFER_MESSAGE, _REQUEST or _RESPONSE. */
+ * a transfer kind other than DC_TRANSFER_MESSAGE, _REQUEST or _RESPONSE, and a service with a data
+ * type ID above 255 or a destination outside 1..127. */
 void dc_tiny_send(const dc_tiny_t* t, uint8_t transfer, uint16_t data_type_id, uint16_t crc_seed,
                   uint8_t destination, uint8_t priority, uint8_t transfer_id,
                   const uint8_t* payload, uint16_t length);

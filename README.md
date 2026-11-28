@@ -197,7 +197,18 @@ What changes against pydronecan:
 - Automatic service handlers reply in the request's frame format (CAN FD or classic), not the
   node's default.
 - The allocator records a different node found on an ID it allocated (one configured
-  statically, say), so the node it was allocated to is given a free ID when it next asks.
+  statically, say), so the node it was allocated to is given a free ID when it next asks. Its
+  `dynamic_node_id_range` must be ordered and within 1..125 (ValueError otherwise).
+- Nodes receive payloads up to 65,472 bytes (CAN FD padding takes the rest), so vendor types
+  loaded later are delivered too. `load_dsdl(..., exclude_dist=True)` adds to the exported
+  namespaces instead of replacing them.
+- A compound value assigned to a field is deep-copied (pydronecan's shallow copy shared nested
+  values); DSDL type objects are never copied. An anonymous `Transfer`'s chosen discriminator is
+  kept in its frames. `periodic()` refuses a period that is not positive. Log levels 4..7 are
+  logged as errors instead of raising.
+- The multicast and MAVLink drivers raise DriverError from `receive()` once their I/O process
+  has exited, drop multicast frames longer than their format allows, and the log reader refuses
+  headers with unknown flags.
 
 Checks:
 

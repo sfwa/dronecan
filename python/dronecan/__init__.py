@@ -67,6 +67,20 @@ class Namespace(object):
     def _namespaces(self):
         return set(self.__namespaces)
 
+    def _merge(self, other):
+        """Add another namespace's types and namespaces, keeping those already here (sfwa-dronecan:
+        a later load, of vendor types only say, adds to the exported namespaces)."""
+        for name in other._namespaces():
+            mine = self.__dict__.get(name)
+            if isinstance(mine, Namespace):
+                mine._merge(other.__dict__[name])
+            else:
+                self.__dict__[name] = other.__dict__[name]
+                self.__namespaces.add(name)
+        for name, value in other.__dict__.items():
+            if not name.startswith('_') and name not in other._namespaces():
+                self.__dict__[name] = value
+
 
 MODULE = Module()
 DATATYPES = {}
@@ -146,20 +160,20 @@ def load_dsdl(*paths, **args):
 
     transport.set_shared_types(list(TYPENAMES.values()))
 
+    # Each load adds to what earlier loads exported: a vendor-only load (exclude_dist) keeps the
+    # standard namespaces. Types declared directly in a root namespace (uavcan.Timestamp, say)
+    # are exported as well.
     for n in DEFAULT_NAMESPACES:
-        namespace = root_namespace._path(n)
-        MODULE.__dict__[n] = Namespace()
-        for top_namespace in namespace._namespaces():
-            MODULE.__dict__[n].__dict__[str(top_namespace)] = namespace.__dict__[top_namespace]
-        # Types declared directly in the root namespace (uavcan.Timestamp, say) as well.
-        for name, value in namespace.__dict__.items():
-            if not name.startswith('_') and name not in namespace._namespaces():
-                MODULE.__dict__[n].__dict__[name] = value
+        if not isinstance(MODULE.__dict__.get(n), Namespace):
+            MODULE.__dict__[n] = Namespace()
+        if n in root_namespace._namespaces():
+            MODULE.__dict__[n]._merge(root_namespace.__dict__[n])
 
-    MODULE.__dict__["thirdparty"] = Namespace()
+    if not isinstance(MODULE.__dict__.get("thirdparty"), Namespace):
+        MODULE.__dict__["thirdparty"] = Namespace()
     for ext_namespace in root_namespace._namespaces():
         if str(ext_namespace) != "uavcan":
-            MODULE.thirdparty.__dict__[str(ext_namespace)] = root_namespace.__dict__[ext_namespace]
+            MODULE.thirdparty._path(str(ext_namespace))._merge(root_namespace.__dict__[ext_namespace])
 
 
 __all__ = ["dsdl", "transport", "load_dsdl", "DATATYPES", "TYPENAMES"]

@@ -723,7 +723,9 @@ class CompoundValue(BaseValue):
                 if attr_type.full_name != get_dronecan_data_type(value).full_name:
                     raise AttributeError('Incompatible type of the value, expected %r, got %r' %
                                          (attr_type.full_name, get_dronecan_data_type(value).full_name))
-                self._fields[attr] = copy.copy(value)
+                # A deep copy, as array elements get: later changes to the caller's object (or
+                # to its nested values) must not change this message.
+                self._fields[attr] = copy.deepcopy(value)
 
             elif isinstance(attr_type, dsdl.ArrayType):
                 try:
@@ -1000,6 +1002,14 @@ class Transfer(object):
         out = []
         for f in frames:
             out.append(Frame(message_id=f.id, data=f.data, canfd=self.canfd or f.fd))
+        if kind == _ctransport.MESSAGE and not self.source_node_id and self.discriminator is not None:
+            # The C transport derives an anonymous transfer's discriminator from the payload CRC
+            # (as Transfer does by default); one the caller chose is kept. Anonymous transfers
+            # are single-frame.
+            if not 0 <= self.discriminator <= 0x3FFF:
+                raise TransferError('Discriminator %r out of range 0..16383' % (self.discriminator,))
+            for f in out:
+                f.message_id = (f.message_id & ~(0x3FFF << 10)) | (self.discriminator << 10)
         return out
 
     def from_frames(self, frames):

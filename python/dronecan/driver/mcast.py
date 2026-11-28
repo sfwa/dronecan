@@ -233,6 +233,8 @@ def io_process(url, tx_queue, rx_queue, exit_queue, parent_pid):
 
         is_extended = (message_id & (1<<31)) != 0
         is_canfd = flags & MCAST_FLAG_CANFD != 0
+        if len(data) - 10 > (64 if is_canfd else 8):
+            continue        # more data than the frame format carries: not a frame of that format
         canid = message_id & 0x1FFFFFFF
         frame = CANFrame(canid, data[10:], is_extended, canfd=is_canfd)
         overflow.put(rx_queue, frame)      # a full queue drops the frame; the process keeps running
@@ -275,6 +277,10 @@ class mcast(AbstractDriver):
                 else:
                     frame = self.rx_queue.get(timeout=max(timeout, 0.001))
             except queue.Empty:
+                if self.proc is not None and not self.proc.is_alive():
+                    # The I/O process has exited (it could not open the link, say): report it
+                    # instead of waiting for frames that cannot come.
+                    raise DriverError('mcast: the I/O process has exited (exit code %s)' % self.proc.exitcode)
                 if timeout is None:
                     continue
                 return None
