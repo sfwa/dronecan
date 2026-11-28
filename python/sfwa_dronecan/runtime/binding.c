@@ -130,7 +130,7 @@ DCPY_API dcpy_node_t* dcpy_node_new(uint8_t node_id, int fd, uint8_t interfaces,
     c.dynamic_buffer_size = buffer_size;
     c.promiscuous = promiscuous != 0;
     const size_t size = dc_node_arena_size(&c);
-    p->arena = calloc(1, size + 8U);
+    p->arena = size < SIZE_MAX - 8U ? calloc(1, size + 8U) : NULL;
     if (p->arena == NULL) {
         free(p);
         return NULL;

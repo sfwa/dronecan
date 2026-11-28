@@ -406,7 +406,7 @@ typedef struct {
     uint16_t subscription_count;
     uint8_t node_id;                 /* 0: anonymous */
     uint8_t interfaces;              /* redundant interfaces, 1..DC_MAX_IFACES; 0 means 1 */
-    bool fd;                         /* send CAN FD frames (TAO off) */
+    bool fd;                         /* send CAN FD frames (TAO off); a one-format build sends its format */
     uint16_t tx_capacity;            /* frames in the transmit queue */
     uint8_t tid_slots;               /* outgoing transfer IDs kept by dc_publish/dc_request */
     uint8_t pending_requests;        /* outstanding dc_request calls */
@@ -469,7 +469,8 @@ struct dc_node {
     dc_node_stats_t stats;
 };
 
-/* Arena bytes the configuration needs (8-byte aligned arena). */
+/* Arena bytes the configuration needs (8-byte aligned arena); SIZE_MAX when it cannot fit the
+ * address space, which dc_node_init refuses with DC_ERR_ARENA. */
 size_t dc_node_arena_size(const dc_node_config_t* config);
 int dc_node_init(dc_node_t* node, const dc_node_config_t* config, void* arena, size_t arena_size);
 void dc_node_set_id(dc_node_t* node, uint8_t node_id);
@@ -492,7 +493,7 @@ typedef struct {
     uint8_t destination;             /* services */
     uint8_t priority;                /* 0 (highest) to 31 */
     uint8_t transfer_id;
-    bool fd;                         /* CAN FD frames */
+    bool fd;                         /* CAN FD frames; DC_ERR_ARGUMENT for a format the build leaves out */
     uint8_t iface_mask;              /* 0: every interface; DC_ERR_ARGUMENT if it names none */
     uint64_t deadline_us;            /* 0: now + DC_TX_TIMEOUT_US */
     const uint8_t* payload;

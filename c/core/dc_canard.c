@@ -289,7 +289,7 @@ int16_t canardHandleRxFrame(CanardInstance* ins, const CanardCANFrame* frame, ui
     dc_frame_t f;
     f.id = frame->id & CANARD_CAN_EXT_ID_MASK;
     f.len = frame->data_len;
-    f.iface = frame->iface_id;
+    f.iface = CANARD_MULTI_IFACE ? frame->iface_id : 0U;   /* one interface: every frame is on it */
     f.flags = 0;
 #if CANARD_ENABLE_CANFD
     if (frame->canfd) f.flags = DC_FRAME_FLAG_FD;

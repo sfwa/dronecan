@@ -72,7 +72,9 @@ class file(AbstractDriver):
         # read header
         header = self.file.read(20)
         if len(header) < 20:
-            return None, None
+            # Bytes left but not a whole header: an incomplete capture, reported like a short
+            # payload rather than read as the end of the log.
+            raise DriverError("truncated header (%d of 20 bytes)" % len(header))
         magic, timestamp, crc, length, flags, msgid = struct.unpack('<HQHHHL', header)
         timestamp = timestamp/1e6
         if magic != FILE_MAGIC:

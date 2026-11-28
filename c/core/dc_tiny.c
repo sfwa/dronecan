@@ -153,7 +153,7 @@ void dc_tiny_send(const dc_tiny_t* t, uint8_t transfer, uint16_t dtid, uint16_t 
     tid &= 0x1FU;
     if (length <= cap) {
         uint8_t n = (uint8_t)length;
-        dc_copy(f.data, payload, n);
+        if (n != 0U) dc_copy(f.data, payload, n);      /* an empty transfer may pass payload == NULL */
 #if DC_FRAME_FD
         const uint8_t padded = (uint8_t)(fd_round((uint8_t)(n + 1U)) - 1U);
         dc_zero(&f.data[n], (size_t)(padded - n));

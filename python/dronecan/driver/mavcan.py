@@ -198,25 +198,25 @@ def io_process(url, bus, target_system, baudrate, tx_queue, rx_queue, exit_queue
             mlen = len(message)
             if mlen < frame.MAX_DATA_LENGTH:
                 message += bytearray([0]*(frame.MAX_DATA_LENGTH-mlen))
-            try:
-                if frame.canfd:
-                    conn.mav.canfd_frame_send(
-                        target_system,
-                        target_component,
-                        bus,
-                        mlen,
-                        message_id,
-                        message)
-                else:
-                    conn.mav.can_frame_send(
-                        target_system,
-                        target_component,
-                        bus,
-                        mlen,
-                        message_id,
-                        message)
-            except Exception as ex:
-                print(ex)
+            # A failed send (the serial port or socket went away) reconnects as a failed receive
+            # does and sends the frame again, rather than dropping it unnoticed and carrying on
+            # with a dead connection.
+            for attempt in (1, 2):
+                try:
+                    send = conn.mav.canfd_frame_send if frame.canfd else conn.mav.can_frame_send
+                    send(target_system, target_component, bus, mlen, message_id, message)
+                    break
+                except Exception as ex:
+                    if attempt == 2:
+                        logger.warning('mavcan: frame %08X not sent after reconnecting: %s', frame.id, ex)
+                        break
+                    logger.warning('mavcan: send failed (%s); reconnecting', ex)
+                    reconnect()
+                    if exit_proc:
+                        break
+            if exit_proc:                      # asked to quit while reconnecting
+                conn.close()
+                return
             if time.time() - last_enable > 1:
                 enable_can_forward()
 

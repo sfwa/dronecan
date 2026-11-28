@@ -30,6 +30,15 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Eleventh review:
+- C sends refuse a frame format the build leaves out and unknown transfer kinds; dc_publish sends
+  in a one-format build's format; a failed send gives its transfer ID slot back; a subscription
+  count without a table and frames from interfaces the node lacks are refused (the one-interface
+  libcanard shim still takes any iface_id, as libcanard does); the arena size
+  does not wrap on 32-bit targets; the bootloader sends an empty transfer without a payload;
+- Python transport times may not be negative; a failed MAVCAN send reconnects and resends; a log
+  ending in part of a header is reported.
+
 Tenth review:
 - the bootloader transport refuses anonymous service frames; dsdlc gather buffers near 16 bits
   keep their capacity;
@@ -1828,7 +1837,11 @@ static bool accept(dc_node_t* n, uint8_t tr, uint16_t dtid, uint8_t src, uint16_
 static int take(dc_node_t* n, dc_frame_t* out) {
     int k = 0;
     const dc_frame_t* f;
-    while (k < 4 && (f = dc_tx_peek(n, 0, 0)) != NULL) { out[k++] = *f; dc_tx_pop(n, 0); }
+    while (k < 4 && (f = dc_tx_peek(n, 0, 0)) != NULL) {
+        out[k] = *f;
+        out[k++].iface = 0;     /* received on interface 0 (iface holds a mask on transmit) */
+        dc_tx_pop(n, 0);
+    }
     return k;
 }
 static void sender(dc_node_t* n, uint8_t* arena, size_t size, uint8_t id) {
@@ -2208,6 +2221,266 @@ for name, cls in (('mcast', 'mcast'), ('mavcan', 'MAVCAN')):
         frames = t.to_frames()
         self.assertEqual(len(frames), -(-(65535 + 2) // 7))
         self.assertTrue(frames[0].bytes[-1] & 0x80 and frames[-1].bytes[-1] & 0x40)
+
+
+class EleventhReview(unittest.TestCase):
+    def test_c_send_and_receive_checks(self):
+        prog = r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+static _Alignas(8) uint8_t arena[16384];
+static int got;
+static void h(dc_node_t* n, const dc_transfer_t* t, void* u) { (void)n; (void)t; (void)u; got++; }
+static unsigned queued(dc_node_t* n, int* fd) {
+    unsigned k = 0;
+    const dc_frame_t* f;
+    while ((f = dc_tx_peek(n, 0, 0)) != NULL) { *fd = (f->flags & DC_FRAME_FLAG_FD) != 0; dc_tx_pop(n, 0); k++; }
+    return k;
+}
+int main(void) {
+    static const uint8_t p[200] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+    dc_node_t n; dc_node_config_t c; memset(&c, 0, sizeof c);
+    c.node_id = 10; c.tx_capacity = 2; c.tid_slots = 1;
+    if (dc_node_init(&n, &c, arena, sizeof arena) != DC_OK) return 2;
+    /* A requested format the build leaves out, and a transfer kind that is none of the three. */
+    dc_tx_t x; memset(&x, 0, sizeof x);
+    x.transfer = DC_TRANSFER_MESSAGE; x.data_type_id = 20000; x.priority = 16; x.payload = p; x.length = 2;
+    x.fd = BUILD_HAS_CLASSIC;              /* the format this build does not have, when it has one */
+    printf("format %d\n", BUILD_HAS_BOTH ? 0 : (int)dc_send(&n, &x, 1000));
+    x.fd = !BUILD_HAS_CLASSIC;
+    x.transfer = 3; x.data_type_id = 1; x.destination = 20;       /* valid as a service otherwise */
+    printf("kind %d\n", (int)dc_send(&n, &x, 1000));
+    int fd = -1;
+    queued(&n, &fd);
+    /* dc_publish sends in the build's own format, and a failed send gives its slot back. */
+    printf("full %d\n", (int)dc_publish(&n, 20000, 0x1234, 16, p, 200, 1000));    /* 4+ frames, 2 free */
+    printf("other %d\n", (int)dc_publish(&n, 20001, 0x1234, 16, p, 2, 2000));
+    printf("fd %d\n", (queued(&n, &fd), fd));
+    /* A subscription count without a table. */
+    dc_node_config_t bad = c; bad.subscription_count = 1; bad.subscriptions = NULL;
+    printf("table %d %d\n", (int)dc_node_init(&n, &bad, arena, sizeof arena), dc_node_arena_size(&bad) > 0);
+    /* A frame tagged with an interface the node does not have. */
+    static const dc_subscription_t subs[] = {{DC_TRANSFER_MESSAGE, 20000, 0x1234, 32, 1, h, NULL}};
+    memset(&c, 0, sizeof c);
+    c.subscriptions = subs; c.subscription_count = 1; c.node_id = 11; c.tx_capacity = 4;
+    if (dc_node_init(&n, &c, arena, sizeof arena) != DC_OK) return 3;
+    dc_frame_t f; memset(&f, 0, sizeof f);
+    f.id = (16UL << 24) | (20000UL << 8) | 20U; f.len = 3; f.data[2] = 0xC0; f.iface = 7;
+    f.flags = BUILD_HAS_CLASSIC ? 0 : DC_FRAME_FLAG_FD;
+    const int r7 = dc_rx_frame(&n, &f, 1000);
+    f.iface = 0;
+    const int r0 = dc_rx_frame(&n, &f, 2000);
+    printf("iface %d %d %d\n", r7, r0, got);
+    return 0;
+}
+"""
+        for frame, classic, both in (('classic', 1, 0), ('fd', 0, 0), ('both', 1, 1)):
+            tmp = tempfile.mkdtemp()
+            generate(tmp, {'uavcan.protocol.NodeStatus': 'both'}, frame=frame)
+            out = run_c(tmp, prog.replace('BUILD_HAS_CLASSIC', str(classic)).replace('BUILD_HAS_BOTH', str(both)),
+                        extra=['-fsanitize=address,undefined', '-fno-sanitize-recover=all'])
+            self.assertEqual(out.splitlines(), ['format %d' % (0 if both else -1), 'kind -1', 'full -10', 'other 1',
+                                                'fd %d' % (0 if classic else 1), 'table -1 1', 'iface -22 1 1'], frame)
+
+    def test_bootloader_empty_transfer(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, {'uavcan.protocol.GetNodeInfo': 'both'}, profile='bootloader')
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+static int nsent; static uint8_t len;
+void dc_frame_send(const dc_frame_t* f) { nsent++; len = f->len; }
+int main(void) {
+    static uint8_t buf[DC_TINY_BUFFER_SIZE];
+    dc_tiny_t t;
+    dc_tiny_init(&t, 20, buf, sizeof buf);
+    dc_tiny_send(&t, DC_TRANSFER_REQUEST, UAVCAN_PROTOCOL_GETNODEINFO_REQUEST_ID, 0x1234, 30, 16, 0, NULL, 0);
+    printf("%d %d\n", nsent, len);
+    return 0;
+}
+""", extra=['-fsanitize=address,undefined', '-fno-sanitize-recover=all'])
+        self.assertEqual(out.split(), ['1', '1'])
+
+    def test_arena_size_overflow_on_32_bit(self):
+        import shutil
+        clang = shutil.which('clang')
+        if clang is None or not sys.platform.startswith('linux'):
+            self.skipTest('needs clang for a freestanding i386 build')
+        tmp = tempfile.mkdtemp()
+        generate(tmp, {'uavcan.protocol.NodeStatus': 'both'}, frame='both')
+        stub = os.path.join(tmp, 'stub')
+        os.makedirs(stub)
+        with open(os.path.join(stub, 'string.h'), 'w') as f:
+            f.write('#include <stddef.h>\nvoid* memcpy(void*, const void*, size_t);\nvoid* memset(void*, int, size_t);\n'
+                    'void* memmove(void*, const void*, size_t);\nint memcmp(const void*, const void*, size_t);\n'
+                    'size_t strlen(const char*);\n')
+        with open(os.path.join(tmp, 't.c'), 'w') as f:
+            f.write(r"""
+#include "dronecan.h"
+void* memcpy(void* d, const void* s, size_t n) { char* a = d; const char* b = s; while (n--) *a++ = *b++; return d; }
+void* memmove(void* d, const void* s, size_t n) { return memcpy(d, s, n); }
+void* memset(void* d, int v, size_t n) { char* a = d; while (n--) *a++ = (char)v; return d; }
+int memcmp(const void* x, const void* y, size_t n) { const unsigned char* a = x; const unsigned char* b = y;
+    for (; n; n--, a++, b++) if (*a != *b) return *a - *b; return 0; }
+size_t strlen(const char* s) { size_t n = 0; while (s[n]) n++; return n; }
+static dc_subscription_t subs[258];
+static _Alignas(8) unsigned char arena[4096];
+static int test(void) {
+    if (sizeof(size_t) != 4) return 10;
+    for (int i = 0; i < 258; i++) {
+        subs[i].transfer = DC_TRANSFER_MESSAGE; subs[i].data_type_id = (uint16_t)(20000 + i);
+        subs[i].max_payload = 65472; subs[i].senders = 255;
+    }
+    dc_node_config_t c; memset(&c, 0, sizeof c);
+    c.subscriptions = subs; c.subscription_count = 258; c.node_id = 10; c.tx_capacity = 4;
+    if (dc_node_arena_size(&c) != SIZE_MAX) return 11;          /* not a wrapped, small size */
+    dc_node_t n;
+    if (dc_node_init(&n, &c, arena, sizeof arena) != DC_ERR_ARENA) return 12;
+    c.subscription_count = 1;                                     /* a size that fits is still exact */
+    if (dc_node_arena_size(&c) == SIZE_MAX || dc_node_arena_size(&c) < 255U * 65535U) return 13;
+    return 0;
+}
+void _start(void) {
+    int code = test();
+    __asm__ volatile("int $0x80" :: "a"(1), "b"(code));
+    for (;;) {}
+}
+""")
+        exe = os.path.join(tmp, 't32')
+        r = subprocess.run([clang, '--target=i386-linux-gnu', '-std=c11', '-O1', '-ffreestanding', '-nostdlib', '-static',
+                            '-fuse-ld=lld', '-w', '-I' + stub, '-I' + tmp, os.path.join(tmp, 't.c'),
+                            os.path.join(tmp, 'dronecan.c'), '-o', exe], capture_output=True, text=True)
+        if r.returncode != 0:
+            self.skipTest('no freestanding i386 toolchain: ' + r.stderr[-300:])
+        try:
+            code = subprocess.run([exe], timeout=60).returncode
+        except OSError as ex:
+            self.skipTest('cannot run i386 binaries: %s' % ex)
+        self.assertEqual(code, 0)
+
+    def test_transport_refuses_negative_times(self):
+        from sfwa_dronecan.runtime import transport as ct
+        t = ct.Transport(lambda *a: None, node_id=10)
+        try:
+            t.send(ct.MESSAGE, 20000, 0x1234, b'\x01', 0, now_us=1000)
+            for call in (lambda: t.tick(-1), lambda: t.rx(0x1000, b'\xc0', -1), lambda: t.pop(now_us=-1)):
+                with self.assertRaises(ct.TransportError):
+                    call()
+            self.assertEqual(len(t.drain(now_us=2000)), 1)      # the queued frame was not expired
+        finally:
+            t.close()
+
+    def test_mavcan_send_failure_reconnects(self):
+        script = r"""
+import os, queue, sys, threading, time, types
+sent, conns, fail = [], [], [True]
+class Mav:
+    def can_frame_send(self, *a):
+        if fail[0]:
+            fail[0] = False
+            raise OSError('link down')
+        sent.append((len(conns), a[3], a[4]))
+    canfd_frame_send = can_frame_send
+    def command_long_send(self, *a): pass
+    def can_filter_modify_send(self, *a): pass
+class Conn:
+    fd = None
+    def __init__(self): self.mav = Mav()
+    def recv_match(self, **kw):
+        time.sleep(0.005)
+        return None
+    def packet_loss(self): return 0.0
+    def close(self): pass
+    def setup_signing(self, *a, **kw): pass
+mavutil = types.ModuleType('pymavlink.mavutil')
+mavutil.mavlogfile = type('mavlogfile', (), {})
+mavutil.mavlink = types.SimpleNamespace(MAV_COMP_ID_MAVCAN=1, MAV_CMD_CAN_FORWARD=2, CAN_FILTER_REPLACE=0)
+mavutil.mavlink_connection = lambda url, **kw: conns.append(Conn()) or conns[-1]
+fake = types.ModuleType('pymavlink'); fake.mavutil = mavutil
+sys.modules['pymavlink'], sys.modules['pymavlink.mavutil'] = fake, mavutil
+import importlib
+mavcan = importlib.import_module('dronecan.driver.mavcan')
+mavcan.signal = types.SimpleNamespace(signal=lambda *a: None, SIGINT=None, SIG_IGN=None)
+from dronecan.driver.common import CANFrame
+tx, rx, stop = queue.Queue(), queue.Queue(), queue.Queue()
+tx.put(CANFrame(0x1001550A, bytearray(b'\x01\xc0'), True))
+w = threading.Thread(target=mavcan.io_process, args=('udp:x', 0, 1, 115200, tx, rx, stop, os.getpid()), daemon=True)
+w.start()
+deadline = time.monotonic() + 10
+while not sent and time.monotonic() < deadline:
+    time.sleep(0.05)
+stop.put('QUIT')
+w.join(5)
+print(len(conns), sent[:1])
+"""
+        env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, 'python'))
+        out = subprocess.run([sys.executable, '-c', script], env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(out.stdout.strip(), '2 [(2, 2, %d)]' % (0x1001550A | (1 << 31)), out.stderr[-2000:])
+
+    def test_log_truncated_header(self):
+        import importlib
+        from dronecan.driver.common import DriverError
+        filedrv = importlib.import_module('dronecan.driver.file')
+        tmp = tempfile.mkdtemp()
+        path = os.path.join(tmp, 'cut.bin')
+        _log(path, [(1.0, 0x1001550A, True, b'\x01', False), (1.5, 0x1001550A, True, b'\x02', False)])
+        with open(path, 'rb') as f:
+            whole = f.read()
+        for cut in (1, 19):
+            with open(path, 'wb') as f:
+                f.write(whole[:21] + whole[21:21 + cut])               # one record, part of the next header
+            with self.assertRaises(DriverError, msg=cut):
+                filedrv.file(path, readonly=True)
+        with open(path, 'wb') as f:
+            f.write(whole[:21])
+        d = filedrv.file(path, readonly=True, speedup=-1)
+        self.assertEqual(d.receive(1.0).id, 0x1001550A)
+        d.close()
+
+    def test_canard_shim_interface_ids(self):
+        """A one-interface shim build takes any iface_id; a redundant one refuses ids it lacks."""
+        tmp = tempfile.mkdtemp()
+        generate(tmp, {'uavcan.protocol.NodeStatus': 'both'}, dsdlc=True, canard_shim=True)
+        prog = r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+static _Alignas(8) uint8_t pool[8192];
+static int got;
+static bool accept(const CanardInstance* ins, uint64_t* sig, uint16_t dtid, CanardTransferType tt, uint8_t src) {
+    (void)ins; (void)tt; (void)src;
+    *sig = 0x0f0868d0c1a7c6f1ULL;
+    return dtid == 341;
+}
+static void rx(CanardInstance* ins, CanardRxTransfer* t) { (void)ins; (void)t; got++; }
+int main(void) {
+    CanardInstance ins;
+    canardInit(&ins, pool, sizeof pool, rx, accept, NULL);
+    canardSetLocalNodeID(&ins, 10);
+    for (uint8_t iface = 0; iface < 4; iface++) {
+        CanardCANFrame f; memset(&f, 0, sizeof f);
+        /* one source per interface, so the redundant build does not take them for copies */
+        f.id = (16UL << 24) | (341UL << 8) | (20U + iface) | CANARD_CAN_FRAME_EFF;
+        f.data_len = 8;
+        f.data[7] = 0xC0U;                                /* single frame */
+        f.iface_id = iface;
+        const int r = canardHandleRxFrame(&ins, &f, 1000U + iface);
+        printf("%u %d %d\n", iface, r, got);
+    }
+    return 0;
+}
+"""
+        results = {}
+        for multi in (0, 1):
+            out = run_c(tmp, prog, extra=['-DCANARD_MULTI_IFACE=%d' % multi])
+            results[multi] = out.splitlines()
+        self.assertEqual(results[0], ['0 0 1', '1 0 2', '2 0 3', '3 0 4'])
+        # DC_MAX_IFACES (3) interfaces: id 3 names none of them.
+        self.assertEqual(results[1][:3], ['0 0 1', '1 0 2', '2 0 3'])
+        self.assertNotEqual(results[1][3].split()[1], '0')
+        self.assertEqual(results[1][3].split()[2], '3')
 
 
 if __name__ == '__main__':

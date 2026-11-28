@@ -39,6 +39,14 @@ class TransportError(RuntimeError):
     pass
 
 
+MAX_TIME_US = (1 << 64) - 1
+
+
+def _time(value):
+    """A timestamp for the c_uint64 binding: -1 would become UINT64_MAX and expire every deadline."""
+    return _check('time', int(value), 0, MAX_TIME_US)
+
+
 def _check(name, value, lo, hi):
     """The C binding narrows integers to 8, 16 or 32 bits: check the Python value first, or
     destination 257 would become node 1."""
@@ -123,9 +131,10 @@ class Transport:
         """Feed one frame.  Returns (result code, list of completed transfers)."""
         data = bytes(data)
         _check('interface', iface, 0, 7)
+        now_us = _time(now_us)
         with self._lock:
             r = self._lib.dcpy_rx(self._live(), can_id & 0x1FFFFFFF, data, len(data), iface, 1 if fd else 0,
-                                  int(now_us))
+                                  now_us)
             out, self._delivered = self._delivered, []
         return r, out
 
@@ -143,8 +152,8 @@ class Transport:
         _check('priority', priority, 0, 31)
         _check('transfer ID', transfer_id, 0, (1 << 64) - 1)
         _check('interface mask', iface_mask, 0, 0xFF)
-        _check('deadline', int(deadline_us), 0, (1 << 64) - 1)
-        _check('time', int(now_us), 0, (1 << 64) - 1)
+        _check('deadline', int(deadline_us), 0, MAX_TIME_US)
+        _time(now_us)
         if len(payload) > 0xFFFF:
             raise TransportError('payload of %d bytes is longer than 65535' % len(payload))
         with self._lock:
@@ -160,8 +169,9 @@ class Transport:
         """Next frame to transmit, or None."""
         if iface != IFACE_ALL:
             _check('interface', iface, 0, 7)
+        now_us = _time(now_us)
         with self._lock:
-            n = self._lib.dcpy_tx_pop(self._live(), iface, int(now_us), ctypes.byref(self._buf_id), self._buf_data,
+            n = self._lib.dcpy_tx_pop(self._live(), iface, now_us, ctypes.byref(self._buf_id), self._buf_data,
                                       ctypes.byref(self._buf_flags), ctypes.byref(self._buf_mask))
             if n <= 0:
                 return None
@@ -177,8 +187,9 @@ class Transport:
             out.append(f)
 
     def tick(self, now_us):
+        now_us = _time(now_us)
         with self._lock:
-            self._lib.dcpy_node_tick(self._live(), int(now_us))
+            self._lib.dcpy_node_tick(self._live(), now_us)
 
     def stats(self):
         arr = (ctypes.c_uint32 * 13)()
