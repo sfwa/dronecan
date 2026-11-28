@@ -14,7 +14,7 @@ import select
 import signal
 import multiprocessing
 from logging import getLogger
-from .common import DriverError, CANFrame, AbstractDriver, RxOverflow
+from .common import DriverError, CANFrame, AbstractDriver, RxOverflow, TxQueueFullError
 from pymavlink import mavutil
 
 try:
@@ -310,8 +310,11 @@ class MAVCAN(AbstractDriver):
                 return frame
 
     def send_frame(self, frame):
+        try:
+            self.tx_queue.put_nowait(frame)
+        except queue.Full:
+            raise TxQueueFullError()       # retryable, as with the other drivers; not reported sent
         self._tx_hook(frame)
-        self.tx_queue.put_nowait(frame)
 
     def is_mavlink_port(device_name, baudrate):
         '''check if a device is sending mavlink'''

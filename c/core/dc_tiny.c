@@ -62,6 +62,7 @@ bool dc_tiny_receive(dc_tiny_t* t, const dc_frame_t* f, uint32_t now, dc_transfe
     if (f->len == 0U || f->len > DC_FRAME_MAX) return false;
     out->priority = (uint8_t)((id >> 24) & 0x1FU);     /* only meaningful when true is returned */
     if (id & 0x80U) {
+        if (src == 0U) return false;                    /* only messages can be anonymous (4.1) */
         if (((id >> 8) & 0x7FU) != t->node_id) return false;
         transfer = (id & 0x8000U) ? DC_TRANSFER_REQUEST : DC_TRANSFER_RESPONSE;
         dtid = (uint16_t)((id >> 16) & 0xFFU);

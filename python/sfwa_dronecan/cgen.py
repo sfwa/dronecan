@@ -504,7 +504,9 @@ def dsdlc_declarations(plan, fp):
             out += ['    return dc_decode_%s(transfer->payload_head, transfer->payload_len, msg, DC_CANARD_TAO(transfer)) < 0;'
                     % p, '}']
         else:
-            out += ['    uint8_t buf[%s_MAX_SIZE + 64];' % d,
+            # The part plus CAN FD padding, but no more than a libcanard transfer can hold (its
+            # payload_len is 16 bits): a 65599-byte buffer would make the capacity wrap to 63.
+            out += ['    uint8_t buf[%s_MAX_SIZE + 64U > 0xFFFFU ? 0xFFFFU : %s_MAX_SIZE + 64U];' % (d, d),
                     '    const uint16_t n = dc_canard_gather(transfer, buf, (uint16_t)sizeof buf);',
                     '    return dc_decode_%s(buf, n, msg, DC_CANARD_TAO(transfer)) < 0;' % p, '}']
     services = {}

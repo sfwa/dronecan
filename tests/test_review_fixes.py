@@ -30,6 +30,13 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Tenth review:
+- the bootloader transport refuses anonymous service frames; dsdlc gather buffers near 16 bits
+  keep their capacity;
+- the multicast self filter matches address and port; full multicast and MAVLink transmit queues
+  raise TxQueueFullError; types directly in a standard namespace are exported;
+- compat sees structure changes under OVERRIDE_SIGNATURE; the longest classic transfer frames.
+
 Ninth review:
 - frames, ticks and sends stamped earlier than a session's or descriptor's last use do not make
   it idle; closing a transport waits for calls in progress and later calls are refused;
@@ -2009,6 +2016,198 @@ t.close()
         generate(out, {'sfwacol.b_c.D': 'both', 'sfwacol.Foo': 'both', 'sfwacol.Svc': 'both', 'sfwacol.Fine': 'both'},
                  dirs=[ns_dir])
         subprocess.check_call([CC] + WARN + ['-c', os.path.join(out, 'dronecan.c'), '-o', os.path.join(out, 'x.o')])
+
+
+class TenthReview(unittest.TestCase):
+    def test_bootloader_refuses_anonymous_services(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, {'uavcan.protocol.GetNodeInfo': 'both'}, profile='bootloader')
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+void dc_frame_send(const dc_frame_t* f) { (void)f; }
+int main(void) {
+    static uint8_t buf[DC_TINY_BUFFER_SIZE];
+    dc_tiny_t t; dc_transfer_t x;
+    dc_tiny_init(&t, 20, buf, sizeof buf);
+    dc_frame_t f; memset(&f, 0, sizeof f);
+    f.len = 1; f.data[0] = 0xC0 | 3;
+    for (unsigned src = 0; src < 2; src++) {
+        f.id = (30UL << 24) | ((uint32_t)UAVCAN_PROTOCOL_GETNODEINFO_REQUEST_ID << 16) | 0x8000U | (20U << 8) | 0x80U
+               | (src ? 30U : 0U);
+        printf("%u %d\n", src, (int)dc_tiny_receive(&t, &f, 100 + src, &x));
+    }
+    return 0;
+}
+""")
+        self.assertEqual(out.splitlines(), ['0 0', '1 1'])
+
+    def test_dsdlc_gather_capacity_near_16_bits(self):
+        canard = os.path.join(ROOT, 'conformance', 'build', 'upstream', 'libcanard')
+        if not os.path.isfile(os.path.join(canard, 'canard.c')):
+            self.skipTest('libcanard not fetched')
+        tmp = tempfile.mkdtemp()
+        ns_dir = os.path.join(tmp, 'sfwabig')
+        os.makedirs(ns_dir)
+        with open(os.path.join(ns_dir, '20040.Big.uavcan'), 'w') as f:
+            f.write('uint8[65535] data\n')
+        out = tempfile.mkdtemp()
+        generate(out, {'sfwabig.Big': 'both'}, dirs=[ns_dir], dsdlc=True)
+        src = os.path.join(out, 't.c')
+        with open(src, 'w') as f:
+            f.write(r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+static uint8_t wire[65535];
+static struct sfwabig_Big msg;
+int main(void) {
+    for (unsigned i = 0; i < sizeof wire; i++) wire[i] = (uint8_t)(i * 7U);
+    CanardRxTransfer t; memset(&t, 0, sizeof t);
+    t.payload_head = wire; t.payload_len = 65535;       /* contiguous, as a single-frame transfer */
+    const bool failed = sfwabig_Big_decode(&t, &msg);
+    printf("%d %d %d\n", (int)failed, msg.data[100], msg.data[65534]);
+    return 0;
+}
+""")
+        exe = os.path.join(out, 't')
+        subprocess.check_call([CC, '-std=c11', '-w', '-I' + out, '-I' + canard, src, os.path.join(out, 'dronecan.c'),
+                               os.path.join(canard, 'canard.c'), '-o', exe])
+        r = subprocess.run([exe], capture_output=True, text=True, check=True)
+        self.assertEqual(r.stdout.split(), ['0', str(100 * 7 & 0xFF), str(65534 * 7 & 0xFF)])
+
+    def _mcast_worker(self, packets, sockname):
+        """Run the multicast I/O process in a thread on fake sockets; returns (rx queue, stop)."""
+        import errno
+        import importlib
+        import queue
+        import socket
+        import threading
+        import types
+        mcast = importlib.import_module('dronecan.driver.mcast')
+
+        class FakeSock:
+            def __init__(self, *a):
+                pass
+
+            def setsockopt(self, *a):
+                pass
+
+            bind = setblocking = connect = close = send = setsockopt
+
+            def getsockname(self):
+                return sockname
+
+            def fileno(self):
+                return 0
+
+            def recvfrom(self, n):
+                if not packets:
+                    raise OSError(errno.EAGAIN, 'empty')
+                return packets.pop(0)
+
+        fake = types.SimpleNamespace(**{k: getattr(socket, k) for k in dir(socket) if k.isupper()})
+        fake.socket, fake.error, fake.inet_aton = FakeSock, OSError, socket.inet_aton
+        rx, tx, stop = queue.Queue(), queue.Queue(), queue.Queue()
+        saved = mcast.socket, mcast.select, mcast.signal
+        mcast.socket = fake
+        mcast.select = types.SimpleNamespace(select=lambda *a: None)
+        mcast.signal = types.SimpleNamespace(signal=lambda *a: None, SIGINT=None, SIG_IGN=None)
+        worker = threading.Thread(target=mcast.io_process, args=('mcast:0', tx, rx, stop, os.getpid()), daemon=True)
+
+        def finish():
+            stop.put('QUIT')
+            worker.join(5)
+            mcast.socket, mcast.select, mcast.signal = saved
+        worker.start()
+        return mcast, rx, finish
+
+    def test_mcast_self_filter_matches_address_and_port(self):
+        import importlib
+        import struct
+        import time
+        m = importlib.import_module('dronecan.driver.mcast')
+
+        def packet(can_id):
+            body = struct.pack('<HI', 0, can_id | (1 << 31)) + b'\xc0'
+            return struct.pack('<HH', m.MCAST_MAGIC, m.common.crc16_from_bytes(body)) + body
+
+        packets = [(packet(1), ('10.0.0.1', 5000)),         # our own, looped back: dropped
+                   (packet(2), ('10.0.0.2', 5000)),         # another host that picked the same port
+                   (packet(3), ('10.0.0.1', 5001))]         # another process on this host
+        _, rx, finish = self._mcast_worker(packets, ('10.0.0.1', 5000))
+        try:
+            got = [rx.get(timeout=10).id for _ in range(2)]
+            time.sleep(0.1)
+            self.assertTrue(rx.empty())
+        finally:
+            finish()
+        self.assertEqual(got, [2, 3])
+
+    def test_tx_queue_full_is_retryable(self):
+        script = """
+import importlib, queue, sys, types
+fake = types.ModuleType('pymavlink')                   # the MAVLink driver only needs it to connect
+fake.mavutil = types.ModuleType('pymavlink.mavutil')
+sys.modules['pymavlink'], sys.modules['pymavlink.mavutil'] = fake, fake.mavutil
+from dronecan.driver.common import AbstractDriver, CANFrame, TxQueueFullError
+for name, cls in (('mcast', 'mcast'), ('mavcan', 'MAVCAN')):
+    mod = importlib.import_module('dronecan.driver.' + name)
+    d = getattr(mod, cls).__new__(getattr(mod, cls))
+    AbstractDriver.__init__(d)
+    d.proc = None                                       # no I/O process to stop
+    hooked = []
+    d.add_io_hook(lambda direction, f: hooked.append(f))
+    d.tx_queue = queue.Queue(maxsize=1)
+    d.send_frame(CANFrame(1, b'\\xc0', True))
+    try:
+        d.send_frame(CANFrame(2, b'\\xc0', True))
+        print(name, 'no error')
+    except TxQueueFullError:
+        print(name, 'retryable', len(hooked))
+    except queue.Full:
+        print(name, 'queue.Full', len(hooked))
+"""
+        env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, 'python'))
+        out = subprocess.run([sys.executable, '-c', script], env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(out.stdout.splitlines(), ['mcast retryable 1', 'mavcan retryable 1'], out.stderr[-2000:])
+
+    def test_root_namespace_types_exported(self):
+        import dronecan
+        self.assertEqual(dronecan.uavcan.Timestamp(usec=5).usec, 5)
+        self.assertIsNotNone(dronecan.uavcan.CoarseOrientation)
+        self.assertIsNotNone(dronecan.uavcan.protocol.NodeStatus)
+
+    def test_compat_sees_changes_under_override_signature(self):
+        tmp = tempfile.mkdtemp()
+        trees = {'old': 'OVERRIDE_SIGNATURE 0x1234\nuint8 a\nint8 b\n',
+                 'new': 'OVERRIDE_SIGNATURE 0x1234\nint8 b\nuint8 a\n',
+                 'same': 'OVERRIDE_SIGNATURE 0x1234\nuint8 a\nint8 b\n'}
+        for name, text in trees.items():
+            d = os.path.join(tmp, name, 'sfwaover')
+            os.makedirs(d)
+            with open(os.path.join(d, '20050.Pinned.uavcan'), 'w') as f:
+                f.write(text)
+        env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, 'python'))
+
+        def compat(a, b):
+            return subprocess.run([sys.executable, '-m', 'sfwa_dronecan', 'compat', '--old', os.path.join(tmp, a, 'sfwaover'),
+                                   '--new', os.path.join(tmp, b, 'sfwaover')], env=env, capture_output=True, text=True)
+        r = compat('old', 'new')
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn('structure changed under OVERRIDE_SIGNATURE: sfwaover.Pinned', r.stdout)
+        r = compat('old', 'same')
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, '0 incompatible change(s)'), r.stderr)
+
+    def test_framing_longest_classic_transfer(self):
+        from dronecan import transport
+        t = transport.Transfer(source_node_id=20, transfer_id=1, service_not_message=False)
+        t.data_type_id, t.data_type_crc, t.transfer_priority, t.canfd = 20000, 0x1234, 16, False
+        t.payload = bytes(range(256)) * 255 + bytes(255)          # 65535 bytes
+        frames = t.to_frames()
+        self.assertEqual(len(frames), -(-(65535 + 2) // 7))
+        self.assertTrue(frames[0].bytes[-1] & 0x80 and frames[-1].bytes[-1] & 0x40)
 
 
 if __name__ == '__main__':

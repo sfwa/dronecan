@@ -151,6 +151,10 @@ def load_dsdl(*paths, **args):
         MODULE.__dict__[n] = Namespace()
         for top_namespace in namespace._namespaces():
             MODULE.__dict__[n].__dict__[str(top_namespace)] = namespace.__dict__[top_namespace]
+        # Types declared directly in the root namespace (uavcan.Timestamp, say) as well.
+        for name, value in namespace.__dict__.items():
+            if not name.startswith('_') and name not in namespace._namespaces():
+                MODULE.__dict__[n].__dict__[name] = value
 
     MODULE.__dict__["thirdparty"] = Namespace()
     for ext_namespace in root_namespace._namespaces():

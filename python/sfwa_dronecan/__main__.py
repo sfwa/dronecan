@@ -67,6 +67,11 @@ def cmd_compat(args):
             continue
         if n.data_type_signature() != t.data_type_signature():
             problems.append('signature changed: %s %016X -> %016X' % (name, t.data_type_signature(), n.data_type_signature()))
+        elif n.computed_signature() != t.computed_signature():
+            # OVERRIDE_SIGNATURE pins the wire signature, so a reordered or retyped field leaves
+            # it unchanged: compare the structure the signature would have been computed from.
+            problems.append('structure changed under OVERRIDE_SIGNATURE: %s %016X -> %016X'
+                            % (name, t.computed_signature(), n.computed_signature()))
         if n.default_id != t.default_id:
             problems.append('ID changed: %s %s -> %s' % (name, t.default_id, n.default_id))
         for (pn, po), (_, pnew) in zip(t.parts(), n.parts()):

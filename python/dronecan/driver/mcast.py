@@ -42,7 +42,7 @@ import errno
 import select
 import dronecan.dsdl.common as common
 from logging import getLogger
-from .common import DriverError, CANFrame, AbstractDriver, RxOverflow
+from .common import DriverError, CANFrame, AbstractDriver, RxOverflow, TxQueueFullError
 
 try:
     import queue
@@ -95,12 +95,12 @@ def io_process(url, tx_queue, rx_queue, exit_queue, parent_pid):
 
     port = None
     port_out = None
-    myport = None
+    myself = None          # (address, port) our packets come from: loopback copies are dropped
     need_connect = True
     overflow = RxOverflow('mcast')
 
     def connect():
-        nonlocal port, port_out, myport
+        nonlocal port, port_out, myself
         # A reconnect replaces both sockets: close the old ones, and forget the old sending port
         # so the self-packet filter follows the new one.
         for old in (port, port_out):
@@ -110,7 +110,7 @@ def io_process(url, tx_queue, rx_queue, exit_queue, parent_pid):
                 except OSError:
                     pass
         port = port_out = None
-        myport = None
+        myself = None
 
         a = url.split(':')
         # acceptable URL forms
@@ -149,9 +149,9 @@ def io_process(url, tx_queue, rx_queue, exit_queue, parent_pid):
         port_out.setblocking(0)
         port_out.connect((mcast_ip, mcast_port))
         try:
-            myport = port_out.getsockname()[1]   # bound by connect(): filter our own packets now
+            myself = port_out.getsockname()[:2]   # bound by connect(): filter our own packets now
         except OSError:
-            myport = None
+            myself = None
 
 
     while True:
@@ -191,9 +191,9 @@ def io_process(url, tx_queue, rx_queue, exit_queue, parent_pid):
 
         try:
             data, new_addr = port.recvfrom(MCAST_MAX_PKT_LEN)
-            if myport is None:
+            if myself is None:
                 try:
-                    (myaddr,myport) = port_out.getsockname()
+                    myself = port_out.getsockname()[:2]
                 except Exception:
                     pass
         except socket.error as e:
@@ -201,8 +201,8 @@ def io_process(url, tx_queue, rx_queue, exit_queue, parent_pid):
                 continue
             need_connect = True
             continue
-        if myport == new_addr[1]:
-            # data from ourselves, discard
+        if myself is not None and tuple(new_addr[:2]) == tuple(myself):
+            # data from ourselves, discard (address and port: another host may use the same port)
             continue
 
         if len(data) < 10:
@@ -265,5 +265,8 @@ class mcast(AbstractDriver):
                 return frame
 
     def send_frame(self, frame):
+        try:
+            self.tx_queue.put_nowait(frame)
+        except queue.Full:
+            raise TxQueueFullError()       # retryable, as with the other drivers; not reported sent
         self._tx_hook(frame)
-        self.tx_queue.put_nowait(frame)

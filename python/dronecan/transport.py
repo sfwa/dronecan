@@ -882,6 +882,9 @@ def datalength_roundup(data_length):
 
 _tx_lock = threading.Lock()
 _tx_transports = {}
+# Frames of the longest transfer: 65535 payload bytes and the CRC at 7 bytes a classic frame.
+# The whole transfer is queued before it is drained, so the queue holds this many.
+_MAX_TRANSFER_FRAMES = -(-(0xFFFF + 2) // 7)
 
 
 def _tx_transport(source_node_id):
@@ -889,8 +892,8 @@ def _tx_transport(source_node_id):
     with _tx_lock:
         t = _tx_transports.get(source_node_id)
         if t is None:
-            t = _ctransport.Transport(lambda *a: None, node_id=source_node_id, tx_capacity=4096, blocks=4200,
-                                      buffer_size=64, promiscuous=False)
+            t = _ctransport.Transport(lambda *a: None, node_id=source_node_id, tx_capacity=_MAX_TRANSFER_FRAMES,
+                                      blocks=8, buffer_size=64, promiscuous=False)
             _tx_transports[source_node_id] = t
         return t
 
