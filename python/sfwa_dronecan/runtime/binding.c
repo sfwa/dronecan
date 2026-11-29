@@ -71,7 +71,8 @@ typedef int32_t (*dcpy_accept_t)(void* user, uint8_t transfer, uint16_t data_typ
 /* A completed transfer; the payload is valid only during the call. */
 typedef void (*dcpy_deliver_t)(void* user, const uint8_t* payload, uint32_t length, uint16_t data_type_id,
                                uint8_t transfer, uint8_t source, uint8_t destination, uint8_t transfer_id,
-                               uint8_t priority, uint8_t iface, uint8_t canfd, uint64_t timestamp_us);
+                               uint8_t priority, uint8_t iface, uint8_t formats, uint64_t timestamp_us);
+/* formats: bit 0 a frame was CAN FD, bit 1 frames of both formats (the encoding is ambiguous). */
 
 typedef struct {
     dc_node_t node;                  /* first, so the transport's callbacks can find the rest */
@@ -96,7 +97,8 @@ static void glue_deliver(dc_node_t* n, const dc_transfer_t* t, void* user)
     dcpy_node_t* p = (dcpy_node_t*)(void*)n;
     if (t->payload == NULL) return;          /* request timeouts: Python tracks its own */
     p->deliver(p->user, t->payload, t->length, t->data_type_id, t->transfer, t->source, t->destination,
-               t->transfer_id, t->priority, t->iface, t->canfd ? 1U : 0U, t->timestamp_us);
+               t->transfer_id, t->priority, t->iface,
+               (uint8_t)((t->canfd ? 1U : 0U) | (t->mixed_formats ? 2U : 0U)), t->timestamp_us);
 }
 
 DCPY_API void dcpy_node_free(dcpy_node_t* p)

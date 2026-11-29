@@ -188,6 +188,7 @@ except Exception:
 # from linux/can.h
 CAN_EFF_FLAG = 0x80000000
 CAN_EFF_MASK = 0x1FFFFFFF
+CANFD_BRS = 0x01            # bit rate switch: send the data phase at the data bit rate
 
 SO_TIMESTAMP = 29
 
@@ -201,7 +202,11 @@ class SocketCAN(AbstractDriver):
     TX_QUEUE_SIZE = 1000
 
     def __init__(self, interface, **_extras):
+        """bitrate_switch=True sends CAN FD frames with BRS set (the data phase at the data bit
+        rate). It is off by default: a frame without BRS works on any CAN FD bus, one with it only
+        where a data bit rate is configured, and CANFrame.canfd chooses only the frame format."""
         super(SocketCAN, self).__init__()
+        self._fd_flags = CANFD_BRS if _extras.get('bitrate_switch') else 0
 
         self.socket = get_socket(interface)
 
@@ -249,7 +254,8 @@ class SocketCAN(AbstractDriver):
                         message_id = frame.id | (CAN_EFF_FLAG if frame.extended else 0)
                         if frame.canfd:
                             message_pad = bytes(frame.data) + bytes(b'\x00' * (64 - len(frame.data)))
-                            raw_message = struct.pack(self.FDFRAME_FORMAT, message_id, len(frame.data), 1, message_pad)
+                            raw_message = struct.pack(self.FDFRAME_FORMAT, message_id, len(frame.data),
+                                                      self._fd_flags, message_pad)
                         else:
                             message_pad = bytes(frame.data) + b'\x00' * (8 - len(frame.data))
                             raw_message = struct.pack(self.FRAME_FORMAT, message_id, len(frame.data), message_pad)

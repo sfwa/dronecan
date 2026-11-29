@@ -208,7 +208,14 @@ What changes against pydronecan:
   logged as errors instead of raising.
 - The multicast and MAVLink drivers raise DriverError from `receive()` once their I/O process
   has exited, drop multicast frames longer than their format allows, and the log reader refuses
-  headers with unknown flags.
+  headers with unknown flags. A python-can backend failure in `receive()` raises DriverError
+  instead of reading as a timeout.
+- SocketCAN sends CAN FD frames without bit rate switching unless the driver is given
+  `bitrate_switch=True` (pydronecan always set BRS, which fails on buses with no data bit rate).
+- A load that gives a data type ID already held by another loaded type logs a warning naming
+  both (the new type takes the ID over, as in pydronecan). A transfer mixing CAN FD and classic
+  frames is decoded with TAO on and off, and refused when both readings decode and differ.
+  `DroneCANSerial` takes replies only from its own serial device (any, with -1).
 
 Checks:
 

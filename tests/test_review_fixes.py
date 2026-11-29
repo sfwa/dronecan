@@ -30,6 +30,13 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Fourteenth review:
+- an additive load_dsdl reports a data type ID it takes from another loaded type; the libcanard shim does
+  no arithmetic on a NULL arena; python-can receive failures raise DriverError; transfer hooks
+  dispatch over a snapshot; SocketCAN sends CAN FD without bit rate switching unless asked; a
+  transfer mixing CAN FD and classic frames is decoded both ways and refused when ambiguous;
+  serial tunnel replies are filtered by device.
+
 Thirteenth review:
 - Python nodes receive any payload the transport takes (vendor types over 8 KB); the runtime
   transport refuses CAN IDs past 29 bits and accept callbacks' seeds outside 16 bits; a
@@ -2944,6 +2951,176 @@ int main(void) {
         a.broadcast(dc.uavcan.protocol.debug.KeyValue(key='k', value=1))
         bus.run(0.2, nodes=[a, b])
         self.assertEqual(calls, ['once', 'next'])
+
+
+class FourteenthReview(unittest.TestCase):
+    def test_additive_load_reports_taken_ids(self):
+        ns_dir = os.path.join(tempfile.mkdtemp(), 'sfwaclash')
+        os.makedirs(ns_dir)
+        with open(os.path.join(ns_dir, '341.Fake.uavcan'), 'w') as f:      # NodeStatus's ID
+            f.write('uint8 x\n')
+        env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, 'python'))
+        r = subprocess.run([sys.executable, '-c', """
+import sys
+import dronecan
+kind = dronecan.dsdl.CompoundType.KIND_MESSAGE
+dronecan.load_dsdl(sys.argv[1], exclude_dist=True)
+print(dronecan.DATATYPES[(341, kind)].full_name)
+""", ns_dir], env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        # Taken over as pydronecan does (its own tests rely on it), but reported, naming both types.
+        self.assertEqual(r.stdout.split(), ['sfwaclash.Fake'])
+        self.assertIn('sfwaclash.Fake takes data type ID 341 from uavcan.protocol.NodeStatus', r.stderr)
+
+    def test_canard_shim_null_arena(self):
+        import shutil
+        clang = shutil.which('clang')
+        if clang is None:
+            self.skipTest('needs clang (its pointer-overflow check traps without a runtime)')
+        tmp = tempfile.mkdtemp()
+        generate(tmp, {'uavcan.protocol.NodeStatus': 'both'}, dsdlc=True, canard_shim=True)
+        src = os.path.join(tmp, 't.c')
+        with open(src, 'w') as f:
+            f.write(r"""
+#include <stdio.h>
+#include "dronecan.h"
+static bool accept(const CanardInstance* i, uint64_t* s, uint16_t d, CanardTransferType t, uint8_t n) {
+    (void)i; (void)s; (void)d; (void)t; (void)n; return false;
+}
+static void rx(CanardInstance* i, CanardRxTransfer* t) { (void)i; (void)t; }
+int main(void) {
+    static CanardInstance ins;
+    canardInit(&ins, NULL, 0, rx, accept, NULL);
+    printf("ok\n");
+    return 0;
+}
+""")
+        exe = os.path.join(tmp, 't')
+        subprocess.check_call([clang] + WARN + ['-O1', '-fsanitize=pointer-overflow', '-fsanitize-trap=pointer-overflow',
+                                                '-I' + tmp, src, os.path.join(tmp, 'dronecan.c'), '-o', exe])
+        r = subprocess.run([exe], capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, 'ok'))
+
+    def test_python_can_receive_failure_raises(self):
+        from dronecan.driver import python_can
+        from dronecan.driver.common import DriverError
+        if python_can.PythonCAN is None:
+            self.skipTest('python-can not installed')
+
+        class Bus:
+            @staticmethod
+            def recv(timeout=None):
+                raise OSError(19, 'No such device')
+
+        d = python_can.PythonCAN.__new__(python_can.PythonCAN)
+        d._bus = Bus()
+        d._io_hooks = []
+        d._check_write_feedback = lambda: None
+        with self.assertRaises(DriverError):
+            d.receive(0)
+
+    def test_transfer_hook_removing_itself_does_not_hide_the_next(self):
+        import dronecan as dc
+        from dronecan.node import Node
+        from sfwa_dronecan.vbus import VirtualBus, VirtualClock
+        clock = VirtualClock()
+        bus = VirtualBus(clock)
+        a = Node(bus.attach(), node_id=10, clock=clock)
+        calls, handles = [], []
+
+        def once(t):
+            calls.append('once')
+            handles[0].remove()
+        handles.append(a.add_transfer_hook(once))
+        a.add_transfer_hook(lambda t: calls.append('next'))
+        a.broadcast(dc.uavcan.protocol.debug.KeyValue(key='k', value=1))
+        self.assertEqual(calls, ['once', 'next'])
+
+    def test_socketcan_fd_without_bit_rate_switch(self):
+        import importlib
+        import struct
+        import time
+        from dronecan.driver.common import CANFrame
+        sc = importlib.import_module('dronecan.driver.socketcan')
+        r_fd, w_fd = os.pipe()
+        sent = []
+
+        class Sock:
+            def fileno(self):
+                return r_fd
+
+            def setsockopt(self, *a):
+                pass
+
+            def send(self, raw):
+                sent.append(raw)
+
+            def close(self):
+                pass
+
+        saved = sc.get_socket
+        sc.get_socket = lambda name: Sock()
+        flags = []
+        try:
+            for kw in ({}, {'bitrate_switch': True}):
+                del sent[:]
+                d = sc.SocketCAN('vcan0', **kw)
+                try:
+                    d.send_frame(CANFrame(0x1001, bytearray(range(12)), True, canfd=True))
+                    deadline = time.time() + 5
+                    while not sent and time.time() < deadline:
+                        time.sleep(0.01)
+                finally:
+                    d.close()
+                flags.append(struct.unpack(sc.SocketCAN.FDFRAME_FORMAT, sent[0])[2])
+        finally:
+            sc.get_socket = saved
+            os.close(r_fd)
+            os.close(w_fd)
+        self.assertEqual(flags, [0, 1])               # CANFD_BRS only when asked for
+
+    def _mixed_log(self, text):
+        """A classic (TAO) LogMessage transfer with one continuation sent as a CAN FD frame; the
+        texts delivered to a node."""
+        import dronecan as dc
+        from dronecan import transport
+        from dronecan.driver.common import CANFrame
+        from dronecan.node import Node
+        from sfwa_dronecan.vbus import VirtualBus, VirtualClock
+        msg = dc.uavcan.protocol.debug.LogMessage(source='esc', text=text)
+        frames = transport.Transfer(payload=msg, source_node_id=20, transfer_id=3, canfd=False).to_frames()
+        self.assertGreater(len(frames), 2)
+        clock = VirtualClock()
+        node = Node(VirtualBus(clock).attach(), node_id=10, clock=clock)
+        got = []
+        node.add_handler(dc.uavcan.protocol.debug.LogMessage, lambda e: got.append(bytes(e.message.text)))
+        for i, f in enumerate(frames):
+            node._recv_frame(CANFrame(f.message_id, bytearray(f.bytes), True, ts_monotonic=1.0 + i * 1e-4,
+                                      canfd=(i == 1)))
+        node.close()
+        return got
+
+    def test_mixed_format_transfer_ambiguity(self):
+        # Read with TAO off, 0x10 is an in-range length (8): both readings decode and disagree.
+        self.assertEqual(self._mixed_log(b'\x10' + b'A' * 19), [])
+        # Read with TAO off, 0xFE gives a length past the maximum: only the TAO reading decodes.
+        self.assertEqual(self._mixed_log(b'\xfe' + b'B' * 19), [b'\xfe' + b'B' * 19])
+
+    def test_serial_tunnel_filters_device(self):
+        import types
+        from dronecan.utility import DroneCANSerial
+        ns = types.SimpleNamespace
+        node = ns(add_handler=lambda *a: ns(remove=lambda: None), node_id=100)
+
+        def packet(serial_id, data):
+            return ns(transfer=ns(source_node_id=7), message=ns(target_node=100, serial_id=serial_id, buffer=data))
+
+        for dev, want in ((1, b'one'), (-1, b'onetwo')):
+            s = DroneCANSerial(None, 7, dev, node=node)
+            s.handle_Targetted(packet(1, b'one'))
+            s.handle_Targetted(packet(2, b'two'))
+            self.assertEqual(bytes(s.buf), want, dev)
+            s.close()
 
 
 if __name__ == '__main__':

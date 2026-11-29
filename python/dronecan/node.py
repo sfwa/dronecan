@@ -223,7 +223,7 @@ class TransferHookDispatcher(object):
 
     def call_hooks(self, direction, transfer):
         setattr(transfer, 'direction', direction)
-        for hook in self._hooks:
+        for hook in list(self._hooks):          # a snapshot: a hook may remove itself
             # noinspection PyBroadException
             try:
                 hook(transfer)
@@ -361,7 +361,7 @@ class Node(Scheduler):
         t.ts_monotonic = r.timestamp_us / 1e6
         t.ts_real = time.time() - (self._clock() - t.ts_monotonic)
         try:
-            t._decode(datatype, r.payload, r.canfd)
+            t._decode(datatype, r.payload, r.canfd, r.mixed_formats)
         except ValueError as ex:
             logger.warning('Could not decode %s from node %d: %s', datatype.full_name, r.source, ex)
             return None

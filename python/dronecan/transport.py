@@ -1039,25 +1039,50 @@ class Transfer(object):
             raise TransferError('Transfer could not be reassembled: %s' % _ctransport.RX_RESULTS.get(last, last))
         r = delivered[0]
         self.payload_bytes = r.payload          # the reassembled wire payload, as received transfers carry
-        self._decode(datatype, r.payload, r.canfd or any(f.canfd for f in frames))
+        fd_frames = [bool(f.canfd) for f in frames]
+        self._decode(datatype, r.payload, r.canfd or any(fd_frames),
+                     r.mixed_formats or (any(fd_frames) and not all(fd_frames)))
 
-    def _decode(self, datatype, payload, canfd):
+    def _decode(self, datatype, payload, canfd, mixed_formats=False):
         self.data_type_id = datatype.default_dtid
         self.data_type_signature = datatype.get_data_type_signature()
         self.data_type_crc = datatype.base_crc
         self.canfd = bool(canfd)
-        if self.service_not_message:
-            self.payload = datatype(_mode="request" if self.request_not_response else "response")
+
+        def fresh():
+            if self.service_not_message:
+                return datatype(_mode="request" if self.request_not_response else "response")
+            return datatype()
+
+        if mixed_formats:
+            # CAN FD and classic frames both: the sender may have encoded with TAO on or off, and
+            # a tail array can read validly either way. Take the reading that decodes; when both
+            # do and they disagree the transfer is ambiguous, and it is refused rather than
+            # guessed (receive policy: accept it only when the message is stored faithfully).
+            readings = []
+            for tao in (False, True):
+                value = fresh()
+                try:
+                    value._load(payload, tao)
+                except ValueError:
+                    continue
+                readings.append(value)
+            if not readings:
+                raise ValueError('%s does not decode with TAO on or off' % datatype.full_name)
+            if len(readings) == 2 and readings[0] != readings[1]:
+                raise ValueError('%s mixes CAN FD and classic frames and decodes differently with TAO on and '
+                                 'off: ambiguous' % datatype.full_name)
+            self.payload = readings[0]
         else:
-            self.payload = datatype()
-        try:
-            self.payload._load(payload, not self.canfd)
-        except ValueError:
-            if not self.canfd:
-                raise
-            # A transfer mixing CAN FD and classic frames may have been encoded with TAO on
-            # (receive policy: accept it when the message can still be stored faithfully).
-            self.payload._load(payload, True)
+            self.payload = fresh()
+            try:
+                self.payload._load(payload, not self.canfd)
+            except ValueError:
+                if not self.canfd:
+                    raise
+                # A CAN FD transfer encoded with TAO on: accepted when that reading decodes.
+                self.payload = fresh()
+                self.payload._load(payload, True)
         self.is_complete = True          # a received transfer is complete once decoded
 
     @property

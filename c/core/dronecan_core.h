@@ -379,6 +379,7 @@ typedef struct {
     uint8_t destination;             /* services: this node; messages: 0 */
     uint8_t iface;                   /* interface the transfer arrived on */
     bool canfd;                      /* any frame was CAN FD: decode with TAO off */
+    bool mixed_formats;              /* CAN FD and classic frames both: TAO may be on or off */
     bool timed_out;                  /* a request's response did not arrive in time */
     uint64_t timestamp_us;           /* first frame */
 } dc_transfer_t;

@@ -26,7 +26,10 @@ RX_RESULTS = {
 }
 
 ReceivedTransfer = collections.namedtuple(
-    'ReceivedTransfer', 'payload data_type_id transfer source destination transfer_id priority iface canfd timestamp_us')
+    'ReceivedTransfer',
+    'payload data_type_id transfer source destination transfer_id priority iface canfd timestamp_us mixed_formats')
+# mixed_formats: the transfer had CAN FD and classic frames, so its payload may be encoded with TAO
+# on or off.
 TxFrame = collections.namedtuple('TxFrame', 'id data fd iface_mask')
 Stats = collections.namedtuple(
     'Stats', 'rx_frames rx_transfers rx_errors rx_no_memory rx_too_long tx_frames tx_full tx_expired '
@@ -133,9 +136,9 @@ class Transport:
             return -1
         return seed
 
-    def _on_deliver(self, _user, payload, length, dtid, transfer, source, dest, tid, prio, iface, canfd, ts):
+    def _on_deliver(self, _user, payload, length, dtid, transfer, source, dest, tid, prio, iface, formats, ts):
         self._delivered.append(ReceivedTransfer(ctypes.string_at(payload, length), dtid, transfer, source, dest, tid,
-                                                prio, iface, bool(canfd), ts))
+                                                prio, iface, bool(formats & 1), ts, bool(formats & 2)))
 
     def set_node_id(self, node_id):
         _check('node ID', node_id, 0, 127)

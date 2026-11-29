@@ -135,6 +135,18 @@ def load_dsdl(*paths, **args):
     root_namespace = Namespace()
     dtypes = dsdl.parse_namespaces(paths)
 
+    # sfwa-dronecan: a data type ID that an earlier load gave another type is taken over, as
+    # pydronecan does (its own tests load a vendor type on 20000, an ardupilot ID, and vendors
+    # often pick that range), but no longer silently: an additive load (exclude_dist) parses only
+    # its own roots, so the parser cannot see the clash, and from here on that ID's traffic
+    # decodes as the new type and the old type's handlers no longer see it.
+    for dtype in dtypes:
+        if dtype.default_dtid is not None:
+            held = DATATYPES.get((dtype.default_dtid, dtype.kind))
+            if held is not None and held.full_name != dtype.full_name:
+                logger.warning('load_dsdl: %s takes data type ID %d from %s; that ID now decodes as %s',
+                               dtype.full_name, dtype.default_dtid, held.full_name, dtype.full_name)
+
     for dtype in dtypes:
         namespace, _, typename = dtype.full_name.rpartition(".")
         root_namespace._path(namespace).__dict__[typename] = dtype

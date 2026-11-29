@@ -80,9 +80,10 @@ void canardInit(CanardInstance* ins, void* mem_arena, size_t mem_arena_size, Can
      * libcanard's block pool is shared. */
     uintptr_t p = (uintptr_t)mem_arena;
     const size_t skew = (size_t)((8U - (p & 7U)) & 7U);
-    if (mem_arena == NULL || mem_arena_size <= skew) mem_arena_size = skew;
-    const size_t size = mem_arena_size - skew;
-    uint8_t* arena = (uint8_t*)mem_arena + skew;
+    /* No arena (or none left once aligned): NULL and 0, with no arithmetic on a NULL pointer. */
+    const bool usable = mem_arena != NULL && mem_arena_size > skew;
+    const size_t size = usable ? mem_arena_size - skew : 0U;
+    uint8_t* arena = usable ? (uint8_t*)mem_arena + skew : NULL;
     dc_node_config_t c;
     dc_zero(&c, sizeof c);
     c.interfaces = CANARD_MULTI_IFACE ? DC_MAX_IFACES : 1U;

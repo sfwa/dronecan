@@ -145,6 +145,11 @@ else:
 
             try:
                 msg = self._bus.recv(timeout=timeout)
+            except Exception as ex:
+                # The backend failed (adapter unplugged, bus shut down): report it as the other
+                # drivers do, instead of returning None, which Node.spin() takes for a timeout.
+                raise DriverError('python-can receive failed: %s' % (ex,))
+            try:
                 if msg is not None:
                     ts_real = time.time()
                     ts_mono = time.monotonic()

@@ -22,6 +22,7 @@
 #define ST_ACTIVE 0x02U       /* multi-frame transfer in progress */
 #define ST_FD 0x04U           /* a frame of the current transfer was CAN FD */
 #define ST_PREV 0x08U         /* prev_ts holds a previous transfer's start */
+#define ST_CLASSIC 0x10U      /* a frame of the current transfer was classic */
 #define NONE 0xFFFFU
 #define INTERVAL_DEFAULT_US 1000000U   /* libuavcan's defaults: 1 s, clamped to 1 ms .. 10 s */
 #define INTERVAL_MIN_US 1000U
@@ -220,7 +221,7 @@ static void free_chain(dc_node_t* n, dc_session_t* s) { (void)n; (void)s; }
 static void end_reassembly(dc_node_t* n, bool dynamic, dc_session_t* s)
 {
     if (dynamic) free_chain(n, s);
-    s->state &= (uint8_t)~(ST_ACTIVE | ST_FD);
+    s->state &= (uint8_t)~(ST_ACTIVE | ST_FD | ST_CLASSIC);
 }
 
 static void init_session(dc_session_t* s, uint32_t key)
@@ -400,7 +401,7 @@ typedef struct {        /* what a frame's ID and tail byte say, decoded once */
 
 /* The transfer descriptor is built here, only when something is delivered. */
 static int deliver(dc_node_t* n, const rx_meta_t* m, const uint8_t* payload, uint16_t length, bool canfd,
-                   uint64_t ts, dc_handler_t h, void* user)
+                   bool mixed, uint64_t ts, dc_handler_t h, void* user)
 {
     dc_transfer_t t;
     t.payload = payload;
@@ -413,6 +414,7 @@ static int deliver(dc_node_t* n, const rx_meta_t* m, const uint8_t* payload, uin
     t.destination = m->destination;
     t.iface = m->iface;
     t.canfd = canfd;
+    t.mixed_formats = mixed;
     t.timed_out = false;
     t.timestamp_us = ts;
     n->stats.rx_transfers++;
@@ -506,7 +508,7 @@ int dc_rx_frame(dc_node_t* n, const dc_frame_t* f, uint64_t now)
 
     if (m.source == 0U) {     /* anonymous: single frame only, no state (4.1) */
         if (!sot || !eot || toggle != 0U) return rx_error(n, DC_RX_BAD_FRAME);
-        return deliver(n, &m, f->data, (uint16_t)(f->len - 1U), m.fd, now, h, user);
+        return deliver(n, &m, f->data, (uint16_t)(f->len - 1U), m.fd, false, now, h, user);
     }
 
     if (s == NULL) {
@@ -553,7 +555,7 @@ int dc_rx_frame(dc_node_t* n, const dc_frame_t* f, uint64_t now)
     if (sot && eot) {
         update_timings(s);
         next_transfer(n, dynamic, s);
-        return deliver(n, &m, f->data, (uint16_t)(f->len - 1U), m.fd, now, h, user);
+        return deliver(n, &m, f->data, (uint16_t)(f->len - 1U), m.fd, false, now, h, user);
     }
     const uint8_t* chunk = sot ? &f->data[2] : f->data;
     const uint16_t len = (uint16_t)(f->len - (sot ? 3U : 1U));
@@ -574,12 +576,13 @@ int dc_rx_frame(dc_node_t* n, const dc_frame_t* f, uint64_t now)
     }
     s->crc = dc_crc16(s->crc, chunk, len);
     s->toggle ^= 1U;
-    if (m.fd) s->state |= ST_FD;
+    s->state |= m.fd ? ST_FD : ST_CLASSIC;
     if (!eot) return DC_RX_ACCEPTED;
 
     update_timings(s);
     const bool crc_ok = s->crc == s->expected_crc;
     const bool canfd = (s->state & ST_FD) != 0U;
+    const bool mixed = canfd && (s->state & ST_CLASSIC) != 0U;
     const uint16_t length = s->length;
     const uint64_t ts = s->ts_us;
     const uint8_t* payload = NULL;
@@ -589,7 +592,7 @@ int dc_rx_frame(dc_node_t* n, const dc_frame_t* f, uint64_t now)
     /* A dynamic transfer's blocks go back to the pool before the callback, which may send. */
     next_transfer(n, dynamic, s);
     if (!crc_ok) return rx_error(n, DC_RX_BAD_CRC);
-    return deliver(n, &m, payload, length, canfd, ts, h, user);
+    return deliver(n, &m, payload, length, canfd, mixed, ts, h, user);
 }
 
 /* ---- Transmission ---------------------------------------------------------------------- */

@@ -62,6 +62,8 @@ class DroneCANSerial(object):
             return
         if msg.message.target_node != self.node.node_id:
             return
+        if self.target_serial_dev >= 0 and msg.message.serial_id != self.target_serial_dev:
+            return          # another serial device on the same node (-1, automatic, takes any)
         self.buf.extend(msg.message.buffer)
 
     def send_bytes(self, b):
