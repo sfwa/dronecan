@@ -96,9 +96,14 @@ The full profile includes the transport (`dc_node_*`): a state machine that take
 with timestamps and fills a transmit queue the application drains per interface. It does no I/O,
 reads no clock and never allocates; everything lives in one arena sized from the subscriptions.
 `--services node[,allocation]` adds NodeStatus publishing, a GetNodeInfo server and the dynamic node
-ID allocation client. `tid_slots` holds the transfer ID of each stream the node sends; a slot is
-reused only after its stream has been idle for the 2 s transfer ID timeout (4.1), so
-`dc_publish` and `dc_request` return `DC_ERR_FULL` when every slot is busy.
+ID allocation client; `allocator` adds the centralized allocator server. Its table can be seeded
+from storage (`dc_allocator_seed`); a seeded binding is not trusted on its own: when a node
+announces on that ID, the allocator asks it for its unique ID before granting the ID again.
+`on_allocated` reports every binding change, with an all-zero unique ID when a node ID loses its
+binding (its unique ID moved, or a node reporting no unique ID holds it). `tid_slots` holds the
+transfer ID of each stream the node sends; a slot is reused only after its stream has been idle for
+the 2 s transfer ID timeout (4.1), so `dc_publish` and `dc_request` return `DC_ERR_FULL` when every
+slot is busy.
 
 ```c
 static dc_services_t svc;                       /* fill svc.info: name, versions, unique ID */

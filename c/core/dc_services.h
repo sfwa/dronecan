@@ -60,7 +60,8 @@ typedef struct {
     bool allocator_enabled;              /* runtime switch; default false until enabled */
     uint8_t allocator_min_id;            /* 0 -> DC_ALLOCATOR_MIN_NODE_ID (1) */
     uint8_t allocator_max_id;            /* 0 -> DC_ALLOCATOR_MAX_NODE_ID (125) */
-    dc_allocator_change_fn on_allocated; /* notified when a peer UID <-> node_id binding changes */
+    dc_allocator_change_fn on_allocated; /* notified when a peer UID <-> node_id binding changes; an
+                                            all-zero unique_id: node_id's binding was removed */
     void* on_allocated_user;
     dc_node_status_fn on_node_status;    /* optional observer for received NodeStatus messages */
     void* on_node_status_user;
@@ -85,6 +86,7 @@ typedef struct {
     bool alloc_self_registered;
     uint64_t alloc_query_ts_us;
     dc_allocation_entry_t alloc_entries[DC_ALLOCATOR_MAX_ENTRIES];
+    struct uavcan_protocol_GetNodeInfoResponse alloc_peer_info;   /* per instance, as response */
 #endif
 } dc_services_t;
 

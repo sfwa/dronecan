@@ -154,59 +154,60 @@ static bool alloc_has_undiscovered(const dc_services_t* s)
     return false;
 }
 
-static bool alloc_store_entry(dc_services_t* s, uint8_t node_id, const uint8_t uid[16], bool notify)
+static void alloc_notify(dc_services_t* s, uint8_t node_id, const uint8_t uid[16], bool notify)
 {
-    if (node_id == 0U || node_id > 127U) return false;
-    mask_set(s->alloc_occupied, node_id);
-    if (uid == NULL || uid_is_zero(uid)) return true;
-
-    bool changed = false;
-    /* Check if this UID already has an entry. */
-    for (uint8_t i = 0; i < DC_ALLOCATOR_MAX_ENTRIES; i++) {
-        if (s->alloc_entries[i].node_id != 0U && uid_equal(s->alloc_entries[i].unique_id, uid)) {
-            if (s->alloc_entries[i].node_id != node_id) {
-                s->alloc_entries[i].node_id = node_id;
-                changed = true;
-            }
-            if (changed && notify && s->on_allocated != NULL) {
-                s->on_allocated(node_id, uid, s->on_allocated_user);
-            }
-            return true;
-        }
-    }
-    /* Check if this node_id already has an entry (update its UID). */
-    for (uint8_t i = 0; i < DC_ALLOCATOR_MAX_ENTRIES; i++) {
-        if (s->alloc_entries[i].node_id == node_id) {
-            if (!uid_equal(s->alloc_entries[i].unique_id, uid)) {
-                dc_copy(s->alloc_entries[i].unique_id, uid, 16U);
-                changed = true;
-            }
-            if (changed && notify && s->on_allocated != NULL) {
-                s->on_allocated(node_id, uid, s->on_allocated_user);
-            }
-            return true;
-        }
-    }
-    /* Find an empty slot. */
-    for (uint8_t i = 0; i < DC_ALLOCATOR_MAX_ENTRIES; i++) {
-        if (s->alloc_entries[i].node_id == 0U) {
-            s->alloc_entries[i].node_id = node_id;
-            dc_copy(s->alloc_entries[i].unique_id, uid, 16U);
-            if (notify && s->on_allocated != NULL) {
-                s->on_allocated(node_id, uid, s->on_allocated_user);
-            }
-            return true;
-        }
-    }
-    return false;
+    if (notify && s->on_allocated != NULL) s->on_allocated(node_id, uid, s->on_allocated_user);
 }
 
-static bool alloc_node_has_uid(const dc_services_t* s, uint8_t node_id)
+/* Binds uid to node_id as one operation: any other unique ID bound to node_id loses its binding,
+ * and so does the node ID uid was bound to before, which is freed unless a node was seen there.
+ * A NULL or all-zero uid marks node_id occupied by a node whose unique ID is not known, which no
+ * binding can claim: an existing binding to it is dropped. */
+static bool alloc_store_entry(dc_services_t* s, uint8_t node_id, const uint8_t uid[16], bool notify)
 {
+    static const uint8_t none[16] = {0};
+    if (node_id == 0U || node_id > 127U) return false;
+    mask_set(s->alloc_occupied, node_id);
+    const bool known = uid != NULL && !uid_is_zero(uid);
+
+    uint8_t mine = DC_ALLOCATOR_MAX_ENTRIES, held = DC_ALLOCATOR_MAX_ENTRIES, empty = DC_ALLOCATOR_MAX_ENTRIES;
     for (uint8_t i = 0; i < DC_ALLOCATOR_MAX_ENTRIES; i++) {
-        if (s->alloc_entries[i].node_id == node_id && !uid_is_zero(s->alloc_entries[i].unique_id)) return true;
+        const dc_allocation_entry_t* e = &s->alloc_entries[i];
+        if (e->node_id == 0U) {
+            if (empty == DC_ALLOCATOR_MAX_ENTRIES) empty = i;
+        } else if (known && uid_equal(e->unique_id, uid)) {
+            mine = i;
+        } else if (e->node_id == node_id) {
+            held = i;
+        }
     }
-    return false;
+    if (!known) {
+        if (held != DC_ALLOCATOR_MAX_ENTRIES) {
+            dc_zero(&s->alloc_entries[held], sizeof s->alloc_entries[held]);
+            alloc_notify(s, node_id, none, notify);
+        }
+        return true;
+    }
+    if (mine != DC_ALLOCATOR_MAX_ENTRIES && s->alloc_entries[mine].node_id == node_id) return true;   /* unchanged */
+
+    const uint8_t slot = mine != DC_ALLOCATOR_MAX_ENTRIES ? mine : held != DC_ALLOCATOR_MAX_ENTRIES ? held : empty;
+    if (slot == DC_ALLOCATOR_MAX_ENTRIES) return false;
+    const uint8_t vacated = mine != DC_ALLOCATOR_MAX_ENTRIES ? s->alloc_entries[mine].node_id : 0U;
+    if (held != DC_ALLOCATOR_MAX_ENTRIES && held != slot) {
+        dc_zero(&s->alloc_entries[held], sizeof s->alloc_entries[held]);
+    }
+    s->alloc_entries[slot].node_id = node_id;
+    dc_copy(s->alloc_entries[slot].unique_id, uid, 16U);
+    alloc_notify(s, node_id, uid, notify);
+    if (vacated != 0U) {
+        /* The old ID was held for this unique ID alone unless a node was seen on it. */
+        if (!mask_get(s->alloc_checked, vacated) && !mask_get(s->alloc_discover, vacated) &&
+            s->alloc_discover_node != vacated) {
+            mask_clear(s->alloc_occupied, vacated);
+        }
+        alloc_notify(s, vacated, none, notify);
+    }
+    return true;
 }
 
 static void alloc_register_self(dc_services_t* s)
@@ -336,12 +337,10 @@ void dc_services_on_node_status(dc_node_t* node, const dc_transfer_t* t, void* u
 
     if (t->source != node->node_id) {
         mask_set(s->alloc_occupied, t->source);
-        if (s->allocator_enabled && !mask_get(s->alloc_checked, t->source)) {
-            if (alloc_node_has_uid(s, t->source)) {
-                mask_set(s->alloc_checked, t->source);
-            } else if (t->source != s->alloc_discover_node) {
-                mask_set(s->alloc_discover, t->source);
-            }
+        /* A binding from the table (seeded from storage, say) does not show who holds the ID now:
+         * every node seen is asked for its unique ID once, and allocation waits for the answers. */
+        if (s->allocator_enabled && !mask_get(s->alloc_checked, t->source) && t->source != s->alloc_discover_node) {
+            mask_set(s->alloc_discover, t->source);
         }
     }
 }
@@ -367,10 +366,11 @@ void dc_services_on_get_node_info_response(dc_node_t* node, const dc_transfer_t*
         return;
     }
 
-    static struct uavcan_protocol_GetNodeInfoResponse resp;
-    if (dc_decode_uavcan_protocol_GetNodeInfoResponse(t->payload, t->length, &resp, !t->canfd) < 0) return;
+    /* Decoded into this instance: allocators on separate threads do not share it. */
+    struct uavcan_protocol_GetNodeInfoResponse* resp = &s->alloc_peer_info;
+    if (dc_decode_uavcan_protocol_GetNodeInfoResponse(t->payload, t->length, resp, !t->canfd) < 0) return;
 
-    (void)alloc_store_entry(s, t->source, resp.hardware_version.unique_id, true);
+    (void)alloc_store_entry(s, t->source, resp->hardware_version.unique_id, true);
     mask_set(s->alloc_checked, t->source);
     mask_clear(s->alloc_discover, t->source);
     if (s->alloc_discover_node == t->source) {
@@ -426,13 +426,10 @@ void dc_allocator_enable(dc_services_t* s, bool enabled)
 
 bool dc_allocator_seed(dc_services_t* s, uint8_t node_id, const uint8_t unique_id[16])
 {
+    /* A seed reserves its ID for its unique ID but is not checked: when a node announces on that
+     * ID, it is asked who it is before the binding is granted again. */
     if (node_id == 0U || node_id > 127U) return false;
-    const bool ok = alloc_store_entry(s, node_id, unique_id, false);
-    if (ok && unique_id != NULL && !uid_is_zero(unique_id)) {
-        mask_set(s->alloc_checked, node_id);
-        mask_clear(s->alloc_discover, node_id);
-    }
-    return ok;
+    return alloc_store_entry(s, node_id, unique_id, false);
 }
 
 void dc_allocator_clear(dc_services_t* s)

@@ -30,6 +30,11 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Fifteenth review (the C allocator):
+- discovery replies are decoded into the allocator's own instance; a seeded binding is checked
+  with GetNodeInfo when its ID announces, so another node there takes the ID; moving a unique ID
+  removes the binding it lands on and frees the ID it leaves.
+
 Fourteenth review:
 - an additive load_dsdl reports a data type ID it takes from another loaded type; the libcanard shim does
   no arithmetic on a NULL arena; python-can receive failures raise DriverError; transfer hooks
@@ -3121,6 +3126,139 @@ int main(void) {
             s.handle_Targetted(packet(2, b'two'))
             self.assertEqual(bytes(s.buf), want, dev)
             s.close()
+
+
+ALLOCATOR_TYPES = {'uavcan.protocol.NodeStatus': 'both', 'uavcan.protocol.GetNodeInfo': 'both',
+                   'uavcan.protocol.dynamic_node_id.Allocation': 'both'}
+
+ALLOCATOR_BUS = r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+#define MS 1000ULL
+#define N 3
+static uint32_t rng = 1234567;
+static uint32_t rnd(void* u) { (void)u; rng = rng * 1103515245U + 12345U; return rng >> 8; }
+static void uid(uint8_t out[16], uint8_t tag) { for (uint8_t i = 0; i < 16; i++) out[i] = (uint8_t)(tag * 17U + i + 1U); }
+static int tag(const uint8_t u[16]) {
+    for (uint8_t t = 0; t < 8; t++) { uint8_t v[16]; uid(v, t); if (memcmp(u, v, 16) == 0) return t; }
+    return -1;      /* all zero: no unique ID */
+}
+static void changed(uint8_t node_id, const uint8_t u[16], void* user) { (void)user; printf("cb %u %d\n", node_id, tag(u)); }
+static _Alignas(8) uint8_t arenas[N][1 << 15];
+static dc_services_t svcs[N];
+static dc_node_t nodes[N];
+static dc_subscription_t subs[N][4];
+
+/* Node 0: allocator (127).  Node 1: a static node on static_id with unique ID 1.
+ * Node 2: an allocatee with unique ID 2.  seeds: (node ID, unique ID tag) pairs. */
+static void run(uint8_t static_id, const int (*seeds)[2], int nseeds)
+{
+    memset(svcs, 0, sizeof svcs);
+    const uint8_t ids[N] = {127, static_id, 0};
+    for (int i = 0; i < N; i++) {
+        uid(svcs[i].info.hardware_version.unique_id, (uint8_t)(i == 0 ? 7 : i));
+        svcs[i].status_period_ms = 200;
+        svcs[i].random = rnd;
+    }
+    svcs[0].allocator_enabled = true;
+    svcs[0].on_allocated = changed;
+    for (int k = 0; k < nseeds; k++) {
+        uint8_t u[16]; uid(u, (uint8_t)seeds[k][1]);
+        if (!dc_allocator_seed(&svcs[0], (uint8_t)seeds[k][0], u)) printf("seed refused\n");
+    }
+    for (int i = 0; i < N; i++) {
+        const dc_subscription_t t[] = { DC_SERVICES_SUBSCRIPTIONS(&svcs[i]) };
+        memcpy(subs[i], t, sizeof t);
+        dc_node_config_t c; memset(&c, 0, sizeof c);
+        c.subscriptions = subs[i]; c.subscription_count = (uint8_t)(sizeof t / sizeof t[0]);
+        c.node_id = ids[i]; c.tx_capacity = 64; c.tid_slots = 12; c.pending_requests = i == 0 ? 4 : 0;
+        if (dc_node_init(&nodes[i], &c, arenas[i], sizeof arenas[i]) != DC_OK) printf("init failed\n");
+        dc_services_init(&svcs[i], &nodes[i], 1000 * MS);
+    }
+    uint64_t now = 1000 * MS;
+    for (int step = 0; step < 1500 && nodes[2].node_id == 0; step++) {
+        now += 10 * MS;
+        for (int i = 0; i < N; i++) { dc_node_tick(&nodes[i], now); dc_services_tick(&svcs[i], now); }
+        for (int i = 0; i < N; i++) {
+            const dc_frame_t* f;
+            while ((f = dc_tx_peek(&nodes[i], 0, now)) != NULL) {
+                dc_frame_t g = *f; g.iface = 0;
+                for (int j = 0; j < N; j++) if (j != i) (void)dc_rx_frame(&nodes[j], &g, now);
+                dc_tx_pop(&nodes[i], 0);
+            }
+        }
+    }
+    uint8_t u1[16], u2[16]; uid(u1, 1); uid(u2, 2);
+    printf("allocated %u uid1 %u uid2 %u\n", nodes[2].node_id, dc_allocator_find_uid(&svcs[0], u1),
+           dc_allocator_find_uid(&svcs[0], u2));
+}
+
+int main(void)
+{
+    /* The table (from storage) binds unique ID 2 to 42, but another node now holds 42. */
+    static const int stale[][2] = {{42, 2}};
+    run(42, stale, 1);
+    printf("--\n");
+    /* The table binds unique ID 1 to 42 and 3 to 50; node 1 is found on 50. */
+    static const int moved[][2] = {{42, 1}, {50, 3}};
+    run(50, moved, 2);
+    printf("occupied 42 %d 50 %d\n", dc_allocator_is_occupied(&svcs[0], 42), dc_allocator_is_occupied(&svcs[0], 50));
+    return 0;
+}
+"""
+
+
+class FifteenthReview(unittest.TestCase):
+    def test_allocator_keeps_no_shared_writable_state(self):
+        # Separate allocator instances may run on separate threads: nothing they write is static.
+        tmp = tempfile.mkdtemp()
+        generate(tmp, ALLOCATOR_TYPES, services=('node', 'allocation', 'allocator'))
+        obj = os.path.join(tmp, 'dronecan.o')
+        subprocess.check_call([CC] + WARN + ['-O1', '-c', os.path.join(tmp, 'dronecan.c'), '-o', obj])
+        syms = subprocess.run(['nm', obj], capture_output=True, text=True, check=True).stdout.splitlines()
+        local_state = [line for line in syms if line.split()[-2:-1] in (['b'], ['d'])]
+        self.assertEqual(local_state, [])
+
+    def test_seeded_binding_is_checked_when_its_id_announces(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, ALLOCATOR_TYPES, services=('node', 'allocation', 'allocator'))
+        out = run_c(tmp, ALLOCATOR_BUS).split('--\n')[0].splitlines()
+        # GetNodeInfo shows unique ID 1 on 42: it takes the ID, and unique ID 2 is given another.
+        self.assertIn('cb 42 1', out)
+        self.assertEqual(out[-1], 'allocated 125 uid1 42 uid2 125')
+
+    def test_moving_a_unique_id_reconciles_the_table(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, ALLOCATOR_TYPES, services=('node', 'allocation', 'allocator'))
+        out = run_c(tmp, ALLOCATOR_BUS).split('--\n')[1].splitlines()
+        # Unique ID 1 moves from 42 to 50: unique ID 3 loses 50, and 42 (held by the seed alone)
+        # is freed and reported unbound.
+        self.assertIn('cb 50 1', out)
+        self.assertIn('cb 42 -1', out)
+        self.assertEqual(out[-2:], ['allocated 125 uid1 50 uid2 125', 'occupied 42 0 50 1'])
+
+    def test_seeding_a_unique_id_elsewhere_moves_it(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, ALLOCATOR_TYPES, services=('node', 'allocation', 'allocator'))
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+int main(void) {
+    static dc_services_t s;
+    uint8_t a[16], b[16];
+    memset(a, 0xA1, 16); memset(b, 0xB2, 16);
+    dc_allocator_seed(&s, 42, a);
+    dc_allocator_seed(&s, 50, b);
+    dc_allocator_seed(&s, 50, a);
+    printf("%u %u %u %d %d\n", dc_allocator_count(&s), dc_allocator_find_uid(&s, a), dc_allocator_find_uid(&s, b),
+           dc_allocator_is_occupied(&s, 42), dc_allocator_is_occupied(&s, 50));
+    return 0;
+}
+""")
+        # One binding (a on 50); b's is replaced, and 42 is free again.
+        self.assertEqual(out.split(), ['1', '50', '0', '0', '1'])
 
 
 if __name__ == '__main__':
