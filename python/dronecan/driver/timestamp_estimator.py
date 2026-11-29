@@ -108,7 +108,8 @@ class TimestampEstimator:
             max_phase_error_to_resync:      When this value is exceeded, the estimator will start over.
                                             Defaults to a large value.
         """
-        self.max_rate_error = float(max_rate_error or (self.DEFAULT_MAX_DRIFT_PPM / 1e6))
+        self.max_rate_error = float(max_rate_error if max_rate_error is not None
+                                    else self.DEFAULT_MAX_DRIFT_PPM / 1e6)     # 0 is a valid choice
         self.fixed_delay = fixed_delay or 0
         self.max_phase_error_to_resync = max_phase_error_to_resync or self.DEFAULT_MAX_PHASE_ERROR_TO_RESYNC
 

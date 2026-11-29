@@ -31,7 +31,7 @@ static uint8_t fd_round(uint8_t n)
 void dc_tiny_init(dc_tiny_t* t, uint8_t node_id, uint8_t* buffer, uint16_t capacity)
 {
     dc_zero(t, sizeof *t);
-    t->node_id = node_id;
+    t->node_id = node_id <= 127U ? node_id : 0U;      /* as dc_node_set_id: past 7 bits is anonymous */
     t->buffer = buffer;
     t->capacity = capacity;
 }
@@ -136,6 +136,7 @@ void dc_tiny_send(const dc_tiny_t* t, uint8_t transfer, uint16_t dtid, uint16_t 
     const uint8_t cap = (uint8_t)(DC_FRAME_MAX - 1U);
     if (transfer > DC_TRANSFER_MESSAGE) return;      /* not a message, request or response */
     if (priority > 31U) return;                      /* 5 bits: masking would pick another priority */
+    if (t->node_id > 127U) return;                   /* set past 7 bits: it would turn into a service bit */
     /* An anonymous node sends only single-frame messages (4.1). */
     if (t->node_id == 0U && (transfer != DC_TRANSFER_MESSAGE || length > cap || dtid > 3U)) return;
     f.iface = 1U;                        /* the one interface */

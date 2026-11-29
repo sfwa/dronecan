@@ -145,7 +145,7 @@ class AbstractDriver(object):
         return self.HookRemover(lambda: self._io_hooks.remove(proxy))
 
     def _call_io_hooks(self, direction, frame):
-        for h in self._io_hooks:
+        for h in list(self._io_hooks):      # a snapshot: a hook removing itself does not hide the next
             try:
                 h(direction, frame)
             except Exception as ex:

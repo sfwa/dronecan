@@ -347,6 +347,7 @@ void dc_tiny_send(const dc_tiny_t* t, uint8_t transfer, uint16_t data_type_id, u
 #ifndef DC_TX_TIMEOUT_US
 #define DC_TX_TIMEOUT_US 1000000U        /* default transmit deadline (4.1) */
 #endif
+#define DC_DEADLINE_NEVER UINT64_MAX     /* a transmit deadline that never passes */
 #ifndef DC_REQUEST_TIMEOUT_US
 #define DC_REQUEST_TIMEOUT_US 1000000U   /* default service response timeout */
 #endif
@@ -498,7 +499,7 @@ typedef struct {
     uint8_t transfer_id;
     bool fd;                         /* CAN FD frames; DC_ERR_ARGUMENT for a format the build leaves out */
     uint8_t iface_mask;              /* 0: every interface; DC_ERR_ARGUMENT if it names none */
-    uint64_t deadline_us;            /* 0: now + DC_TX_TIMEOUT_US */
+    uint64_t deadline_us;            /* 0: now + DC_TX_TIMEOUT_US; DC_DEADLINE_NEVER: none */
     const uint8_t* payload;
     uint16_t length;
 } dc_tx_t;

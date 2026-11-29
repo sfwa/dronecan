@@ -102,9 +102,11 @@ announces on that ID, the allocator asks it for its unique ID before granting th
 `on_allocated` reports every binding change, with an all-zero unique ID when a node ID loses its
 binding (its unique ID moved, or a node reporting no unique ID holds it); the ID a unique ID moves
 away from stays occupied until `dc_allocator_clear` or a restart. A full table grants nothing, and
-the allocation client takes only node IDs 1 to 125. `tid_slots` holds the transfer ID of each stream
-the node sends; a slot is reused only after its stream has been idle for the 2 s transfer ID timeout
-(4.1), so `dc_publish` and `dc_request` return `DC_ERR_FULL` when every slot is busy.
+the allocation client takes only node IDs 1 to 125. The allocator keeps a NodeStatus session for
+every node ID (`DC_ALLOCATOR_STATUS_SENDERS`, 127), since a node it cannot see could be given an ID
+in use. `tid_slots` holds the transfer ID of each stream the node sends; a slot is reused only after
+its stream has been idle for the 2 s transfer ID timeout (4.1), so `dc_publish` and `dc_request`
+return `DC_ERR_FULL` when every slot is busy.
 
 ```c
 static dc_services_t svc;                       /* fill svc.info: name, versions, unique ID */
@@ -128,8 +130,9 @@ arena becomes one pool of blocks shared by the transmit queue, receive sessions 
 (plus one delivery buffer of `DC_CANARD_BUFFER_SIZE` bytes), so the shim accepts whatever
 `should_accept` admits, many senders at once, and frees idle sessions on `canardCleanupStaleTransfers`.
 Received payloads are contiguous, and reception follows chapter 4.1 (a repeated single-frame
-transfer is dropped, where libcanard delivers it twice). The block pool is compiled only with the
-shim (`DC_FEATURE_DYNAMIC`); native builds keep their fixed, pre-sized subscriptions.
+transfer is dropped, where libcanard delivers it twice). A transfer sent without a deadline (or
+without `CANARD_ENABLE_DEADLINE`) never expires, as in libcanard. The block pool is compiled only
+with the shim (`DC_FEATURE_DYNAMIC`); native builds keep their fixed, pre-sized subscriptions.
 
 In ArduPilot's AP_Periph (MatekL431-Periph, classic CAN; CubeOrange-periph, CAN FD) the shim and
 generated code replace libcanard and dronecan_dsdlc unchanged:
@@ -224,7 +227,8 @@ What changes against pydronecan:
   `DroneCANSerial` takes replies only from its own serial device (any, with -1).
 - SLCAN drops and counts frames when its receive queue is full, as the multicast and MAVLink
   drivers do; multicast packets with the RTR or error flag, or a standard ID past 11 bits, are
-  dropped. The node monitor's update callbacks dispatch over a snapshot.
+  dropped. The node monitor's update callbacks and driver I/O hooks dispatch over a snapshot.
+  `max_adapter_clock_rate_error_ppm=0` is kept (it was replaced by the default).
 
 Checks:
 

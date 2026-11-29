@@ -352,7 +352,11 @@ void dc_services_on_get_node_info_response(dc_node_t* node, const dc_transfer_t*
     dc_services_t* s = (dc_services_t*)user;
     if (t->transfer != DC_TRANSFER_RESPONSE || t->source == 0U || t->source > 127U) return;
 
-    if (t->timed_out) {
+    /* Decoded into this instance: allocators on separate threads do not share it. */
+    struct uavcan_protocol_GetNodeInfoResponse* resp = &s->alloc_peer_info;
+    if (t->timed_out || dc_decode_uavcan_protocol_GetNodeInfoResponse(t->payload, t->length, resp, !t->canfd) < 0) {
+        /* No answer, or one that does not decode (its request is matched and gone either way):
+         * ask again, or give up on the node, so discovery and allocation go on. */
         if (s->alloc_discover_node == t->source) {
             if (s->alloc_discover_retries < ALLOC_DISCOVER_MAX_RETRIES) {
                 s->alloc_discover_retries++;
@@ -366,10 +370,6 @@ void dc_services_on_get_node_info_response(dc_node_t* node, const dc_transfer_t*
         }
         return;
     }
-
-    /* Decoded into this instance: allocators on separate threads do not share it. */
-    struct uavcan_protocol_GetNodeInfoResponse* resp = &s->alloc_peer_info;
-    if (dc_decode_uavcan_protocol_GetNodeInfoResponse(t->payload, t->length, resp, !t->canfd) < 0) return;
 
     (void)alloc_store_entry(s, t->source, resp->hardware_version.unique_id, true);
     mask_set(s->alloc_checked, t->source);

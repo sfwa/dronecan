@@ -37,6 +37,13 @@
 #ifndef DC_ALLOCATOR_MAX_NODE_ID
 #define DC_ALLOCATOR_MAX_NODE_ID 125U
 #endif
+/* NodeStatus sender sessions: the allocator sees a node only while it holds one, and an ID it
+ * does not see can be granted.  Every node publishes at least once a second, so each live node
+ * keeps its session: one per node ID (sizeof(dc_session_t) + the 7-byte buffer, plus 63 bytes of
+ * CAN FD padding in FD builds, each).  Lower it only on a bus known to hold fewer nodes. */
+#ifndef DC_ALLOCATOR_STATUS_SENDERS
+#define DC_ALLOCATOR_STATUS_SENDERS 127U
+#endif
 
 typedef struct {
     uint8_t node_id;           /* 0 = unused slot; 1..127 = assigned node ID */
@@ -118,7 +125,7 @@ void dc_services_on_node_status(dc_node_t* node, const dc_transfer_t* transfer, 
 void dc_services_on_get_node_info_response(dc_node_t* node, const dc_transfer_t* transfer, void* services);
 #define DC_SERVICES_ALLOCATOR_SUBSCRIPTIONS(svc) , \
     {DC_TRANSFER_MESSAGE, UAVCAN_PROTOCOL_NODESTATUS_ID, UAVCAN_PROTOCOL_NODESTATUS_CRC_SEED, \
-     UAVCAN_PROTOCOL_NODESTATUS_MAX_SIZE, 2, dc_services_on_node_status, (svc)}, \
+     UAVCAN_PROTOCOL_NODESTATUS_MAX_SIZE, DC_ALLOCATOR_STATUS_SENDERS, dc_services_on_node_status, (svc)}, \
     {DC_TRANSFER_RESPONSE, UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_ID, UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_CRC_SEED, \
      UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_MAX_SIZE, 1, dc_services_on_get_node_info_response, (svc)}
 #else

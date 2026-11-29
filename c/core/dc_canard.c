@@ -146,8 +146,13 @@ static int16_t shim_send(CanardInstance* ins, uint8_t destination, const CanardT
 #if CANARD_ENABLE_CANFD
     x.fd = t->canfd;
 #endif
+    /* libcanard's sends carry no time, so the core's default (relative to the time passed to
+     * dc_send) would be an absolute 1 s here: a frame without a deadline never expires, as in
+     * libcanard without CANARD_ENABLE_DEADLINE, and reports deadline 0 as before. */
 #if CANARD_ENABLE_DEADLINE
-    x.deadline_us = t->deadline_usec;
+    x.deadline_us = t->deadline_usec != 0U ? t->deadline_usec : DC_DEADLINE_NEVER;
+#else
+    x.deadline_us = DC_DEADLINE_NEVER;
 #endif
 #if CANARD_MULTI_IFACE
     x.iface_mask = t->iface_mask;
@@ -260,7 +265,7 @@ CanardCANFrame* canardPeekTxQueue(const CanardInstance* cins)
     dc_copy(out->data, f->data, 8);  /* a constant length the compiler copies inline */
 #endif
 #if CANARD_ENABLE_DEADLINE
-    out->deadline_usec = f->deadline_us;
+    out->deadline_usec = f->deadline_us != DC_DEADLINE_NEVER ? f->deadline_us : 0U;
 #endif
 #if CANARD_MULTI_IFACE
     out->iface_mask = f->iface;
@@ -275,7 +280,7 @@ CanardCANFrame* canardPeekTxQueue(const CanardInstance* cins)
 uint64_t canardPeekTxQueueDeadline(const CanardInstance* ins)
 {
     const dc_frame_t* f = dc_tx_peek((dc_node_t*)(uintptr_t)&ins->node, DC_IFACE_ALL, 0);
-    return f ? f->deadline_us : 0U;
+    return f != NULL && f->deadline_us != DC_DEADLINE_NEVER ? f->deadline_us : 0U;
 }
 #endif
 

@@ -30,6 +30,13 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Seventeenth review:
+- the allocator keeps a NodeStatus session for every node ID, so a busy bus does not hide
+  occupied IDs; a GetNodeInfo reply that does not decode releases discovery like a timeout;
+- the libcanard shim's sends without a deadline never expire (its sends carry no time); the
+  bootloader treats a node ID past 127 as anonymous;
+- driver I/O hooks dispatch over a snapshot; a zero clock-rate error is kept.
+
 Sixteenth review:
 - the bootloader refuses priorities past 31; the default transmit deadline applies at time zero;
   the allocation client refuses node IDs 126 and 127; the allocator grants nothing its full table
@@ -3445,6 +3452,235 @@ int main(void) {
         finally:
             finish()
         self.assertEqual(got, [(8, True), (0x123, False)])
+
+
+
+class SeventeenthReview(unittest.TestCase):
+    def test_allocator_sees_every_node_on_the_bus(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, ALLOCATOR_TYPES, services=('node', 'allocation', 'allocator'))
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+#define MS 1000ULL
+#define N 6
+static uint32_t rng = 1234567;
+static uint32_t rnd(void* u) { (void)u; rng = rng * 1103515245U + 12345U; return rng >> 8; }
+static _Alignas(8) uint8_t arenas[N][1 << 16];
+static dc_services_t svcs[N];
+static dc_node_t nodes[N];
+static dc_subscription_t subs[N][4];
+int main(void)
+{
+    /* Node 0: allocator (127).  Nodes 1..4: static on 10..13.  Node 5: allocatee preferring 12. */
+    for (int i = 0; i < N; i++) {
+        for (uint8_t k = 0; k < 16; k++) svcs[i].info.hardware_version.unique_id[k] = (uint8_t)(i * 17 + k + 1);
+        svcs[i].status_period_ms = 500;
+        svcs[i].random = rnd;
+    }
+    svcs[0].allocator_enabled = true;
+    svcs[N - 1].preferred_node_id = 12;
+    for (int i = 0; i < N; i++) {
+        const dc_subscription_t t[] = { DC_SERVICES_SUBSCRIPTIONS(&svcs[i]) };
+        memcpy(subs[i], t, sizeof t);
+        dc_node_config_t c; memset(&c, 0, sizeof c);
+        c.subscriptions = subs[i]; c.subscription_count = (uint8_t)(sizeof t / sizeof t[0]);
+        c.node_id = i == 0 ? 127 : i == N - 1 ? 0 : (uint8_t)(9 + i);
+        c.tx_capacity = 64; c.tid_slots = 12; c.pending_requests = i == 0 ? 4 : 0;
+        if (dc_node_init(&nodes[i], &c, arenas[i], sizeof arenas[i]) != DC_OK) return 2;
+        dc_services_init(&svcs[i], &nodes[i], 1000 * MS);
+    }
+    uint64_t now = 1000 * MS;
+    for (int step = 0; step < 3000 && nodes[N - 1].node_id == 0; step++) {
+        now += 10 * MS;
+        for (int i = 0; i < N; i++) { dc_node_tick(&nodes[i], now); dc_services_tick(&svcs[i], now); }
+        for (int i = 0; i < N; i++) {
+            const dc_frame_t* f;
+            while ((f = dc_tx_peek(&nodes[i], 0, now)) != NULL) {
+                dc_frame_t g = *f; g.iface = 0;
+                for (int j = 0; j < N; j++) if (j != i) (void)dc_rx_frame(&nodes[j], &g, now);
+                dc_tx_pop(&nodes[i], 0);
+            }
+        }
+    }
+    printf("allocated %u occupied", nodes[N - 1].node_id);
+    for (uint8_t id = 10; id <= 13; id++) printf(" %d", dc_allocator_is_occupied(&svcs[0], id));
+    printf("\n");
+    return 0;
+}
+""")
+        # Four nodes publish NodeStatus: all four IDs are occupied, so 12 goes to no one else.
+        self.assertEqual(out.strip(), 'allocated 14 occupied 1 1 1 1')
+
+    def test_undecodable_discovery_reply_releases_discovery(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, ALLOCATOR_TYPES, services=('node', 'allocation', 'allocator'))
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+#define MS 1000ULL
+static uint32_t rng = 1234567;
+static uint32_t rnd(void* u) { (void)u; rng = rng * 1103515245U + 12345U; return rng >> 8; }
+static _Alignas(8) uint8_t arenas[3][1 << 16];
+static dc_services_t svcs[2];       /* the allocator and the allocatee */
+static dc_node_t nodes[3];          /* 0: allocator, 1: allocatee, 2: a node whose replies do not decode */
+static unsigned replies;
+static void garbled(dc_node_t* n, const dc_transfer_t* t, void* u)
+{
+    (void)u;
+    uint8_t p[122];                 /* the name, last, would be 81 bytes: one past its maximum */
+    memset(p, 'x', sizeof p);
+    p[40] = 0;                      /* no certificate of authenticity */
+    if (dc_respond(n, t, UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_CRC_SEED, p, sizeof p, t->timestamp_us) > 0) replies++;
+}
+int main(void)
+{
+    static const dc_subscription_t sub42[] = {
+        {DC_TRANSFER_REQUEST, UAVCAN_PROTOCOL_GETNODEINFO_REQUEST_ID, UAVCAN_PROTOCOL_GETNODEINFO_REQUEST_CRC_SEED,
+         UAVCAN_PROTOCOL_GETNODEINFO_REQUEST_MAX_SIZE, 1, garbled, NULL}};
+    static dc_subscription_t subs[2][4];
+    for (int i = 0; i < 2; i++) {
+        for (uint8_t k = 0; k < 16; k++) svcs[i].info.hardware_version.unique_id[k] = (uint8_t)(i * 17 + k + 1);
+        svcs[i].status_period_ms = 500;
+        svcs[i].random = rnd;
+    }
+    svcs[0].allocator_enabled = true;
+    for (int i = 0; i < 3; i++) {
+        dc_node_config_t c; memset(&c, 0, sizeof c);
+        if (i < 2) {
+            const dc_subscription_t t[] = { DC_SERVICES_SUBSCRIPTIONS(&svcs[i]) };
+            memcpy(subs[i], t, sizeof t);
+            c.subscriptions = subs[i]; c.subscription_count = (uint8_t)(sizeof t / sizeof t[0]);
+        } else {
+            c.subscriptions = sub42; c.subscription_count = 1;
+        }
+        c.node_id = i == 0 ? 127 : i == 1 ? 0 : 42;
+        c.tx_capacity = 64; c.tid_slots = 12; c.pending_requests = i == 0 ? 4 : 0;
+        if (dc_node_init(&nodes[i], &c, arenas[i], sizeof arenas[i]) != DC_OK) return 2;
+        if (i < 2) dc_services_init(&svcs[i], &nodes[i], 1000 * MS);
+    }
+    uint64_t now = 1000 * MS;
+    for (int step = 0; step < 3000 && nodes[1].node_id == 0; step++) {
+        now += 10 * MS;
+        for (int i = 0; i < 3; i++) dc_node_tick(&nodes[i], now);
+        for (int i = 0; i < 2; i++) dc_services_tick(&svcs[i], now);
+        if (step % 50 == 0) {
+            uint8_t st[7] = {0};
+            (void)dc_publish(&nodes[2], UAVCAN_PROTOCOL_NODESTATUS_ID, UAVCAN_PROTOCOL_NODESTATUS_CRC_SEED, 16, st, 7, now);
+        }
+        for (int i = 0; i < 3; i++) {
+            const dc_frame_t* f;
+            while ((f = dc_tx_peek(&nodes[i], 0, now)) != NULL) {
+                dc_frame_t g = *f; g.iface = 0;
+                for (int j = 0; j < 3; j++) if (j != i) (void)dc_rx_frame(&nodes[j], &g, now);
+                dc_tx_pop(&nodes[i], 0);
+            }
+        }
+    }
+    printf("allocated %u replies %u occupied %d\n", nodes[1].node_id, replies, dc_allocator_is_occupied(&svcs[0], 42));
+    return 0;
+}
+""").split()
+        # Three tries (the first and two retries) get replies that do not decode; then the
+        # allocator gives up on 42 (still occupied) and serves the allocatee.
+        self.assertEqual(out, ['allocated', '125', 'replies', '3', 'occupied', '1'])
+
+    def _shim_deadlines(self, extra):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, {'uavcan.protocol.NodeStatus': 'both'}, dsdlc=True, canard_shim=True)
+        return run_c(tmp, r"""
+#include <stdio.h>
+#include "dronecan.h"
+static bool accept(const CanardInstance* i, uint64_t* s, uint16_t d, CanardTransferType t, uint8_t n) {
+    (void)i; (void)s; (void)d; (void)t; (void)n; return false;
+}
+static void rx(CanardInstance* i, CanardRxTransfer* t) { (void)i; (void)t; }
+static _Alignas(8) uint8_t arena[1 << 14];
+static int send(CanardInstance* ins, uint64_t deadline) {
+    static uint8_t tid;
+    const uint8_t p[7] = {0};
+    CanardTxTransfer t;
+    canardInitTxTransfer(&t);
+    t.transfer_type = CanardTransferTypeBroadcast; t.data_type_signature = 0x0F0868D0C1A7C6F1ULL;
+    t.data_type_id = 341; t.inout_transfer_id = &tid; t.priority = 16; t.payload = p; t.payload_len = 7;
+#if CANARD_ENABLE_DEADLINE
+    t.deadline_usec = deadline;
+#else
+    (void)deadline;
+#endif
+    return canardBroadcastObj(ins, &t);
+}
+int main(void) {
+    static CanardInstance ins;
+    canardInit(&ins, arena, sizeof arena, rx, accept, NULL);
+    canardSetLocalNodeID(&ins, 10);
+    if (send(&ins, 0) != 1) return 2;                       /* no deadline */
+    canardCleanupStaleTransfers(&ins, 5000000);             /* 5 s of uptime */
+    const CanardCANFrame* f = canardPeekTxQueue(&ins);
+    printf("kept %d", f != NULL);
+#if CANARD_ENABLE_DEADLINE
+    printf(" deadline %llu", f != NULL ? (unsigned long long)f->deadline_usec : 1ULL);
+    canardPopTxQueue(&ins);
+    if (send(&ins, 4000000) != 1) return 3;                 /* one that has passed */
+    canardCleanupStaleTransfers(&ins, 5000000);
+    printf(" expired %d", canardPeekTxQueue(&ins) == NULL);
+#endif
+    printf("\n");
+    return 0;
+}
+""", extra=extra).strip()
+
+    def test_canard_shim_sends_without_deadline_do_not_expire(self):
+        self.assertEqual(self._shim_deadlines([]), 'kept 1')
+        self.assertEqual(self._shim_deadlines(['-DCANARD_ENABLE_DEADLINE=1']), 'kept 1 deadline 0 expired 1')
+
+    def test_bootloader_node_id_past_127_is_anonymous(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, {'uavcan.protocol.NodeStatus': 'both'}, profile='bootloader')
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include "dronecan.h"
+static int nsent; static uint32_t last_id;
+void dc_frame_send(const dc_frame_t* f) { nsent++; last_id = f->id; }
+int main(void) {
+    static uint8_t buf[DC_TINY_BUFFER_SIZE];
+    dc_tiny_t t;
+    const uint8_t p[7] = {0};
+    dc_tiny_init(&t, 128, buf, sizeof buf);
+    dc_tiny_send(&t, DC_TRANSFER_MESSAGE, 341, 0x1234, 0, 16, 0, p, 7);   /* anonymous: NodeStatus refused */
+    printf("%u %d\n", t.node_id, nsent);
+    t.node_id = 200;                                                     /* set directly past 7 bits */
+    dc_tiny_send(&t, DC_TRANSFER_MESSAGE, 341, 0x1234, 0, 16, 0, p, 7);
+    printf("%d\n", nsent);
+    t.node_id = 20;
+    dc_tiny_send(&t, DC_TRANSFER_MESSAGE, 341, 0x1234, 0, 16, 0, p, 7);
+    printf("%d %d\n", nsent, (int)((last_id >> 7) & 1U));
+    return 0;
+}
+""")
+        self.assertEqual(out.split(), ['0', '0', '0', '1', '0'])
+
+    def test_io_hook_removing_itself_does_not_hide_the_next(self):
+        from dronecan.driver.common import AbstractDriver, CANFrame
+        driver = AbstractDriver()
+        seen = []
+
+        def first(direction, frame):
+            seen.append('first')
+            remover.remove()
+        remover = driver.add_io_hook(first)
+        driver.add_io_hook(lambda direction, frame: seen.append('second'))
+        frame = CANFrame(0x1001550A, b'\xc0', True)
+        driver._rx_hook(frame)
+        driver._tx_hook(frame)
+        self.assertEqual(seen, ['first', 'second', 'second'])
+
+    def test_zero_clock_rate_error_is_kept(self):
+        from dronecan.driver.timestamp_estimator import TimestampEstimator
+        self.assertEqual(TimestampEstimator(max_rate_error=0).max_rate_error, 0.0)
+        self.assertEqual(TimestampEstimator().max_rate_error, TimestampEstimator.DEFAULT_MAX_DRIFT_PPM / 1e6)
 
 
 if __name__ == '__main__':
