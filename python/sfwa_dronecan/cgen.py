@@ -280,6 +280,7 @@ def feature_defines(plan):
         ('DC_FEATURE_TAO_OPEN', f['tao_open']),
         ('DC_FEATURE_SERVICES', f['services']),
         ('DC_FEATURE_ALLOCATION', f['allocation']),
+        ('DC_FEATURE_ALLOCATOR', f['allocator']),
         ('DC_FEATURE_CANARD_SHIM', f['canard_shim']),
     ]
     out = ['/* Build switches derived from the configured types (profile %s, frames %s). */' % (cfg.profile, cfg.frame)]

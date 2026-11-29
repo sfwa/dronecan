@@ -123,8 +123,8 @@ def add_config_args(g):
     g.add_argument('--names', action='store_true', help='add type signatures and type and field names to the schema blob, for tools')
     g.add_argument('--codec', action='append', dest='codecs', metavar='NAME=fast|interpreter',
                    help='implement a type with generated code (default) or the interpreter (repeatable)')
-    g.add_argument('--services', metavar='node[,allocation]',
-                   help='built-in node services: node (NodeStatus, GetNodeInfo), allocation (ID allocation client)')
+    g.add_argument('--services', metavar='node[,allocation][,allocator]',
+                   help='built-in node services: node (NodeStatus, GetNodeInfo), allocation (ID allocation client), allocator (ID allocator server)')
     g.add_argument('--dsdlc', action='store_true',
                    help='also emit dronecan_dsdlc-compatible functions, headers and libcanard C++ wrappers')
     g.add_argument('--reflective', dest='reflective', action='store_true', default=None,

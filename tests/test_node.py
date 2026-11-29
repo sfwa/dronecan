@@ -160,6 +160,18 @@ class Transport(unittest.TestCase):
             print('\n' + r.stdout.strip(), file=sys.stderr)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr[-3000:])
 
+    def test_allocator_service(self):
+        for frame in ('both', 'classic'):
+            tmp = tempfile.mkdtemp()
+            build(tmp, frame, ('node', 'allocation', 'allocator'))
+            exe = os.path.join(tmp, 'allocator')
+            subprocess.check_call([CC, '-std=c11', '-Wall', '-Wextra', '-Werror'] + SAN +
+                                  ['-I' + tmp, os.path.join(HERE, 'allocator_scenarios.c'), os.path.join(tmp, 'dronecan.c'),
+                                   '-o', exe])
+            r = subprocess.run([exe], capture_output=True, text=True)
+            print('\n' + r.stdout.strip(), file=sys.stderr)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr[-3000:])
+
 
 if __name__ == '__main__':
     unittest.main()

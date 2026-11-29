@@ -40,12 +40,15 @@ PROFILES = ('full', 'bootloader')
 FRAMES = ('classic', 'fd', 'both')
 MODES = ('encode', 'decode', 'view')
 CODECS = ('fast', 'interpreter')
-SERVICES = ('node', 'allocation')
+SERVICES = ('node', 'allocation', 'allocator')
 # Types and directions each built-in service needs.
 SERVICE_TYPES = {
     'node': {'uavcan.protocol.NodeStatus': {'*': {'encode'}},
              'uavcan.protocol.GetNodeInfo': {'request': {'decode'}, 'response': {'encode'}}},
     'allocation': {'uavcan.protocol.dynamic_node_id.Allocation': {'*': {'encode', 'decode'}}},
+    'allocator': {'uavcan.protocol.dynamic_node_id.Allocation': {'*': {'encode', 'decode'}},
+                  'uavcan.protocol.NodeStatus': {'*': {'decode'}},
+                  'uavcan.protocol.GetNodeInfo': {'request': {'encode'}, 'response': {'decode'}}},
 }
 
 
@@ -96,8 +99,8 @@ class Config:
         for sv in self.services:
             if sv not in SERVICES:
                 raise ConfigError('unknown service %r (use %s)' % (sv, ', '.join(SERVICES)))
-        if 'allocation' in self.services and 'node' not in self.services:
-            raise ConfigError('the allocation service needs the node service')
+        if ('allocation' in self.services or 'allocator' in self.services) and 'node' not in self.services:
+            raise ConfigError('the allocation/allocator services need the node service')
         if self.services and profile == 'bootloader':
             raise ConfigError('the built-in services need the full profile')
         # The value-list API (dc_encode_values, dc_decode_values) and the schema's data type ID
@@ -250,7 +253,8 @@ class Plan:
         f = dict(wide=False, float16=False, float16_encode=False, float16_decode=False, union=False,
                  struct_arrays=False, tao_open=False, encode=False, decode=False, view=False,
                  truncated=False, services='node' in self.config.services,
-                 allocation='allocation' in self.config.services, canard_shim=self.config.canard_shim,
+                 allocation='allocation' in self.config.services,
+                 allocator='allocator' in self.config.services, canard_shim=self.config.canard_shim,
                  max_payload=0)
         for t in self.types:
             for pname, part in t.parts():
