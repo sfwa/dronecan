@@ -135,6 +135,7 @@ void dc_tiny_send(const dc_tiny_t* t, uint8_t transfer, uint16_t dtid, uint16_t 
     dc_frame_t f;
     const uint8_t cap = (uint8_t)(DC_FRAME_MAX - 1U);
     if (transfer > DC_TRANSFER_MESSAGE) return;      /* not a message, request or response */
+    if (priority > 31U) return;                      /* 5 bits: masking would pick another priority */
     /* An anonymous node sends only single-frame messages (4.1). */
     if (t->node_id == 0U && (transfer != DC_TRANSFER_MESSAGE || length > cap || dtid > 3U)) return;
     f.iface = 1U;                        /* the one interface */

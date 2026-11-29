@@ -30,10 +30,17 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Sixteenth review:
+- the bootloader refuses priorities past 31; the default transmit deadline applies at time zero;
+  the allocation client refuses node IDs 126 and 127; the allocator grants nothing its full table
+  cannot record, and the ID a moved unique ID leaves stays occupied until the table is cleared;
+- the node monitor dispatches over a snapshot; SLCAN drops and counts frames when its receive
+  queue is full; multicast packets with the RTR or error flag are dropped.
+
 Fifteenth review (the C allocator):
 - discovery replies are decoded into the allocator's own instance; a seeded binding is checked
   with GetNodeInfo when its ID announces, so another node there takes the ID; moving a unique ID
-  removes the binding it lands on and frees the ID it leaves.
+  removes the binding it lands on (and reports the ID it leaves unbound).
 
 Fourteenth review:
 - an additive load_dsdl reports a data type ID it takes from another loaded type; the libcanard shim does
@@ -1156,8 +1163,7 @@ print(written)
     def test_slcan_standard_fd_record(self):
         import queue
         from dronecan.driver import slcan
-        w = slcan.RxWorker.__new__(slcan.RxWorker)
-        w._output_queue = queue.Queue()
+        w = slcan.RxWorker(type('Conn', (), {'timeout': None})(), queue.Queue(), None, None, lambda: False)
         w._process_slcan_line(b'd1239' + b'00' * 12, 1.0, 2.0)
         f = w._output_queue.get_nowait()
         self.assertEqual((f.id, f.extended, f.canfd, len(f.data)), (0x123, False, True, 12))
@@ -1834,10 +1840,8 @@ for call in (lambda: s.send(b'\\x00' * 16), lambda: s.recv(72)):
         import queue
         from dronecan.driver import slcan
         from dronecan.driver.common import DriverError
-        w = slcan.RxWorker.__new__(slcan.RxWorker)
-        w._output_queue = queue.Queue()
         stamp = type('Stamp', (), {'update': lambda self, hw, local: local})()
-        w._ts_estimator_mono = w._ts_estimator_real = stamp
+        w = slcan.RxWorker(type('Conn', (), {'timeout': None})(), queue.Queue(), stamp, stamp, lambda: False)
         for bad in (b't1238' + b'00' * 7, b't1238' + b'00' * 7 + b'0', b't1238' + b'00' * 8 + b'12',
                     b'T123456788' + b'11' * 3, b'D123456789' + b'00' * 11, b't12', b'T1234'):
             with self.assertRaises(DriverError, msg=bad):
@@ -3131,7 +3135,7 @@ int main(void) {
 ALLOCATOR_TYPES = {'uavcan.protocol.NodeStatus': 'both', 'uavcan.protocol.GetNodeInfo': 'both',
                    'uavcan.protocol.dynamic_node_id.Allocation': 'both'}
 
-ALLOCATOR_BUS = r"""
+ALLOCATOR_BUS_RUN = r"""
 #include <stdio.h>
 #include <string.h>
 #include "dronecan.h"
@@ -3193,7 +3197,9 @@ static void run(uint8_t static_id, const int (*seeds)[2], int nseeds)
     printf("allocated %u uid1 %u uid2 %u\n", nodes[2].node_id, dc_allocator_find_uid(&svcs[0], u1),
            dc_allocator_find_uid(&svcs[0], u2));
 }
+"""
 
+ALLOCATOR_BUS = ALLOCATOR_BUS_RUN + r"""
 int main(void)
 {
     /* The table (from storage) binds unique ID 2 to 42, but another node now holds 42. */
@@ -3232,11 +3238,11 @@ class FifteenthReview(unittest.TestCase):
         tmp = tempfile.mkdtemp()
         generate(tmp, ALLOCATOR_TYPES, services=('node', 'allocation', 'allocator'))
         out = run_c(tmp, ALLOCATOR_BUS).split('--\n')[1].splitlines()
-        # Unique ID 1 moves from 42 to 50: unique ID 3 loses 50, and 42 (held by the seed alone)
-        # is freed and reported unbound.
+        # Unique ID 1 moves from 42 to 50: unique ID 3 loses 50, and 42 is reported unbound (it
+        # stays occupied until the table is cleared).
         self.assertIn('cb 50 1', out)
         self.assertIn('cb 42 -1', out)
-        self.assertEqual(out[-2:], ['allocated 125 uid1 50 uid2 125', 'occupied 42 0 50 1'])
+        self.assertEqual(out[-2:], ['allocated 125 uid1 50 uid2 125', 'occupied 42 1 50 1'])
 
     def test_seeding_a_unique_id_elsewhere_moves_it(self):
         tmp = tempfile.mkdtemp()
@@ -3257,8 +3263,188 @@ int main(void) {
     return 0;
 }
 """)
-        # One binding (a on 50); b's is replaced, and 42 is free again.
-        self.assertEqual(out.split(), ['1', '50', '0', '0', '1'])
+        # One binding (a on 50); b's is replaced. 42 stays occupied until the table is cleared.
+        self.assertEqual(out.split(), ['1', '50', '0', '1', '1'])
+
+
+
+class SixteenthReview(unittest.TestCase):
+    def test_bootloader_refuses_priority_past_31(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, {'uavcan.protocol.NodeStatus': 'both'}, profile='bootloader')
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include "dronecan.h"
+static int nsent; static uint32_t last_id;
+void dc_frame_send(const dc_frame_t* f) { nsent++; last_id = f->id; }
+int main(void) {
+    static uint8_t buf[DC_TINY_BUFFER_SIZE];
+    dc_tiny_t t;
+    dc_tiny_init(&t, 20, buf, sizeof buf);
+    const uint8_t p[1] = {0};
+    dc_tiny_send(&t, DC_TRANSFER_MESSAGE, 341, 0x1234, 0, 32, 0, p, 1);     /* would be priority 0 */
+    printf("%d\n", nsent);
+    dc_tiny_send(&t, DC_TRANSFER_MESSAGE, 341, 0x1234, 0, 31, 0, p, 1);
+    printf("%d %u\n", nsent, (unsigned)(last_id >> 24));
+    return 0;
+}
+""")
+        self.assertEqual(out.split(), ['0', '1', '31'])
+
+    def test_default_deadline_applies_at_time_zero(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, {'uavcan.protocol.NodeStatus': 'both'})
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+static _Alignas(8) uint8_t arena[1 << 13];
+int main(void) {
+    dc_node_t n; dc_node_config_t c; memset(&c, 0, sizeof c);
+    c.node_id = 10; c.tx_capacity = 8; c.tid_slots = 2;
+    if (dc_node_init(&n, &c, arena, sizeof arena) != DC_OK) return 2;
+    const uint8_t p[7] = {0};
+    if (dc_publish(&n, UAVCAN_PROTOCOL_NODESTATUS_ID, UAVCAN_PROTOCOL_NODESTATUS_CRC_SEED, 16, p, 7, 0) != 1) return 3;
+    const int still = dc_tx_peek(&n, 0, 0) != NULL;               /* no clock: kept */
+    const int late = dc_tx_peek(&n, 0, 2000000) != NULL;          /* past now + DC_TX_TIMEOUT_US */
+    printf("%d %d %u\n", still, late, (unsigned)n.stats.tx_expired);
+    return 0;
+}
+""")
+        self.assertEqual(out.split(), ['1', '0', '1'])
+
+    def test_allocation_client_refuses_tool_node_ids(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, ALLOCATOR_TYPES, services=('node', 'allocation'))
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+static _Alignas(8) uint8_t arena[1 << 14];
+static uint32_t rnd(void* u) { (void)u; return 12345U; }
+int main(void) {
+    static dc_services_t s;
+    for (int i = 0; i < 16; i++) s.info.hardware_version.unique_id[i] = (uint8_t)(i + 1);
+    s.random = rnd;
+    const dc_subscription_t subs[] = { DC_SERVICES_SUBSCRIPTIONS(&s) };
+    dc_node_t n; dc_node_config_t c; memset(&c, 0, sizeof c);
+    c.subscriptions = subs; c.subscription_count = (uint8_t)(sizeof subs / sizeof subs[0]);
+    c.node_id = 0; c.tx_capacity = 16; c.tid_slots = 2;
+    if (dc_node_init(&n, &c, arena, sizeof arena) != DC_OK) return 2;
+    dc_services_init(&s, &n, 1000000);
+    const uint8_t ids[3] = {126, 127, 77};
+    for (int k = 0; k < 3; k++) {
+        struct uavcan_protocol_dynamic_node_id_Allocation m; memset(&m, 0, sizeof m);
+        m.node_id = ids[k];
+        m.unique_id.len = 16;
+        memcpy(m.unique_id.data, s.info.hardware_version.unique_id, 16);
+        uint8_t buf[UAVCAN_PROTOCOL_DYNAMIC_NODE_ID_ALLOCATION_MAX_SIZE];
+        const int32_t len = dc_encode_uavcan_protocol_dynamic_node_id_Allocation(&m, buf, true);
+        if (len < 0) return 3;
+        dc_transfer_t t; memset(&t, 0, sizeof t);
+        t.payload = buf; t.length = (uint16_t)len; t.transfer = DC_TRANSFER_MESSAGE; t.source = 10;
+        t.data_type_id = UAVCAN_PROTOCOL_DYNAMIC_NODE_ID_ALLOCATION_ID; t.timestamp_us = 2000000U + (uint64_t)k;
+        dc_services_on_allocation(&n, &t, &s);
+        printf("%u\n", n.node_id);
+    }
+    return 0;
+}
+""")
+        # 126 and 127 are for maintenance tools: the node keeps asking, and takes 77.
+        self.assertEqual(out.split(), ['0', '0', '77'])
+
+    def test_allocator_grants_nothing_a_full_table_cannot_record(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, ALLOCATOR_TYPES, services=('node', 'allocation', 'allocator'))
+        # Two entries: the allocator's own, and the static node found on 50 (replacing the seed).
+        out = run_c(tmp, ALLOCATOR_BUS_RUN + r"""
+int main(void)
+{
+    static const int seeds[][2] = {{50, 3}};
+    run(50, seeds, 1);
+    printf("occupied 125 %d entries %u\n", dc_allocator_is_occupied(&svcs[0], 125), dc_allocator_count(&svcs[0]));
+    return 0;
+}
+""", extra=['-DDC_ALLOCATOR_MAX_ENTRIES=2U']).splitlines()
+        self.assertEqual(out[-2:], ['allocated 0 uid1 50 uid2 0', 'occupied 125 0 entries 2'])
+
+    def test_vacated_id_stays_occupied_until_cleared(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, ALLOCATOR_TYPES, services=('node', 'allocation', 'allocator'))
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+int main(void) {
+    static dc_services_t s;
+    uint8_t a[16];
+    memset(a, 0xA1, 16);
+    dc_allocator_seed(&s, 42, a);
+    dc_allocator_seed(&s, 50, a);
+    printf("%d %d\n", dc_allocator_is_occupied(&s, 42), dc_allocator_is_occupied(&s, 50));
+    dc_allocator_clear(&s);
+    printf("%d %d\n", dc_allocator_is_occupied(&s, 42), dc_allocator_is_occupied(&s, 50));
+    return 0;
+}
+""")
+        self.assertEqual(out.split(), ['1', '1', '0', '0'])
+
+    def test_node_monitor_callback_removing_itself_does_not_hide_the_next(self):
+        import types
+        from dronecan.app.node_monitor import NodeMonitor
+        handle = types.SimpleNamespace(remove=lambda: None)
+        node = types.SimpleNamespace(add_handler=lambda *a, **k: handle, periodic=lambda *a, **k: handle)
+        monitor = NodeMonitor(node)
+        seen = []
+
+        def first(event):
+            seen.append('first')
+            remover.remove()
+        remover = monitor.add_update_handler(first)
+        monitor.add_update_handler(lambda event: seen.append('second'))
+        monitor._call_event_handlers(object())
+        monitor._call_event_handlers(object())
+        self.assertEqual(seen, ['first', 'second', 'second'])
+
+    def test_slcan_full_receive_queue_drops_and_counts(self):
+        import queue
+        import types
+        from dronecan.driver import slcan
+        rx = queue.Queue(maxsize=1)
+        worker = slcan.RxWorker(types.SimpleNamespace(timeout=None), rx, None, None, lambda: False)
+        with self.assertLogs('dronecan.driver.common', 'WARNING'):
+            for _ in range(3):
+                worker._process_slcan_line(b'T1E01550A1C0', local_ts_mono=1.0, local_ts_real=2.0)
+        self.assertEqual(rx.qsize(), 1)
+        self.assertEqual(worker._overflow.dropped, 2)
+        rx.get_nowait()
+        worker._process_slcan_line(b'T1E01550A1C1', local_ts_mono=1.0, local_ts_real=2.0)
+        self.assertEqual(bytes(rx.get_nowait().data), b'\xc1')       # flows again once drained
+
+    def test_mcast_drops_rtr_and_error_frames(self):
+        import importlib
+        import struct
+        import time
+        m = importlib.import_module('dronecan.driver.mcast')
+
+        def packet(message_id):
+            body = struct.pack('<HI', 0, message_id) + b'\xc0'
+            return struct.pack('<HH', m.MCAST_MAGIC, m.common.crc16_from_bytes(body)) + body, ('10.0.0.2', 5000)
+
+        eff = 1 << 31
+        packets = [packet(eff | (1 << 30) | 5),        # RTR flag: dropped
+                   packet(eff | (1 << 29) | 6),        # error flag: dropped
+                   packet(0x800 | 7),                  # standard ID past 11 bits: dropped
+                   packet(eff | 8),
+                   packet(0x123)]                      # a standard frame
+        _, rx, finish = TenthReview._mcast_worker(self, packets, ('10.0.0.1', 5000))
+        try:
+            got = [(f.id, f.extended) for f in (rx.get(timeout=10) for _ in range(2))]
+            time.sleep(0.1)
+            self.assertTrue(rx.empty())
+        finally:
+            finish()
+        self.assertEqual(got, [(8, True), (0x123, False)])
 
 
 if __name__ == '__main__':

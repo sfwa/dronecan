@@ -663,7 +663,11 @@ int32_t dc_send(dc_node_t* n, const dc_tx_t* x, uint64_t now)
     const uint8_t all = (uint8_t)((1U << n->cfg.interfaces) - 1U);
     const uint8_t mask = x->iface_mask ? (uint8_t)(x->iface_mask & all) : all;
     if (mask == 0U) return DC_ERR_ARGUMENT;      /* names only interfaces the node does not have */
-    const uint64_t deadline = x->deadline_us ? x->deadline_us : (now ? now + DC_TX_TIMEOUT_US : 0U);
+    /* The default deadline is relative to now, time zero included (a deadline of 0 never expires);
+     * a caller with no clock passes now = 0 throughout, and frames expire only when peeked with a
+     * time past their deadline. */
+    const uint64_t deadline = x->deadline_us ? x->deadline_us
+                            : (now <= UINT64_MAX - DC_TX_TIMEOUT_US ? now + DC_TX_TIMEOUT_US : UINT64_MAX);
     const uint8_t tid = x->transfer_id & 0x1FU;
 
     /* The frames carry a stream: CRC (multi-frame only), payload, last-frame CAN FD padding. */

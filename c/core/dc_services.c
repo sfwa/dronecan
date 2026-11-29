@@ -105,7 +105,7 @@ static void allocation_client_rx(dc_node_t* node, const dc_transfer_t* t, dc_ser
         s->followup_at_us = t->timestamp_us +
                             random_ms(s, UAVCAN_PROTOCOL_DYNAMIC_NODE_ID_ALLOCATION_MIN_FOLLOWUP_DELAY_MS,
                                       UAVCAN_PROTOCOL_DYNAMIC_NODE_ID_ALLOCATION_MAX_FOLLOWUP_DELAY_MS);
-    } else if (m.node_id != 0U) {     /* rule E: allocated */
+    } else if (m.node_id >= 1U && m.node_id <= 125U) {     /* rule E: allocated (126, 127: tools only) */
         dc_node_set_id(node, m.node_id);
         s->next_status_us = t->timestamp_us;
     }
@@ -160,14 +160,14 @@ static void alloc_notify(dc_services_t* s, uint8_t node_id, const uint8_t uid[16
 }
 
 /* Binds uid to node_id as one operation: any other unique ID bound to node_id loses its binding,
- * and so does the node ID uid was bound to before, which is freed unless a node was seen there.
- * A NULL or all-zero uid marks node_id occupied by a node whose unique ID is not known, which no
- * binding can claim: an existing binding to it is dropped. */
+ * and so does the node ID uid was bound to before (which stays occupied until the table is
+ * cleared or the allocator restarts).  A NULL or all-zero uid marks node_id occupied by a node
+ * whose unique ID is not known, which no binding can claim: an existing binding to it is dropped.
+ * A full table stores nothing and changes no occupancy: false. */
 static bool alloc_store_entry(dc_services_t* s, uint8_t node_id, const uint8_t uid[16], bool notify)
 {
     static const uint8_t none[16] = {0};
     if (node_id == 0U || node_id > 127U) return false;
-    mask_set(s->alloc_occupied, node_id);
     const bool known = uid != NULL && !uid_is_zero(uid);
 
     uint8_t mine = DC_ALLOCATOR_MAX_ENTRIES, held = DC_ALLOCATOR_MAX_ENTRIES, empty = DC_ALLOCATOR_MAX_ENTRIES;
@@ -182,16 +182,21 @@ static bool alloc_store_entry(dc_services_t* s, uint8_t node_id, const uint8_t u
         }
     }
     if (!known) {
+        mask_set(s->alloc_occupied, node_id);
         if (held != DC_ALLOCATOR_MAX_ENTRIES) {
             dc_zero(&s->alloc_entries[held], sizeof s->alloc_entries[held]);
             alloc_notify(s, node_id, none, notify);
         }
         return true;
     }
-    if (mine != DC_ALLOCATOR_MAX_ENTRIES && s->alloc_entries[mine].node_id == node_id) return true;   /* unchanged */
+    if (mine != DC_ALLOCATOR_MAX_ENTRIES && s->alloc_entries[mine].node_id == node_id) {   /* unchanged */
+        mask_set(s->alloc_occupied, node_id);
+        return true;
+    }
 
     const uint8_t slot = mine != DC_ALLOCATOR_MAX_ENTRIES ? mine : held != DC_ALLOCATOR_MAX_ENTRIES ? held : empty;
     if (slot == DC_ALLOCATOR_MAX_ENTRIES) return false;
+    mask_set(s->alloc_occupied, node_id);
     const uint8_t vacated = mine != DC_ALLOCATOR_MAX_ENTRIES ? s->alloc_entries[mine].node_id : 0U;
     if (held != DC_ALLOCATOR_MAX_ENTRIES && held != slot) {
         dc_zero(&s->alloc_entries[held], sizeof s->alloc_entries[held]);
@@ -199,14 +204,7 @@ static bool alloc_store_entry(dc_services_t* s, uint8_t node_id, const uint8_t u
     s->alloc_entries[slot].node_id = node_id;
     dc_copy(s->alloc_entries[slot].unique_id, uid, 16U);
     alloc_notify(s, node_id, uid, notify);
-    if (vacated != 0U) {
-        /* The old ID was held for this unique ID alone unless a node was seen on it. */
-        if (!mask_get(s->alloc_checked, vacated) && !mask_get(s->alloc_discover, vacated) &&
-            s->alloc_discover_node != vacated) {
-            mask_clear(s->alloc_occupied, vacated);
-        }
-        alloc_notify(s, vacated, none, notify);
-    }
+    if (vacated != 0U) alloc_notify(s, vacated, none, notify);
     return true;
 }
 
@@ -315,9 +313,12 @@ static void allocator_server_rx(dc_node_t* node, const dc_transfer_t* t, dc_serv
     if (allocated == 0U) {
         allocated = alloc_find_free(s, m.node_id);
         if (allocated != 0U) {
-            (void)alloc_store_entry(s, allocated, s->alloc_query_uid, true);
-            mask_set(s->alloc_checked, allocated);
-            mask_clear(s->alloc_discover, allocated);
+            if (alloc_store_entry(s, allocated, s->alloc_query_uid, true)) {
+                mask_set(s->alloc_checked, allocated);
+                mask_clear(s->alloc_discover, allocated);
+            } else {
+                allocated = 0U;        /* table full: an ID granted unrecorded could be granted twice */
+            }
         }
     }
     if (allocated != 0U) {

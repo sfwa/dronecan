@@ -109,7 +109,8 @@ class NodeMonitor(object):
         return self.UpdateHandlerRemover(lambda: self._update_callbacks.remove(callback))
 
     def _call_event_handlers(self, event):
-        for cb in self._update_callbacks:
+        # A snapshot: a callback removing itself does not hide the next one (sfwa-dronecan).
+        for cb in list(self._update_callbacks):
             cb(event)
 
     def exists(self, node_id):

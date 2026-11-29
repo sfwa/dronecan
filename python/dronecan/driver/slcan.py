@@ -19,7 +19,7 @@ import threading
 import copy
 import time
 from logging import getLogger
-from .common import DriverError, TxQueueFullError, CANFrame, AbstractDriver
+from .common import DriverError, TxQueueFullError, CANFrame, AbstractDriver, RxOverflow
 from .timestamp_estimator import TimestampEstimator
 
 try:
@@ -211,6 +211,7 @@ class RxWorker:
     def __init__(self, conn, rx_queue, ts_estimator_mono, ts_estimator_real, termination_condition):
         self._conn = conn
         self._output_queue = rx_queue
+        self._overflow = RxOverflow('slcan')     # a full queue drops frames; the worker keeps running
         self._ts_estimator_mono = ts_estimator_mono
         self._ts_estimator_real = ts_estimator_real
         self._termination_condition = termination_condition
@@ -293,7 +294,7 @@ class RxWorker:
             ts_real = local_ts_real
 
         frame = CANFrame(packet_id, packet_data, (id_len == 8), ts_monotonic=ts_mono, ts_real=ts_real, canfd=canfd)
-        self._output_queue.put_nowait(frame)
+        self._overflow.put(self._output_queue, frame)
 
     def _process_many_slcan_lines(self, lines, ts_mono, ts_real):
         for slc in lines:

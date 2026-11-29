@@ -100,10 +100,11 @@ ID allocation client; `allocator` adds the centralized allocator server. Its tab
 from storage (`dc_allocator_seed`); a seeded binding is not trusted on its own: when a node
 announces on that ID, the allocator asks it for its unique ID before granting the ID again.
 `on_allocated` reports every binding change, with an all-zero unique ID when a node ID loses its
-binding (its unique ID moved, or a node reporting no unique ID holds it). `tid_slots` holds the
-transfer ID of each stream the node sends; a slot is reused only after its stream has been idle for
-the 2 s transfer ID timeout (4.1), so `dc_publish` and `dc_request` return `DC_ERR_FULL` when every
-slot is busy.
+binding (its unique ID moved, or a node reporting no unique ID holds it); the ID a unique ID moves
+away from stays occupied until `dc_allocator_clear` or a restart. A full table grants nothing, and
+the allocation client takes only node IDs 1 to 125. `tid_slots` holds the transfer ID of each stream
+the node sends; a slot is reused only after its stream has been idle for the 2 s transfer ID timeout
+(4.1), so `dc_publish` and `dc_request` return `DC_ERR_FULL` when every slot is busy.
 
 ```c
 static dc_services_t svc;                       /* fill svc.info: name, versions, unique ID */
@@ -221,6 +222,9 @@ What changes against pydronecan:
   both (the new type takes the ID over, as in pydronecan). A transfer mixing CAN FD and classic
   frames is decoded with TAO on and off, and refused when both readings decode and differ.
   `DroneCANSerial` takes replies only from its own serial device (any, with -1).
+- SLCAN drops and counts frames when its receive queue is full, as the multicast and MAVLink
+  drivers do; multicast packets with the RTR or error flag, or a standard ID past 11 bits, are
+  dropped. The node monitor's update callbacks dispatch over a snapshot.
 
 Checks:
 
