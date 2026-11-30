@@ -619,6 +619,10 @@ def make_node(can_device_name, **kwargs):
     :param kwargs: These arguments will be supplied to the CAN driver factory and to the node constructor.
     """
     can = driver.make_driver(can_device_name, **kwargs)
+    if kwargs.get('clock') is None and getattr(can, 'clock', None) is not None:
+        # sfwa-dronecan: a vbus: node runs on its bus's clock, the time its frames carry, so its
+        # NodeStatus, request timeouts and transfer ages follow VirtualBus.run().
+        kwargs['clock'] = can.clock
     return Node(can, **kwargs)
 
 

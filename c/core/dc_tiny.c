@@ -134,6 +134,7 @@ void dc_tiny_send(const dc_tiny_t* t, uint8_t transfer, uint16_t dtid, uint16_t 
 {
     dc_frame_t f;
     const uint8_t cap = (uint8_t)(DC_FRAME_MAX - 1U);
+    if (t == NULL || (payload == NULL && length != 0U)) return;     /* nothing to send from */
     if (transfer > DC_TRANSFER_MESSAGE) return;      /* not a message, request or response */
     if (priority > 31U) return;                      /* 5 bits: masking would pick another priority */
     if (t->node_id > 127U) return;                   /* set past 7 bits: it would turn into a service bit */

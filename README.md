@@ -198,7 +198,8 @@ What changes against pydronecan:
 - Nodes accept `clock=` (simulated time) and report `transport_stats()`.
 - SLCAN needs no pyserial on Linux and macOS (termios); `vbus:` and `sfwa_dronecan.vbus` give
   an in-process bus with a simulated clock, seeded frame loss, duplication, reordering and bus
-  errors, and attach C nodes built as shared libraries (`CNodeLibrary`).
+  errors, and attach C nodes built as shared libraries (`CNodeLibrary`). `make_node('vbus:name')` runs its node
+  on the bus's clock unless given `clock=`.
 - `dronecan.app` adds `param_client` and `firmware_update` to pydronecan's node monitor,
   allocator, file server and collectors; `sfwa_dronecan.aio` wraps a node for asyncio.
 
@@ -212,7 +213,9 @@ What changes against pydronecan:
   node's default.
 - The allocator records a different node found on an ID it allocated (one configured
   statically, say), so the node it was allocated to is given a free ID when it next asks. Its
-  `dynamic_node_id_range` must be ordered and within 1..125 (ValueError otherwise).
+  `dynamic_node_id_range` must be ordered and within 1..125 (ValueError otherwise). A unique ID
+  found on another node ID is bound there only: the ID it left stays occupied, bound to no unique
+  ID, until the table is cleared (as in the C allocator).
 - Nodes receive payloads up to 65,472 bytes (CAN FD padding takes the rest), so vendor types
   loaded later are delivered too. `load_dsdl(..., exclude_dist=True)` adds to the exported
   namespaces instead of replacing them.

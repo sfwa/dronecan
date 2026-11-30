@@ -51,8 +51,17 @@ class CentralizedServer(object):
             if unique_id is not None:
                 unique_id = sqlite3.Binary(unique_id)
             logger.debug('[CentralizedServer] AllocationTable update: %d %s', node_id, _unique_id_to_string(unique_id))
-            self._modify('''insert or replace into allocation (node_id, unique_id) values (?, ?);''',
-                         node_id, unique_id)
+            c = self.db.cursor()
+            if unique_id is not None:
+                # sfwa-dronecan: a unique ID is bound to one node ID. The ID it moves away from stays
+                # occupied, bound to no unique ID, until the table is cleared (rows written in the
+                # same second share a timestamp, so keeping both bindings left get_node_id to pick
+                # either one).
+                c.execute('''update allocation set unique_id = NULL where unique_id = ? and node_id != ?''',
+                          (unique_id, node_id))
+            c.execute('''insert or replace into allocation (node_id, unique_id) values (?, ?);''',
+                      (node_id, unique_id))
+            self.db.commit()
 
         def get_node_id(self, unique_id):
             assert isinstance(unique_id, bytes)

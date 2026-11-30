@@ -30,6 +30,11 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Nineteenth review:
+- the Python allocator binds a moved unique ID to its new node ID only (the ID it leaves stays
+  occupied, bound to nobody), so two moves in one second cannot hand out the old ID; the
+  bootloader refuses a NULL payload with a length; `make_node('vbus:...')` runs on the bus's clock.
+
 Eighteenth review:
 - a dsdlc build selecting one part of a service generates both halves; the file server answers a
   path that is not UTF-8; MAVCAN drops RTR, error and over-long standard frames; Linux interface
@@ -4047,6 +4052,67 @@ for index, bound in ((0, 0), (3, -1)):
                 del os.environ['CC']
             else:
                 os.environ['CC'] = saved
+
+
+class NineteenthReview(unittest.TestCase):
+    def test_allocator_binds_a_moved_unique_id_once(self):
+        import dronecan as dc
+        table = dc.app.dynamic_node_id.CentralizedServer.AllocationTable(':memory:')
+        try:
+            uids = [bytes([k] * 16) for k in (1, 2, 3)]
+            for k, uid in enumerate(uids):           # moved within the second: the rows' ts are equal
+                table.set(uid, 40 + 2 * k)
+                table.set(uid, 41 + 2 * k)
+            self.assertEqual([table.get_node_id(u) for u in uids], [41, 43, 45])
+            for old in (40, 42, 44):                  # the ID left behind stays occupied, bound to nobody
+                self.assertTrue(table.is_known_node_id(old))
+                self.assertIsNone(table.get_unique_id(old))
+            self.assertEqual(sorted(n for u, n in table.get_entries() if u is not None), [41, 43, 45])
+        finally:
+            table.close()
+
+    def test_bootloader_refuses_a_null_payload_with_a_length(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, {'uavcan.protocol.GetNodeInfo': 'both'}, profile='bootloader')
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+static int nsent;
+void dc_frame_send(const dc_frame_t* f) { (void)f; nsent++; }
+int main(void) {
+    static uint8_t buf[DC_TINY_BUFFER_SIZE];
+    dc_tiny_t t, anon;
+    dc_tiny_init(&t, 20, buf, sizeof buf);
+    dc_tiny_init(&anon, 0, buf, sizeof buf);
+    dc_tiny_send(&t, DC_TRANSFER_MESSAGE, 1, 0x1234, 0, 16, 0, NULL, 5);          /* one frame */
+    dc_tiny_send(&t, DC_TRANSFER_REQUEST, 1, 0x1234, 30, 16, 0, NULL, 40);        /* several */
+    dc_tiny_send(&anon, DC_TRANSFER_MESSAGE, 1, 0x1234, 0, 16, 0, NULL, 3);       /* discriminator CRC */
+    dc_tiny_send(NULL, DC_TRANSFER_MESSAGE, 1, 0x1234, 0, 16, 0, NULL, 0);
+    printf("%d ", nsent);
+    dc_tiny_send(&t, DC_TRANSFER_MESSAGE, 1, 0x1234, 0, 16, 0, NULL, 0);          /* empty: allowed */
+    printf("%d\n", nsent);
+    return 0;
+}
+""")
+        self.assertEqual(out.split(), ['0', '1'])
+
+    def test_named_vbus_node_runs_on_the_bus_clock(self):
+        import dronecan
+        from sfwa_dronecan.vbus import VirtualBus
+        name = 'review19-%d' % os.getpid()
+        node = dronecan.make_node('vbus:' + name, node_id=10)
+        bus = VirtualBus.named(name)
+        try:
+            self.assertIs(node._clock, bus.clock)
+            timed_out = []
+            node.request(dronecan.uavcan.protocol.GetNodeInfo.Request(), 99, timed_out.append, timeout=0.5)
+            start = bus.frames
+            bus.run(10.0, nodes=[node])                     # simulated seconds, run faster than real time
+            self.assertGreaterEqual(bus.frames - start, 9)   # NodeStatus each simulated second
+            self.assertEqual(timed_out, [None])              # the request timed out in simulated time
+        finally:
+            node.close()
 
 
 if __name__ == '__main__':
