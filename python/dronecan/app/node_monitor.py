@@ -193,12 +193,18 @@ class NodeMonitor(object):
 
         try:
             entry = self.get(e.transfer.source_node_id)
+            new_entry = False
         except KeyError:
             entry = self.Entry()
             self._registry[e.transfer.source_node_id] = entry
+            new_entry = True
 
         # noinspection PyProtectedMember
         entry._update_from_info(e)
+        if new_entry:
+            # sfwa-dronecan: a node first seen through a sniffed response is new too (its
+            # NodeStatus will find the entry and announce nothing).
+            self._call_event_handlers(self.UpdateEvent(entry, self.UpdateEvent.EVENT_ID_NEW))
 
         hw_unique_id = "".join(format(c, "02X") for c in e.response.hardware_version.unique_id)
         msg = (

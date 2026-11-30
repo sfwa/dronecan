@@ -179,6 +179,8 @@ class CNodeLibrary:
         now = int(bus.clock() * 1e6)
         while self.endpoint.queue:
             f = self.endpoint.queue.popleft()
+            if not f.extended:
+                continue        # DroneCAN uses 29-bit IDs only; the C node takes every ID as one
             data = bytes(f.data)
             self.lib.sim_rx(f.id, data, len(data), 1 if f.canfd else 0, now)
         self.lib.sim_tick(now)

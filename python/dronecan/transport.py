@@ -305,9 +305,12 @@ def _canonical_many(ptype, values):
     """Cast many primitives of one type in one C round trip."""
     if not values:
         return []
+    if len(values) > 0xFFFF:              # array sizes are 16 bits in the schema
+        return _canonical_many(ptype, values[:0xFFFF]) + _canonical_many(ptype, values[0xFFFF:])
     size = 1
     while size < len(values):
         size <<= 1
+    size = min(size, 0xFFFF)              # past 32768 values the next power of two does not fit
     at = dsdl.ArrayType(ptype, dsdl.ArrayType.MODE_DYNAMIC, size)
     w = _wrapper(at)
     c = _codec_for(w)

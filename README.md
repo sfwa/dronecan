@@ -112,6 +112,10 @@ return `DC_ERR_FULL` when every slot is busy. A reply to a waiting `dc_request` 
 session of its subscription busy takes over a finished one (never one mid-reassembly), so asking
 several servers in turn does not wait out the 2 s each sender otherwise keeps its session.
 A node takes up to `DC_MAX_IFACES` interfaces and never more than 8 (interface sets are 8-bit masks).
+Reception departs from chapter 4.1 in one place: a start frame whose transfer ID is behind the
+expected one (the backward half, modulo 32) does not restart the session, since links such as UDP
+multicast reorder frames and it is a late copy, not a new transfer. A sender that restarts its
+counter is followed again within 16 transfers, or after the 2 s timeout.
 
 ```c
 static dc_services_t svc;                       /* fill svc.info: name, versions, unique ID */
@@ -242,6 +246,9 @@ What changes against pydronecan:
   frames); pass `bustype=` to use python-can. A failed SocketCAN open closes its socket. MAVCAN
   drops frames with the RTR or error flag, or a standard ID past 11 bits. The file server answers
   a path that is not UTF-8 with an error instead of raising before it replies.
+- The node monitor announces a node first seen through a sniffed GetNodeInfo response as new
+  (pydronecan reported only an info update, and its NodeStatus then announced nothing). C nodes
+  on a virtual bus are not given standard (11-bit) frames.
 
 Checks:
 

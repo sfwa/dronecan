@@ -30,6 +30,11 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Twentieth review:
+- a start frame whose transfer ID is behind the expected one (reordered by UDP, say) is not
+  taken for a new transfer; a node first seen through a GetNodeInfo response is announced as new;
+  primitive arrays past 32768 values convert; C nodes on a virtual bus get no standard frames.
+
 Nineteenth review:
 - the Python allocator binds a moved unique ID to its new node ID only (the ID it leaves stays
   occupied, bound to nobody), so two moves in one second cannot hand out the old ID; the
@@ -4113,6 +4118,110 @@ int main(void) {
             self.assertEqual(timed_out, [None])              # the request timed out in simulated time
         finally:
             node.close()
+
+
+class TwentiethReview(unittest.TestCase):
+    SEED = 0x1234
+
+    def _frames(self, tids):
+        from sfwa_dronecan.runtime.transport import Transport as T, MESSAGE
+        tx = T(lambda *a: None, node_id=10)
+        out = {}
+        try:
+            for tid in tids:
+                tx.send(MESSAGE, 16383, self.SEED, bytes([tid, 0xEE]), tid, priority=16)
+                out[tid] = [(f.id, f.data) for f in tx.drain()]
+        finally:
+            tx.close()
+        return out
+
+    def test_reordered_older_transfer_id_is_not_delivered(self):
+        from sfwa_dronecan.runtime.transport import Transport as T
+        fr = self._frames(range(32))
+        rx, now = T(lambda t, d, s: self.SEED, node_id=1), 1000
+
+        def feed(tids, step=100):
+            nonlocal now
+            got = []
+            for tid in tids:
+                now += step
+                for cid, data in fr[tid]:
+                    got += [t.payload[0] for t in rx.rx(cid, data, now)[1]]
+            return got
+
+        try:
+            # 9 then a late 8: the 8 is old, not a new transfer; so is a late 9 after 10.
+            self.assertEqual(feed([9, 8, 10, 9, 12]), [9, 10, 12])
+            # A sender restarting its counter: followed once its ID is ahead again, or after 2 s.
+            self.assertEqual(feed([0, 1, 13, 14]), [13, 14])
+            self.assertEqual(feed([0], step=2100000), [0])
+        finally:
+            rx.close()
+
+    def test_node_monitor_announces_a_node_first_seen_by_its_info(self):
+        import types
+        import dronecan
+        ns = types.SimpleNamespace
+        node = ns(_clock=lambda: 1.0, add_handler=lambda *a, **k: ns(remove=lambda: None),
+                  periodic=lambda *a: ns(remove=lambda: None))
+        monitor = dronecan.app.node_monitor.NodeMonitor(node)
+        events = []
+        monitor.add_update_handler(lambda ev: events.append((ev.event_id, ev.entry.node_id)))
+        resp = dronecan.uavcan.protocol.GetNodeInfo.Response(name='peer')
+        monitor._on_info_response(ns(transfer=ns(source_node_id=42, ts_monotonic=1.0), response=resp))
+        status = dronecan.uavcan.protocol.NodeStatus(uptime_sec=5)
+        monitor._on_node_status(ns(transfer=ns(source_node_id=42, ts_monotonic=1.5), message=status,
+                                   node=ns(is_anonymous=False)))
+        self.assertEqual(events, [('new', 42), ('info_update', 42)])
+
+    def test_large_primitive_arrays_stay_usable(self):
+        ns_dir = os.path.join(tempfile.mkdtemp(), 'sfwavendor')
+        os.makedirs(ns_dir)
+        with open(os.path.join(ns_dir, '20121.Bits.uavcan'), 'w') as f:
+            f.write('bool[<=65535] bits\n')
+        script = """
+import sys
+import dronecan
+dronecan.load_dsdl(sys.argv[1])
+Bits = dronecan.thirdparty.sfwavendor.Bits
+m = Bits()
+m.bits = [True] * 40000
+m2 = Bits(bits=[1, 0] * 30000)
+print(len(m.bits), sum(m.bits), len(m2.bits), sum(m2.bits))
+"""
+        env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, 'python'))
+        r = subprocess.run([sys.executable, '-c', script, ns_dir], env=env, capture_output=True, text=True,
+                           timeout=120)
+        self.assertEqual(r.stdout.split(), ['40000', '40000', '60000', '30000'], r.stderr[-2000:])
+
+    def test_c_nodes_on_a_virtual_bus_get_no_standard_frames(self):
+        import ctypes
+        from sfwa_dronecan.vbus import VirtualBus, CNodeLibrary, Endpoint, Frame
+
+        class Lib:
+            def __init__(self):
+                self.ids = []
+
+            def sim_rx(self, can_id, data, n, fd, now):
+                self.ids.append(can_id)
+                return 0
+
+            def sim_tick(self, now):
+                pass
+
+            def sim_tx(self, *a):
+                return 0
+
+        bus = VirtualBus()
+        c = CNodeLibrary.__new__(CNodeLibrary)      # a C node without building one
+        c.lib, c.endpoint = Lib(), Endpoint(bus, 'cnode')
+        c._id, c._fd, c._data = ctypes.c_uint32(), ctypes.c_uint8(), (ctypes.c_uint8 * 64)()
+        bus.c_nodes.append(c)
+        sender = bus._endpoint('py')
+        bus.transmit(sender, Frame(0x0A, b'\x01\xc0', False, False))           # standard: not DroneCAN
+        bus.transmit(sender, Frame(0x1001550A, b'\x01\xc0', False, True))
+        bus.step(0.001)
+        self.assertEqual(c.lib.ids, [0x1001550A])
 
 
 if __name__ == '__main__':

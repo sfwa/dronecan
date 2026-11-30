@@ -563,7 +563,12 @@ int dc_rx_frame(dc_node_t* n, const dc_frame_t* f, uint64_t now)
     const bool non_wrapped = tid_distance(s->tid, m.tid) < 16U;
     const bool not_previous = tid_distance(m.tid, s->tid) > 1U;
     const bool switch_allowed = since > s->interval_us;
-    if (not_init || timed_out || (same_iface && sot && not_previous) || (switch_allowed && sot && non_wrapped)) {
+    /* A start frame on the same interface restarts the session only with a transfer ID ahead of
+     * the expected one (the forward half, as for an interface switch): one behind it is a late
+     * copy on a link that reorders frames (UDP multicast, say), not a new transfer.  A sender that
+     * restarts its counter is followed again within 16 transfers, or after the timeout. */
+    if (not_init || timed_out || (same_iface && sot && not_previous && non_wrapped) ||
+        (switch_allowed && sot && non_wrapped)) {
         end_reassembly(n, dynamic, s);
         s->state = (uint8_t)(ST_INIT | (s->state & ST_PREV));
         s->iface = m.iface;
