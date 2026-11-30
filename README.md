@@ -112,10 +112,10 @@ return `DC_ERR_FULL` when every slot is busy. A reply to a waiting `dc_request` 
 session of its subscription busy takes over a finished one (never one mid-reassembly), so asking
 several servers in turn does not wait out the 2 s each sender otherwise keeps its session.
 A node takes up to `DC_MAX_IFACES` interfaces and never more than 8 (interface sets are 8-bit masks).
-Reception departs from chapter 4.1 in one place: a start frame whose transfer ID is behind the
-expected one (the backward half, modulo 32) does not restart the session, since links such as UDP
-multicast reorder frames and it is a late copy, not a new transfer. A sender that restarts its
-counter is followed again within 16 transfers, or after the 2 s timeout.
+Reception follows chapter 4.1's transfer ID rule exactly: on one interface any start frame but a
+repeat of the previous transfer ID starts a new transfer, so a sender that restarts its counter is
+followed at once. The rule relies on CAN keeping one interface's frames in order; on a link that
+reorders them (UDP multicast, a virtual bus with reordering) a late, older transfer is delivered.
 
 ```c
 static dc_services_t svc;                       /* fill svc.info: name, versions, unique ID */

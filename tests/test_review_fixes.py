@@ -31,8 +31,8 @@ Seventh review:
 - the allocation server answers a complete CAN FD unique ID at once.
 
 Twentieth review:
-- a start frame whose transfer ID is behind the expected one (reordered by UDP, say) is not
-  taken for a new transfer; a node first seen through a GetNodeInfo response is announced as new;
+- reception keeps chapter 4.1's transfer ID rule exactly (Ben's choice); a node first seen
+  through a GetNodeInfo response is announced as new;
   primitive arrays past 32768 values convert; C nodes on a virtual bus get no standard frames.
 
 Nineteenth review:
@@ -4135,7 +4135,10 @@ class TwentiethReview(unittest.TestCase):
             tx.close()
         return out
 
-    def test_reordered_older_transfer_id_is_not_delivered(self):
+    def test_reception_follows_chapter_4_1_transfer_ids(self):
+        """Ben (2026-11-30): follow the spec exactly. Any start frame but a repeat of the previous
+        transfer ID restarts the session, so a sender restarting its counter is followed at once;
+        on a link that reorders frames a late, older transfer is delivered too."""
         from sfwa_dronecan.runtime.transport import Transport as T
         fr = self._frames(range(32))
         rx, now = T(lambda t, d, s: self.SEED, node_id=1), 1000
@@ -4150,11 +4153,8 @@ class TwentiethReview(unittest.TestCase):
             return got
 
         try:
-            # 9 then a late 8: the 8 is old, not a new transfer; so is a late 9 after 10.
-            self.assertEqual(feed([9, 8, 10, 9, 12]), [9, 10, 12])
-            # A sender restarting its counter: followed once its ID is ahead again, or after 2 s.
-            self.assertEqual(feed([0, 1, 13, 14]), [13, 14])
-            self.assertEqual(feed([0], step=2100000), [0])
+            self.assertEqual(feed([9, 8, 10, 9, 12]), [9, 8, 10, 9, 12])
+            self.assertEqual(feed([12, 0, 1]), [0, 1])          # a repeat is dropped; a restart is not
         finally:
             rx.close()
 
