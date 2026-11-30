@@ -9,6 +9,7 @@ import ctypes
 import hashlib
 import os
 import platform
+import shlex
 import shutil
 import struct
 import subprocess
@@ -86,10 +87,19 @@ def _cache_dir():
     return base
 
 
+def split_command(text):
+    """A command line such as $CC, with shell quoting: a quoted path with spaces is one word.
+    On Windows backslashes are path separators, not escapes, and quotes around a word go."""
+    if sys.platform != 'win32':
+        return shlex.split(text)
+    words = shlex.split(text, posix=False)
+    return [w[1:-1] if len(w) >= 2 and w[0] == w[-1] and w[0] in '"\'' else w for w in words]
+
+
 def _compiler():
     cc = os.environ.get('CC')
     if cc:
-        return cc.split()
+        return split_command(cc)
     for name in ('cc', 'gcc', 'clang'):
         path = shutil.which(name)
         if path:

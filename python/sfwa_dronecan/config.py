@@ -209,7 +209,10 @@ class Plan:
         for name, spec in requested.items():
             t = ns.types[name]
             parts = [p for p, _ in t.parts()]
-            for key, modes in spec.items():
+            if config.dsdlc and '*' not in spec:
+                for p in parts:              # dsdlc's API has both halves of a service
+                    spec.setdefault(p, set())
+            for key, modes in list(spec.items()):
                 if config.dsdlc:
                     modes = set(modes) | {'encode', 'decode'}     # dsdlc's API has both for every part
                     spec[key] = modes

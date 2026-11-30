@@ -340,7 +340,7 @@ void dc_tiny_send(const dc_tiny_t* t, uint8_t transfer, uint16_t data_type_id, u
  * node per thread, or the caller holds a lock. */
 
 #ifndef DC_MAX_IFACES
-#define DC_MAX_IFACES 3U                 /* redundant interfaces */
+#define DC_MAX_IFACES 3U                 /* redundant interfaces (a node takes at most 8: 8-bit masks) */
 #endif
 #define DC_IFACE_ALL 0xFFU
 #define DC_TID_TIMEOUT_US 2000000U       /* transfer ID timeout and session idle time (4.1) */
@@ -409,7 +409,7 @@ typedef struct {
     const dc_subscription_t* subscriptions;
     uint16_t subscription_count;
     uint8_t node_id;                 /* 0: anonymous */
-    uint8_t interfaces;              /* redundant interfaces, 1..DC_MAX_IFACES; 0 means 1 */
+    uint8_t interfaces;              /* redundant interfaces, 1..DC_MAX_IFACES and at most 8; 0 means 1 */
     bool fd;                         /* send CAN FD frames (TAO off); a one-format build sends its format */
     uint16_t tx_capacity;            /* frames in the transmit queue */
     uint8_t tid_slots;               /* outgoing transfer IDs kept by dc_publish/dc_request */

@@ -30,6 +30,13 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Eighteenth review:
+- a dsdlc build selecting one part of a service generates both halves; the file server answers a
+  path that is not UTF-8; MAVCAN drops RTR, error and over-long standard frames; Linux interface
+  names take the native SocketCAN driver unless a python-can bustype is named, and both SocketCAN
+  paths close their socket on a failed open;
+- a node refuses more than 8 interfaces whatever DC_MAX_IFACES is; $CC keeps shell quoting.
+
 Responses to pending requests (after the seventeenth review):
 - a reply to one of the node's pending requests takes over a finished session when none is free,
   so the allocator identifies nodes at bus speed and short request timeouts no longer leave
@@ -1439,6 +1446,7 @@ class FakeLibc:
         names.append(name)
         return 0 if name == b'nosuch0' else 3
     def bind(self, *a): return 0
+    def close(self, fd): pass                 # a failed open closes its socket
 sc.libc = FakeLibc()
 sc.get_socket('can0')
 try:
@@ -3849,6 +3857,196 @@ int main(void)
 """).splitlines()
         # -27: DC_RX_NO_MEMORY (no session); 0: start frame accepted.
         self.assertEqual(out, ['mid -27', 'finished 0', 'late -27', 'got 1 1 0 timeouts 1'])
+
+
+class EighteenthReview(unittest.TestCase):
+    def test_dsdlc_one_service_part_generates_both_halves(self):
+        import re
+        tmp = tempfile.mkdtemp()
+        header = generate(tmp, {'uavcan.protocol.GetNodeInfo': 'request:decode'}, dsdlc=True)
+        names = sorted(set(re.findall(r'\buavcan_protocol_GetNodeInfo(?:Request|Response)_(?:en|de)code\b', header)))
+        self.assertEqual(names, ['uavcan_protocol_GetNodeInfoRequest_decode', 'uavcan_protocol_GetNodeInfoRequest_encode',
+                                 'uavcan_protocol_GetNodeInfoResponse_decode', 'uavcan_protocol_GetNodeInfoResponse_encode'])
+        with self.assertRaises(config.ConfigError):
+            generate(tmp, {'uavcan.protocol.GetNodeInfo': 'reply:decode'}, dsdlc=True)
+
+    def test_file_server_answers_a_path_that_is_not_utf8(self):
+        import logging
+        import types
+        import dronecan
+        from dronecan.app import file_server
+        node = types.SimpleNamespace(is_anonymous=False,
+                                     add_handler=lambda dt, cb: types.SimpleNamespace(remove=lambda: None))
+        server = file_server.FileServer(node, [tempfile.mkdtemp()])
+        P = dronecan.uavcan.protocol.file
+        for call, req in ((server._get_info, P.GetInfo.Request(path=P.Path(path=b'\xff\xfe.bin'))),
+                          (server._read, P.Read.Request(offset=0, path=P.Path(path=b'\xff\xfe.bin')))):
+            e = types.SimpleNamespace(transfer=types.SimpleNamespace(source_node_id=5), request=req)
+            with self.assertLogs(file_server.logger, logging.DEBUG):
+                resp = call(e)
+            self.assertEqual(resp.error.value, resp.error.UNKNOWN_ERROR)
+
+    def test_mavcan_drops_rtr_error_and_long_standard_frames(self):
+        script = r"""
+import os, queue, sys, threading, time, types
+EXT, RTR, ERR = 1 << 31, 1 << 30, 1 << 29
+class Msg:
+    def __init__(self, i): self.id, self.data, self.len = i, [1, 2, 0xC0], 3
+    def get_type(self): return 'CAN_FRAME'
+    def get_srcSystem(self): return 1
+inbox = [Msg(0x1001550A | EXT | RTR), Msg(0x1001550A | EXT | ERR), Msg(0x1001550A), Msg(0x800),
+         Msg(0x1001550A | EXT), Msg(0x7FF)]
+class Mav:
+    def can_frame_send(self, *a): pass
+    canfd_frame_send = can_frame_send
+    def command_long_send(self, *a): pass
+    def can_filter_modify_send(self, *a): pass
+class Conn:
+    fd = None
+    def __init__(self): self.mav = Mav()
+    def recv_match(self, **kw):
+        time.sleep(0.001)
+        return inbox.pop(0) if inbox else None
+    def packet_loss(self): return 0.0
+    def close(self): pass
+    def setup_signing(self, *a, **kw): pass
+mavutil = types.ModuleType('pymavlink.mavutil')
+mavutil.mavlogfile = type('mavlogfile', (), {})
+mavutil.mavlink = types.SimpleNamespace(MAV_COMP_ID_MAVCAN=1, MAV_CMD_CAN_FORWARD=2, CAN_FILTER_REPLACE=0)
+mavutil.mavlink_connection = lambda url, **kw: Conn()
+fake = types.ModuleType('pymavlink'); fake.mavutil = mavutil
+sys.modules['pymavlink'], sys.modules['pymavlink.mavutil'] = fake, mavutil
+import importlib
+mavcan = importlib.import_module('dronecan.driver.mavcan')
+mavcan.signal = types.SimpleNamespace(signal=lambda *a: None, SIGINT=None, SIG_IGN=None)
+tx, rx, stop = queue.Queue(), queue.Queue(), queue.Queue()
+w = threading.Thread(target=mavcan.io_process, args=('udp:x', 0, 1, 115200, tx, rx, stop, os.getpid()), daemon=True)
+w.start()
+deadline = time.monotonic() + 10
+while inbox and time.monotonic() < deadline:
+    time.sleep(0.05)
+time.sleep(0.2)
+stop.put('QUIT')
+w.join(5)
+got = []
+while not rx.empty():
+    f = rx.get()
+    if hasattr(f, 'extended'):
+        got.append('%X/%d' % (f.id, f.extended))
+print(' '.join(got))
+"""
+        env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, 'python'))
+        out = subprocess.run([sys.executable, '-c', script], env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(out.stdout.split(), ['1001550A/1', '7FF/0'], out.stderr[-2000:])
+
+    def test_linux_names_take_native_socketcan_unless_a_bustype_is_named(self):
+        import dronecan.driver as drv
+
+        class Native:
+            def __init__(self, name, **kw):
+                self.name = name
+
+        class Python(Native):
+            pass
+
+        saved = drv.SocketCAN, drv.PythonCAN
+        drv.SocketCAN, drv.PythonCAN = Native, Python
+        try:
+            self.assertIs(type(drv.make_driver('can0')), Native)            # CAN FD and bit rate switching
+            self.assertIs(type(drv.make_driver('can0', bustype='virtual')), Python)
+        finally:
+            drv.SocketCAN, drv.PythonCAN = saved
+
+    def test_node_refuses_interfaces_past_eight(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, {'uavcan.protocol.NodeStatus': 'both'})
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+static uint8_t arena[65536] __attribute__((aligned(8)));
+int main(void) {
+    dc_node_t n; dc_node_config_t c;
+    for (uint8_t k = 8; k <= 9; k++) {
+        memset(&c, 0, sizeof c);
+        c.node_id = 10; c.tx_capacity = 16; c.tid_slots = 2; c.interfaces = k;
+        printf("%d ", dc_node_init(&n, &c, arena, sizeof arena));
+    }
+    printf("%d\n", DC_ERR_ARGUMENT);
+    return 0;
+}
+""", extra=['-DDC_MAX_IFACES=9U'])
+        ok8, bad9, arg = out.split()
+        self.assertEqual((ok8, bad9), ('0', arg))
+
+    def test_socketcan_fallback_closes_its_descriptor_on_setup_errors(self):
+        if not sys.platform.startswith('linux'):
+            self.skipTest('SocketCAN is Linux only')
+        script = """
+import importlib, socket
+if hasattr(socket, 'CAN_RAW'):
+    del socket.CAN_RAW
+sc = importlib.import_module('dronecan.driver.socketcan')
+class FakeLibc:
+    def __init__(self, index, bound):
+        self.index, self.bound, self.closed = index, bound, []
+    def socket(self, *a): return 42
+    def setsockopt(self, *a): return 0
+    def fcntl(self, *a): return 0
+    def if_nametoindex(self, name): return self.index
+    def bind(self, *a): return self.bound
+    def close(self, fd): self.closed.append(fd)
+for index, bound in ((0, 0), (3, -1)):
+    sc.libc = FakeLibc(index, bound)
+    try:
+        sc.get_socket('can9')
+        print('opened')
+    except sc.DriverError:
+        print('closed', sc.libc.closed)
+"""
+        env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, 'python'))
+        out = subprocess.run([sys.executable, '-c', script], env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.stdout.splitlines(), ['closed [42]', 'closed [42]'], out.stderr[-2000:])
+
+    def test_native_socketcan_closes_its_socket_when_bind_fails(self):
+        if not sys.platform.startswith('linux'):
+            self.skipTest('SocketCAN is Linux only')
+        import socket
+        from dronecan.driver import socketcan
+        if not socketcan.NATIVE_SOCKETCAN:
+            self.skipTest('no native CAN sockets')
+        closed = []
+
+        class Sock:
+            def __init__(self, *a):
+                pass
+
+            def bind(self, addr):
+                raise OSError(19, 'No such device')
+
+            def close(self):
+                closed.append(True)
+
+        saved = socket.socket
+        socket.socket = Sock
+        try:
+            with self.assertRaises(OSError):
+                socketcan.get_socket('can9')
+        finally:
+            socket.socket = saved
+        self.assertEqual(closed, [True])
+
+    def test_cc_keeps_quoted_paths_and_arguments(self):
+        from sfwa_dronecan.runtime import native
+        saved = os.environ.get('CC')
+        os.environ['CC'] = '"/opt/my cc/bin/gcc" -m64 -DNAME="a b"'
+        try:
+            self.assertEqual(native._compiler(), ['/opt/my cc/bin/gcc', '-m64', '-DNAME=a b'])
+        finally:
+            if saved is None:
+                del os.environ['CC']
+            else:
+                os.environ['CC'] = saved
 
 
 if __name__ == '__main__':

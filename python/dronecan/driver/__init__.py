@@ -71,6 +71,11 @@ def make_driver(device_name, **kwargs):
             return MAVCAN(device_name, **kwargs)
         else:
             return SLCAN(device_name, **kwargs)
+    elif SocketCAN is not None and 'bustype' not in kwargs:
+        # sfwa-dronecan: on Linux the native driver serves SocketCAN interfaces, CAN FD included
+        # (python-can, when installed, took every name and refuses CAN FD frames); name a
+        # python-can bustype to use python-can.
+        return SocketCAN(device_name, **kwargs)
     elif PythonCAN is not None:
         return PythonCAN(device_name, **kwargs)
     elif SocketCAN is not None:

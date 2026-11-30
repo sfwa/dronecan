@@ -54,8 +54,12 @@ try:
 
     def get_socket(ifname):
         s = socket.socket(socket.PF_CAN, socket.SOCK_RAW, socket.CAN_RAW)
-        s.bind((ifname, ))
-        s.setsockopt(SOL_CAN_RAW, CAN_RAW_FD_FRAMES, 1)
+        try:
+            s.bind((ifname, ))
+            s.setsockopt(SOL_CAN_RAW, CAN_RAW_FD_FRAMES, 1)
+        except BaseException:
+            s.close()                         # closed now, not when collected
+            raise
         return s
 
     NATIVE_SOCKETCAN = True
@@ -170,17 +174,21 @@ except Exception:
         enable = ctypes.c_int(1)
         libc.setsockopt(socket_fd, SOL_CAN_RAW, CAN_RAW_FD_FRAMES, ctypes.byref(enable), ctypes.sizeof(enable))
 
-        libc.fcntl(socket_fd, fcntl.F_SETFL, os.O_NONBLOCK)
+        try:
+            libc.fcntl(socket_fd, fcntl.F_SETFL, os.O_NONBLOCK)
 
-        name = ifname.encode() if isinstance(ifname, str) else bytes(ifname)
-        ifidx = libc.if_nametoindex(name)
-        if ifidx == 0:                    # 0 is the failure value (errno says why)
-            raise DriverError('Could not determine iface index for %r [errno %s]' % (ifname, ctypes.get_errno()))
+            name = ifname.encode() if isinstance(ifname, str) else bytes(ifname)
+            ifidx = libc.if_nametoindex(name)
+            if ifidx == 0:                    # 0 is the failure value (errno says why)
+                raise DriverError('Could not determine iface index for %r [errno %s]' % (ifname, ctypes.get_errno()))
 
-        addr = sockaddr_can(AF_CAN, ifidx)
-        error = libc.bind(socket_fd, ctypes.byref(addr), ctypes.sizeof(addr))
-        if error != 0:
-            raise DriverError('Could not bind socket [errno %s]' % ctypes.get_errno())
+            addr = sockaddr_can(AF_CAN, ifidx)
+            error = libc.bind(socket_fd, ctypes.byref(addr), ctypes.sizeof(addr))
+            if error != 0:
+                raise DriverError('Could not bind socket [errno %s]' % ctypes.get_errno())
+        except BaseException:
+            libc.close(socket_fd)             # no descriptor left behind by a failed open
+            raise
 
         return CANSocket(socket_fd)
 

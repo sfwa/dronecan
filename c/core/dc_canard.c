@@ -86,7 +86,7 @@ void canardInit(CanardInstance* ins, void* mem_arena, size_t mem_arena_size, Can
     uint8_t* arena = usable ? (uint8_t*)mem_arena + skew : NULL;
     dc_node_config_t c;
     dc_zero(&c, sizeof c);
-    c.interfaces = CANARD_MULTI_IFACE ? DC_MAX_IFACES : 1U;
+    c.interfaces = CANARD_MULTI_IFACE ? (DC_MAX_IFACES < 8U ? DC_MAX_IFACES : 8U) : 1U;   /* 8-bit masks */
 #if CANARD_ENABLE_CANFD
     c.fd = true;
 #endif

@@ -89,6 +89,8 @@ include path. Differences from dsdlc:
   a TAO array uses TAO, trailing bytes on classic CAN and a partial last TAO item are accepted,
   and an empty payload that is only a TAO array of structures decodes. For in-range values of
   every standard type the bytes are identical to dsdlc's.
+- Selecting one part of a service (`-t uavcan.protocol.GetNodeInfo=request:decode`) still
+  generates both halves, encoder and decoder, since dsdlc's API and C++ wrappers have them.
 
 ### Transport and node services
 
@@ -109,6 +111,7 @@ its stream has been idle for the 2 s transfer ID timeout (4.1), so `dc_publish` 
 return `DC_ERR_FULL` when every slot is busy. A reply to a waiting `dc_request` that finds every
 session of its subscription busy takes over a finished one (never one mid-reassembly), so asking
 several servers in turn does not wait out the 2 s each sender otherwise keeps its session.
+A node takes up to `DC_MAX_IFACES` interfaces and never more than 8 (interface sets are 8-bit masks).
 
 ```c
 static dc_services_t svc;                       /* fill svc.info: name, versions, unique ID */
@@ -179,7 +182,7 @@ so Python and firmware share one implementation of the wire format. DSDL is pars
 frontend the generator uses; vendor DSDL loads at run time with `dronecan.load_dsdl(path)` and
 nothing in a definition is evaluated as code. A wheel ships the library prebuilt (one binary for
 every Python version); from a checkout it is compiled on first use with the system C compiler
-into a per-user cache.
+(`$CC` if set, read with shell quoting) into a per-user cache.
 
 What changes against pydronecan:
 
@@ -231,6 +234,11 @@ What changes against pydronecan:
   drivers do; multicast packets with the RTR or error flag, or a standard ID past 11 bits, are
   dropped. The node monitor's update callbacks and driver I/O hooks dispatch over a snapshot.
   `max_adapter_clock_rate_error_ppm=0` is kept (it was replaced by the default).
+- On Linux a plain interface name (`can0`) opens the native SocketCAN driver, which sends CAN FD,
+  even with python-can installed (pydronecan gave every name to python-can, which refuses CAN FD
+  frames); pass `bustype=` to use python-can. A failed SocketCAN open closes its socket. MAVCAN
+  drops frames with the RTR or error flag, or a standard ID past 11 bits. The file server answers
+  a path that is not UTF-8 with an error instead of raising before it replies.
 
 Checks:
 

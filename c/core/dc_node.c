@@ -145,7 +145,10 @@ static uint8_t* region(uint8_t* a, size_t offset) { return a != NULL ? a + offse
 int dc_node_init(dc_node_t* n, const dc_node_config_t* c, void* arena, size_t arena_size)
 {
     if (n == NULL || c == NULL || (arena == NULL && arena_size != 0)) return DC_ERR_ARGUMENT;
-    if (c->interfaces > DC_MAX_IFACES || c->node_id > 127U || ((uintptr_t)arena & 7U) != 0U) return DC_ERR_ARGUMENT;
+    /* Interface sets are 8-bit masks, whatever DC_MAX_IFACES is set to. */
+    if (c->interfaces > DC_MAX_IFACES || c->interfaces > 8U || c->node_id > 127U || ((uintptr_t)arena & 7U) != 0U) {
+        return DC_ERR_ARGUMENT;
+    }
     if (c->accept != NULL && !DC_FEATURE_DYNAMIC) return DC_ERR_ARGUMENT;     /* built without it */
     if (c->subscription_count != 0U && c->subscriptions == NULL) return DC_ERR_ARGUMENT;
     const bool dyn = DYN(c);

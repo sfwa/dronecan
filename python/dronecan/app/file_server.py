@@ -19,6 +19,12 @@ import errno
 logger = getLogger(__name__)
 
 
+def _path_text(path):
+    """A requested path for the log: never raises on bytes that are not UTF-8 (sfwa-dronecan;
+    the request still gets its error response)."""
+    return path.path.to_bytes().decode('utf-8', 'replace')
+
+
 def _try_resolve_relative_path(search_in, rel_path):
     """The file a request names, confined to the lookup paths (sfwa-dronecan: requests are
     remote input, so absolute paths, '..' and symlinks out of a root are refused)."""
@@ -82,7 +88,7 @@ class FileServer(object):
 
     def _get_info(self, e):
         logger.debug("[#{0:03d}:uavcan.protocol.file.GetInfo] {1!r}"
-                     .format(e.transfer.source_node_id, e.request.path.path.decode()))
+                     .format(e.transfer.source_node_id, _path_text(e.request.path)))
         try:
             with open(self._resolve_path(e.request.path), "rb") as f:
                 resp = uavcan.protocol.file.GetInfo.Response()
@@ -99,7 +105,7 @@ class FileServer(object):
 
     def _read(self, e):
         logger.debug("[#{0:03d}:uavcan.protocol.file.Read] {1!r} @ offset {2:d}"
-                     .format(e.transfer.source_node_id, e.request.path.path.decode(), e.request.offset))
+                     .format(e.transfer.source_node_id, _path_text(e.request.path), e.request.offset))
         try:
             with open(self._resolve_path(e.request.path), "rb") as f:
                 f.seek(e.request.offset)
