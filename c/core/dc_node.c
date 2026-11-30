@@ -253,6 +253,23 @@ static dc_session_t* static_session(dc_pool_t* p, uint32_t key, uint64_t now, bo
     return spare;
 }
 
+/* For a response to one of this node's pending requests when no session is free: the finished
+ * session (never one mid-reassembly) idle longest.  Its sender loses only the repeat detection of
+ * a transfer already delivered; a late copy of a reply would reach the subscription's handler
+ * unmatched, its request being gone.  Without this, the 2 s each sender keeps its session (4.1)
+ * held a node asking several servers in turn to one reply per 2 s on a one-session
+ * subscription, and replies after the first were lost until retries outlasted it. */
+static dc_session_t* finished_session(dc_pool_t* p, uint32_t key)
+{
+    dc_session_t* oldest = NULL;
+    for (uint16_t i = 0; i < p->count; i++) {
+        dc_session_t* s = &p->sessions[i];
+        if ((s->state & ST_ACTIVE) == 0U && (oldest == NULL || s->ts_us < oldest->ts_us)) oldest = s;
+    }
+    if (oldest != NULL) init_session(oldest, key);
+    return oldest;
+}
+
 #if DC_FEATURE_DYNAMIC
 /* Free dynamic sessions idle past the transfer ID timeout; with `one`, stop after the first. */
 static unsigned reap_dynamic(dc_node_t* n, uint64_t now, bool one)
@@ -399,6 +416,16 @@ typedef struct {        /* what a frame's ID and tail byte say, decoded once */
     bool fd;
 } rx_meta_t;
 
+/* Whether a response answers a request still waiting (without matching it yet). */
+static bool pending_wants(const dc_node_t* n, const rx_meta_t* m)
+{
+    for (uint8_t i = 0; i < n->cfg.pending_requests; i++) {
+        const dc_pending_t* q = &n->pending[i];
+        if (q->used && q->server == m->source && q->data_type_id == m->dtid && q->transfer_id == m->tid) return true;
+    }
+    return false;
+}
+
 /* The transfer descriptor is built here, only when something is delivered. */
 static int deliver(dc_node_t* n, const rx_meta_t* m, const uint8_t* payload, uint16_t length, bool canfd,
                    bool mixed, uint64_t ts, dc_handler_t h, void* user)
@@ -513,6 +540,9 @@ int dc_rx_frame(dc_node_t* n, const dc_frame_t* f, uint64_t now)
 
     if (s == NULL) {
         s = dynamic ? dynamic_session(n, key, now, sot) : static_session(p, key, now, sot);
+        if (s == NULL && !dynamic && sot && m.transfer == DC_TRANSFER_RESPONSE && pending_wants(n, &m)) {
+            s = finished_session(p, key);
+        }
         if (s == NULL) {
             if (!sot) return DC_RX_MISSED_START;
             n->stats.rx_no_memory++;

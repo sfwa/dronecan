@@ -30,6 +30,11 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Responses to pending requests (after the seventeenth review):
+- a reply to one of the node's pending requests takes over a finished session when none is free,
+  so the allocator identifies nodes at bus speed and short request timeouts no longer leave
+  nodes unidentified; a session mid-reassembly is never taken, and unsolicited replies take none.
+
 Seventeenth review:
 - the allocator keeps a NodeStatus session for every node ID, so a busy bus does not hide
   occupied IDs; a GetNodeInfo reply that does not decode releases discovery like a timeout;
@@ -3681,6 +3686,169 @@ int main(void) {
         from dronecan.driver.timestamp_estimator import TimestampEstimator
         self.assertEqual(TimestampEstimator(max_rate_error=0).max_rate_error, 0.0)
         self.assertEqual(TimestampEstimator().max_rate_error, TimestampEstimator.DEFAULT_MAX_DRIFT_PPM / 1e6)
+
+
+
+ALLOCATOR_MANY = r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+#define MS 1000ULL
+#define STATICS 8
+#define N (STATICS + 2)
+static uint32_t rng = 1234567;
+static uint32_t rnd(void* u) { (void)u; rng = rng * 1103515245U + 12345U; return rng >> 8; }
+static _Alignas(8) uint8_t arenas[N][1 << 16];
+static dc_services_t svcs[N];
+static dc_node_t nodes[N];
+static dc_subscription_t subs[N][4];
+int main(void)
+{
+    /* Node 0: allocator (127).  Nodes 1..STATICS: static on 10, 11, ...  Last: an allocatee. */
+    for (int i = 0; i < N; i++) {
+        for (uint8_t k = 0; k < 16; k++) svcs[i].info.hardware_version.unique_id[k] = (uint8_t)(i * 17 + k + 1);
+        svcs[i].status_period_ms = 500;
+        svcs[i].random = rnd;
+    }
+    svcs[0].allocator_enabled = true;
+    for (int i = 0; i < N; i++) {
+        const dc_subscription_t t[] = { DC_SERVICES_SUBSCRIPTIONS(&svcs[i]) };
+        memcpy(subs[i], t, sizeof t);
+        dc_node_config_t c; memset(&c, 0, sizeof c);
+        c.subscriptions = subs[i]; c.subscription_count = (uint8_t)(sizeof t / sizeof t[0]);
+        c.node_id = i == 0 ? 127 : i == N - 1 ? 0 : (uint8_t)(9 + i);
+        c.tx_capacity = 64; c.tid_slots = 12; c.pending_requests = i == 0 ? 4 : 0;
+        if (dc_node_init(&nodes[i], &c, arenas[i], sizeof arenas[i]) != DC_OK) return 2;
+        dc_services_init(&svcs[i], &nodes[i], 1000 * MS);
+    }
+    uint64_t now = 1000 * MS, last = 0;
+    int found = 0;
+    for (int step = 0; step < 3000; step++) {
+        now += 10 * MS;
+        for (int i = 0; i < N; i++) { dc_node_tick(&nodes[i], now); dc_services_tick(&svcs[i], now); }
+        for (int i = 0; i < N; i++) {
+            const dc_frame_t* f;
+            while ((f = dc_tx_peek(&nodes[i], 0, now)) != NULL) {
+                dc_frame_t g = *f; g.iface = 0;
+                for (int j = 0; j < N; j++) if (j != i) (void)dc_rx_frame(&nodes[j], &g, now);
+                dc_tx_pop(&nodes[i], 0);
+            }
+        }
+        int k = 0;
+        for (int i = 1; i < N - 1; i++) {
+            k += dc_allocator_find_uid(&svcs[0], svcs[i].info.hardware_version.unique_id) == 9 + i;
+        }
+        if (k > found) { found = k; last = now - 1000 * MS; }
+    }
+    printf("identified %d last %u ms allocated %u\n", found, (unsigned)(last / MS), nodes[N - 1].node_id);
+    return 0;
+}
+"""
+
+
+class PendingResponseSessions(unittest.TestCase):
+    def _many(self, extra=()):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, ALLOCATOR_TYPES, services=('node', 'allocation', 'allocator'))
+        out = run_c(tmp, ALLOCATOR_MANY, extra=list(extra)).split()
+        return int(out[1]), int(out[3]), int(out[6])
+
+    def test_allocator_identifies_nodes_at_bus_speed(self):
+        # Eight static nodes, one GetNodeInfo response session: each was ~2 s (on its last retry).
+        identified, last_ms, allocated = self._many()
+        self.assertEqual((identified, allocated), (8, 125))
+        self.assertLess(last_ms, 500)
+
+    def test_short_request_timeout_still_identifies_every_node(self):
+        # With 500 ms, three tries ended inside the 2 s a previous replier kept the session.
+        identified, last_ms, allocated = self._many(['-DDC_REQUEST_TIMEOUT_US=500000U'])
+        self.assertEqual((identified, allocated), (8, 125))
+        self.assertLess(last_ms, 500)
+
+    def test_reply_takes_only_a_finished_session_and_only_when_wanted(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, {'uavcan.protocol.GetNodeInfo': 'both'})
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+static _Alignas(8) uint8_t arenas[4][1 << 15];
+static dc_node_t nodes[4];          /* 0: the requester (10); 1..3: servers 20, 21, 22 */
+static unsigned got[4], timeouts;
+static void on_reply(dc_node_t* n, const dc_transfer_t* t, void* u)
+{
+    (void)n; (void)u;
+    if (t->timed_out) { timeouts++; return; }
+    if (t->source >= 20 && t->source <= 22 && t->length == 60) got[t->source - 19]++;
+}
+static void on_request(dc_node_t* n, const dc_transfer_t* t, void* u)
+{
+    (void)u;
+    uint8_t p[60];                  /* nine classic frames */
+    memset(p, t->destination, sizeof p);
+    (void)dc_respond(n, t, UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_CRC_SEED, p, sizeof p, t->timestamp_us);
+}
+static dc_frame_t frames[4][16];
+static int count[4];
+static void collect(int i, uint64_t now)
+{
+    const dc_frame_t* f;
+    while ((f = dc_tx_peek(&nodes[i], 0, now)) != NULL) {
+        frames[i][count[i]] = *f; frames[i][count[i]].iface = 0; count[i]++;
+        dc_tx_pop(&nodes[i], 0);
+    }
+}
+static int feed(int i, int from, int to, uint64_t now)   /* returns the start frame's result */
+{
+    int first = 0;
+    for (int k = from; k < to; k++) {
+        const int r = dc_rx_frame(&nodes[0], &frames[i][k], now);
+        if (k == from) first = r;
+    }
+    return first;
+}
+int main(void)
+{
+    static const dc_subscription_t rsub[] = {
+        {DC_TRANSFER_RESPONSE, UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_ID, UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_CRC_SEED,
+         UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_MAX_SIZE, 1, on_reply, NULL}};
+    static const dc_subscription_t qsub[] = {
+        {DC_TRANSFER_REQUEST, UAVCAN_PROTOCOL_GETNODEINFO_REQUEST_ID, UAVCAN_PROTOCOL_GETNODEINFO_REQUEST_CRC_SEED,
+         UAVCAN_PROTOCOL_GETNODEINFO_REQUEST_MAX_SIZE, 1, on_request, NULL}};
+    for (int i = 0; i < 4; i++) {
+        dc_node_config_t c; memset(&c, 0, sizeof c);
+        c.subscriptions = i == 0 ? rsub : qsub; c.subscription_count = 1;
+        c.node_id = i == 0 ? 10 : (uint8_t)(19 + i);
+        c.tx_capacity = 32; c.tid_slots = 4; c.pending_requests = i == 0 ? 3 : 0;
+        if (dc_node_init(&nodes[i], &c, arenas[i], sizeof arenas[i]) != DC_OK) return 2;
+    }
+    const uint64_t t0 = 10000000;
+    for (uint8_t server = 20; server <= 22; server++) {
+        if (dc_request(&nodes[0], server, UAVCAN_PROTOCOL_GETNODEINFO_REQUEST_ID,
+                       UAVCAN_PROTOCOL_GETNODEINFO_REQUEST_CRC_SEED, 30, NULL, 0, t0, on_reply, NULL) < 0) return 3;
+    }
+    collect(0, t0);
+    for (int k = 0; k < count[0]; k++) {
+        for (int i = 1; i < 4; i++) (void)dc_rx_frame(&nodes[i], &frames[0][k], t0);
+    }
+    for (int i = 1; i < 4; i++) collect(i, t0);
+    /* 20's reply is mid-reassembly: 21's may not take its session. */
+    feed(1, 0, 2, t0 + 1000);
+    printf("mid %d\n", feed(2, 0, count[2], t0 + 2000));
+    feed(1, 2, count[1], t0 + 3000);
+    /* 20's is finished: 21's (still wanted) takes the session. */
+    printf("finished %d\n", feed(2, 0, count[2], t0 + 4000));
+    /* 22's request times out; its late reply is wanted by no request and takes nothing. */
+    dc_node_tick(&nodes[0], t0 + 1500000);
+    printf("late %d\n", feed(3, 0, count[3], t0 + 1500000));
+    /* A repeat of 21's reply is still dropped by its session. */
+    feed(2, 0, count[2], t0 + 1600000);
+    printf("got %u %u %u timeouts %u\n", got[1], got[2], got[3], timeouts);
+    return 0;
+}
+""").splitlines()
+        # -27: DC_RX_NO_MEMORY (no session); 0: start frame accepted.
+        self.assertEqual(out, ['mid -27', 'finished 0', 'late -27', 'got 1 1 0 timeouts 1'])
 
 
 if __name__ == '__main__':

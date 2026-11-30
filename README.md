@@ -106,7 +106,9 @@ the allocation client takes only node IDs 1 to 125. The allocator keeps a NodeSt
 every node ID (`DC_ALLOCATOR_STATUS_SENDERS`, 127), since a node it cannot see could be given an ID
 in use. `tid_slots` holds the transfer ID of each stream the node sends; a slot is reused only after
 its stream has been idle for the 2 s transfer ID timeout (4.1), so `dc_publish` and `dc_request`
-return `DC_ERR_FULL` when every slot is busy.
+return `DC_ERR_FULL` when every slot is busy. A reply to a waiting `dc_request` that finds every
+session of its subscription busy takes over a finished one (never one mid-reassembly), so asking
+several servers in turn does not wait out the 2 s each sender otherwise keeps its session.
 
 ```c
 static dc_services_t svc;                       /* fill svc.info: name, versions, unique ID */
