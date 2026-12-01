@@ -253,6 +253,8 @@ def io_process(url, bus, target_system, baudrate, tx_queue, rx_queue, exit_queue
         is_canfd = m.get_type() == 'CANFD_FRAME'
         if m.id & 0x60000000 or (not is_extended and (m.id & 0x1FFFFFFF) > 0x7FF):
             continue        # RTR or error flag (bits 30, 29), or a standard ID past 11 bits: not a frame to deliver
+        if not 0 <= m.len <= (64 if is_canfd else 8):
+            continue        # longer than its format: clipping it would deliver another frame
         canid = m.id & 0x1FFFFFFF
         frame = CANFrame(canid, m.data[:m.len], is_extended, canfd=is_canfd)
         overflow.put(rx_queue, frame)      # a full queue drops the frame; the process keeps running

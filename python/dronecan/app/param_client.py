@@ -27,7 +27,7 @@ def _value(v):
         return None
     x = getattr(v, field)
     if field == 'string_value':
-        return x.decode() if hasattr(x, 'decode') else str(x)
+        return x.decode('utf-8', 'replace') if hasattr(x, 'decode') else str(x)     # remote text
     if field == 'boolean_value':
         return bool(x)
     return x
@@ -67,7 +67,8 @@ class ParamClient(object):
 
     @staticmethod
     def _param(index, r):
-        return Param(index, r.name.decode() if hasattr(r.name, 'decode') else str(r.name), _value(r.value),
+        name = r.name.decode('utf-8', 'replace') if hasattr(r.name, 'decode') else str(r.name)    # remote text
+        return Param(index, name, _value(r.value),
                      _value(r.default_value), _value(r.min_value), _value(r.max_value))
 
     def get(self, name_or_index, callback):

@@ -596,11 +596,11 @@ class ArrayValue(BaseValue, MutableSequence):
             raise ValueError('encode() can be used only with string-like arrays')
         self._assign(bytearray(value, encoding="utf-8", errors=errors))
 
-    def decode(self, encoding="utf-8"):
+    def decode(self, encoding="utf-8", errors="strict"):
         if not self._type.is_string_like:
             raise ValueError('decode() can be used only with string-like arrays')
         self.__canon()
-        return bytearray(int(v) & 0xFF for v in self.__items).decode(encoding)
+        return bytearray(int(v) & 0xFF for v in self.__items).decode(encoding, errors)
 
 
 class CompoundValue(BaseValue):

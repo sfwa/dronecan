@@ -147,6 +147,12 @@ def load_dsdl(*paths, **args):
                 logger.warning('load_dsdl: %s takes data type ID %d from %s; that ID now decodes as %s',
                                dtype.full_name, dtype.default_dtid, held.full_name, dtype.full_name)
 
+    # A type loaded again replaces its earlier definition, including the data type ID it held:
+    # traffic on an ID it no longer has must not decode as the stale type (sfwa-dronecan).
+    reloaded = {d.full_name for d in dtypes}
+    for key in [k for k, v in DATATYPES.items() if v.full_name in reloaded]:
+        del DATATYPES[key]
+
     for dtype in dtypes:
         namespace, _, typename = dtype.full_name.rpartition(".")
         root_namespace._path(namespace).__dict__[typename] = dtype

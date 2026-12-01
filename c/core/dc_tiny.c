@@ -63,7 +63,8 @@ bool dc_tiny_receive(dc_tiny_t* t, const dc_frame_t* f, uint32_t now, dc_transfe
     out->priority = (uint8_t)((id >> 24) & 0x1FU);     /* only meaningful when true is returned */
     if (id & 0x80U) {
         if (src == 0U) return false;                    /* only messages can be anonymous (4.1) */
-        if (((id >> 8) & 0x7FU) != t->node_id) return false;
+        /* An anonymous node takes no services: destination 0 is no endpoint (4.1). */
+        if (t->node_id == 0U || ((id >> 8) & 0x7FU) != t->node_id) return false;
         transfer = (id & 0x8000U) ? DC_TRANSFER_REQUEST : DC_TRANSFER_RESPONSE;
         dtid = (uint16_t)((id >> 16) & 0xFFU);
     } else {
@@ -95,6 +96,7 @@ bool dc_tiny_receive(dc_tiny_t* t, const dc_frame_t* f, uint32_t now, dc_transfe
             return false;                                   /* repeat of the last transfer */
         }
         if (eot) {
+            if (t->active && t->key == key) t->active = 0;   /* a newer transfer: the old one is abandoned */
             deliver(t, out, f->data, (uint16_t)(f->len - 1U), key, tid, now);
             return true;
         }

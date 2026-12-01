@@ -30,6 +30,12 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Twenty-first review:
+- the bootloader drops a reassembly a newer single-frame transfer of its stream supersedes, and
+  takes no service frames while anonymous; MAVCAN drops frames longer than their format; the
+  node monitor's offline callbacks can look the node up; remote names that are not UTF-8 do not
+  raise; a reloaded type leaves the data type ID it no longer has.
+
 Twentieth review:
 - reception keeps chapter 4.1's transfer ID rule exactly (Ben's choice); a node first seen
   through a GetNodeInfo response is announced as new;
@@ -4222,6 +4228,174 @@ print(len(m.bits), sum(m.bits), len(m2.bits), sum(m2.bits))
         bus.transmit(sender, Frame(0x1001550A, b'\x01\xc0', False, True))
         bus.step(0.001)
         self.assertEqual(c.lib.ids, [0x1001550A])
+
+
+class TwentyFirstReview(unittest.TestCase):
+    BOOT = r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+static dc_frame_t frames[16];
+static int nframes;
+void dc_frame_send(const dc_frame_t* f) { frames[nframes++] = *f; }
+static void capture(uint8_t src, uint8_t tid, uint16_t length) {
+    static uint8_t payload[64];
+    for (uint16_t i = 0; i < length; i++) payload[i] = (uint8_t)(src + i);
+    dc_tiny_t s;
+    dc_tiny_init(&s, src, NULL, 0);
+    nframes = 0;
+    dc_tiny_send(&s, DC_TRANSFER_RESPONSE, UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_ID,
+                 UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_CRC_SEED, 20, 16, tid, payload, length);
+}
+int main(void) {
+    static uint8_t buf[DC_TINY_BUFFER_SIZE];
+    dc_tiny_t t;
+    dc_transfer_t out;
+    dc_tiny_init(&t, 20, buf, sizeof buf);
+    capture(30, 1, 40);                                   /* node 30: only the first frame arrives */
+    printf("%d ", dc_tiny_receive(&t, &frames[0], 1000, &out));
+    capture(30, 2, 5);                                    /* then a newer single-frame transfer */
+    printf("%d ", dc_tiny_receive(&t, &frames[0], 1010, &out));
+    capture(31, 1, 40);                                   /* another sender's multi-frame transfer */
+    int done = 0;
+    for (int i = 0; i < nframes; i++) done += dc_tiny_receive(&t, &frames[i], 1020, &out);
+    printf("%d %u", done, (unsigned)(done ? out.source : 0));
+    /* An anonymous node takes no service frames, even ones to destination 0. */
+    dc_tiny_t anon;
+    dc_tiny_init(&anon, 0, buf, sizeof buf);
+    dc_frame_t req;
+    memset(&req, 0, sizeof req);
+    req.id = (16UL << 24) | ((uint32_t)UAVCAN_PROTOCOL_GETNODEINFO_REQUEST_ID << 16) | 0x8000UL | 0x80UL | 30UL;
+    req.data[0] = 0xC0U;
+    req.len = 1;
+    printf(" %d\n", dc_tiny_receive(&anon, &req, 1000, &out));
+    return 0;
+}
+"""
+
+    def test_bootloader_drops_superseded_reassembly_and_anonymous_services(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, {'uavcan.protocol.GetNodeInfo': 'both'}, profile='bootloader')
+        self.assertEqual(run_c(tmp, self.BOOT).split(), ['0', '1', '1', '31', '0'])
+
+    def test_mavcan_drops_frames_longer_than_their_format(self):
+        script = r"""
+import os, queue, sys, threading, time, types
+EXT = 1 << 31
+class Msg:
+    def __init__(self, kind, n, size):
+        self.kind, self.id, self.len = kind, 0x1001550A | EXT, n
+        self.data = [0xC0] * size
+    def get_type(self): return self.kind
+    def get_srcSystem(self): return 1
+inbox = [Msg('CAN_FRAME', 9, 8), Msg('CANFD_FRAME', 65, 64), Msg('CAN_FRAME', 8, 8), Msg('CANFD_FRAME', 64, 64)]
+class Mav:
+    def can_frame_send(self, *a): pass
+    canfd_frame_send = can_frame_send
+    def command_long_send(self, *a): pass
+    def can_filter_modify_send(self, *a): pass
+class Conn:
+    fd = None
+    def __init__(self): self.mav = Mav()
+    def recv_match(self, **kw):
+        time.sleep(0.001)
+        return inbox.pop(0) if inbox else None
+    def packet_loss(self): return 0.0
+    def close(self): pass
+    def setup_signing(self, *a, **kw): pass
+mavutil = types.ModuleType('pymavlink.mavutil')
+mavutil.mavlogfile = type('mavlogfile', (), {})
+mavutil.mavlink = types.SimpleNamespace(MAV_COMP_ID_MAVCAN=1, MAV_CMD_CAN_FORWARD=2, CAN_FILTER_REPLACE=0)
+mavutil.mavlink_connection = lambda url, **kw: Conn()
+fake = types.ModuleType('pymavlink'); fake.mavutil = mavutil
+sys.modules['pymavlink'], sys.modules['pymavlink.mavutil'] = fake, mavutil
+import importlib
+mavcan = importlib.import_module('dronecan.driver.mavcan')
+mavcan.signal = types.SimpleNamespace(signal=lambda *a: None, SIGINT=None, SIG_IGN=None)
+tx, rx, stop = queue.Queue(), queue.Queue(), queue.Queue()
+w = threading.Thread(target=mavcan.io_process, args=('udp:x', 0, 1, 115200, tx, rx, stop, os.getpid()), daemon=True)
+w.start()
+deadline = time.monotonic() + 10
+while inbox and time.monotonic() < deadline:
+    time.sleep(0.05)
+time.sleep(0.2)
+stop.put('QUIT')
+w.join(5)
+got = []
+while not rx.empty():
+    f = rx.get()
+    if hasattr(f, 'extended'):
+        got.append('%d/%d' % (len(f.data), f.canfd))
+print(' '.join(got))
+"""
+        env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, 'python'))
+        out = subprocess.run([sys.executable, '-c', script], env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(out.stdout.split(), ['8/0', '64/1'], out.stderr[-2000:])
+
+    def _monitor(self, now):
+        import types
+        import dronecan
+        ns = types.SimpleNamespace
+        node = ns(_clock=lambda: now[0], add_handler=lambda *a, **k: ns(remove=lambda: None),
+                  periodic=lambda *a: ns(remove=lambda: None))
+        return dronecan.app.node_monitor.NodeMonitor(node)
+
+    def test_node_monitor_offline_callback_may_look_the_node_up(self):
+        import types
+        import dronecan
+        ns = types.SimpleNamespace
+        now = [1.0]
+        monitor = self._monitor(now)
+        status = dronecan.uavcan.protocol.NodeStatus(uptime_sec=5)
+        monitor._on_node_status(ns(transfer=ns(source_node_id=42, ts_monotonic=1.0), message=status,
+                                   node=ns(is_anonymous=True)))
+        seen = []
+
+        def on_event(ev):
+            if ev.event_id == ev.EVENT_ID_OFFLINE:
+                seen.append(monitor.exists(42))
+                with self.assertRaises(KeyError):
+                    monitor.get(42)
+
+        monitor.add_update_handler(on_event)
+        now[0] = 1.0 + monitor.TIMEOUT + 1
+        with self.assertRaises(KeyError):
+            monitor.get(42)
+        self.assertEqual(seen, [False])
+
+    def test_remote_names_that_are_not_utf8(self):
+        import types
+        import dronecan
+        from dronecan.app.param_client import ParamClient
+        ns = types.SimpleNamespace
+        monitor = self._monitor([1.0])
+        events = []
+        monitor.add_update_handler(lambda ev: events.append(ev.event_id))
+        resp = dronecan.uavcan.protocol.GetNodeInfo.Response(name=b'node\xff')
+        monitor._on_info_response(ns(transfer=ns(source_node_id=42, ts_monotonic=1.0), response=resp))
+        self.assertEqual(events, ['new', 'info_update'])
+        r = dronecan.uavcan.protocol.param.GetSet.Response(name=b'p\xfe')
+        r.value.string_value = b'v\xff'
+        p = ParamClient._param(3, r)
+        self.assertEqual((p.name, p.value), ('p�', 'v�'))
+
+    def test_reloaded_type_leaves_its_old_data_type_id(self):
+        first, second = tempfile.mkdtemp(), tempfile.mkdtemp()
+        for root, name in ((first, '20121.Foo.uavcan'), (second, '20122.Foo.uavcan')):
+            os.makedirs(os.path.join(root, 'sfwavendor'))
+            with open(os.path.join(root, 'sfwavendor', name), 'w') as f:
+                f.write('uint8 x\n')
+        script = """
+import os, sys
+import dronecan
+dronecan.load_dsdl(os.path.join(sys.argv[1], 'sfwavendor'))
+dronecan.load_dsdl(os.path.join(sys.argv[2], 'sfwavendor'), exclude_dist=True)
+print(sorted(k[0] for k, v in dronecan.DATATYPES.items() if v.full_name == 'sfwavendor.Foo'))
+"""
+        env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, 'python'))
+        r = subprocess.run([sys.executable, '-c', script, first, second], env=env, capture_output=True, text=True,
+                           timeout=120)
+        self.assertEqual(r.stdout.split(), ['[20122]'], r.stderr[-2000:])
 
 
 if __name__ == '__main__':

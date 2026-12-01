@@ -126,11 +126,14 @@ class NodeMonitor(object):
             node_id:    Returns an Entry instance for the given node ID.
                         If the requested node ID does not exist, throws KeyError.
         """
-        if (self._registry[node_id].monotonic_timestamp + self.TIMEOUT) < self._clock():
-            self._call_event_handlers(self.UpdateEvent(self._registry[node_id],
-                                                       self.UpdateEvent.EVENT_ID_OFFLINE))
+        entry = self._registry[node_id]
+        if (entry.monotonic_timestamp + self.TIMEOUT) < self._clock():
+            # Removed before the callbacks, as _remove_stale does: a callback asking for this node
+            # gets KeyError instead of the offline event again (sfwa-dronecan).
             del self._registry[node_id]
-        return self._registry[node_id]
+            self._call_event_handlers(self.UpdateEvent(entry, self.UpdateEvent.EVENT_ID_OFFLINE))
+            raise KeyError(node_id)
+        return entry
 
     def get_all_node_id(self):
         """Returns a generator or an iterable containing all currently active node ID."""
@@ -226,7 +229,7 @@ class NodeMonitor(object):
             e.response.hardware_version.major,
             e.response.hardware_version.minor,
             hw_unique_id,
-            e.response.name.decode()
+            e.response.name.decode('utf-8', 'replace')     # remote text: never raises
         )
         logger.info(msg)
 

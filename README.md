@@ -33,7 +33,9 @@ PYTHONPATH=python python3 -m sfwa_dronecan generate -o out --frame classic \
 Directions are `encode`, `decode` and `view` (decode with byte arrays pointing into the payload
 instead of copied), joined with `+`, or `both`/`all`. `--config file.json` takes the same
 settings as JSON (see `python/sfwa_dronecan/config.py`). `--profile bootloader` drops the
-interpreter and schema, adds the minimal transport (`dc_tiny_*`), and uses no C library.
+interpreter and schema, adds the minimal transport (`dc_tiny_*`), and uses no C library. An
+anonymous bootloader node takes no service frames, and a newer single-frame transfer from the
+stream it is reassembling ends that reassembly.
 `--no-reflective` leaves out the value-list API (`dc_encode_values`, `dc_decode_values`) and the
 schema's data type ID index (`dc_type_find`), which firmware calling the generated per-type
 functions does not need: 448 B less for 20 types on the interpreter (Cortex-M0). It is the default
@@ -249,6 +251,11 @@ What changes against pydronecan:
 - The node monitor announces a node first seen through a sniffed GetNodeInfo response as new
   (pydronecan reported only an info update, and its NodeStatus then announced nothing). C nodes
   on a virtual bus are not given standard (11-bit) frames.
+- MAVCAN drops frames whose length is past their format (8, or 64 for CAN FD) instead of clipping
+  them. An offline callback may look the node up (it is gone; pydronecan recursed). The node
+  monitor and parameter client decode remote names and strings with replacement characters
+  instead of raising, and `ArrayValue.decode()` takes `errors`. A type loaded again gives up the
+  data type ID it no longer has, so that ID's traffic no longer decodes as the old definition.
 
 Checks:
 
