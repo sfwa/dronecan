@@ -114,7 +114,8 @@ class TimestampEstimator:
         self.max_rate_error = float(max_rate_error if max_rate_error is not None
                                     else self.DEFAULT_MAX_DRIFT_PPM / 1e6)     # 0 is a valid choice
         self.fixed_delay = fixed_delay or 0
-        self.max_phase_error_to_resync = max_phase_error_to_resync or self.DEFAULT_MAX_PHASE_ERROR_TO_RESYNC
+        self.max_phase_error_to_resync = (self.DEFAULT_MAX_PHASE_ERROR_TO_RESYNC if max_phase_error_to_resync is None
+                                          else max_phase_error_to_resync)      # 0 reaches the check below
 
         if self.max_rate_error < 0:
             raise ValueError('max_rate_error must be non-negative')

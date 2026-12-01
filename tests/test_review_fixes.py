@@ -30,6 +30,11 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Twenty-ninth review:
+- SLCAN close() terminates its I/O process when the transmit queue has no room for the stop
+  command, instead of waiting forever; a zero phase-error threshold reaches the timestamp
+  estimator's check (and is refused) instead of being replaced by the default.
+
 Twenty-eighth review:
 - the firmware updater goes by the latest image read (an error after good reads fails the update);
   a frame over 8 bytes not marked CAN FD is refused (core and the CAN FD libcanard shim); a
@@ -5498,6 +5503,44 @@ int main(void) {
         os.symlink(os.path.join(tmp, 'elsewhere'), os.path.join(root, 'ext'))   # a link out: followed
         names = sorted(t.full_name for t in parser.parse_namespaces([root]))
         self.assertEqual(names, ['ns.T', 'ns.ext.U', 'ns.sub.S'])
+
+
+class TwentyNinthReview(unittest.TestCase):
+    def test_slcan_close_does_not_wait_on_a_full_transmit_queue(self):
+        import importlib
+        import queue
+        import threading
+        slcan = importlib.import_module('dronecan.driver.slcan')
+        events = []
+
+        class Proc:                                     # an I/O process stuck writing to a lost adapter
+            alive, exitcode, pid = True, None, 0
+            def is_alive(self): return self.alive
+            def join(self, timeout=None): events.append('join')
+            def terminate(self):
+                events.append('terminate')
+                self.alive, self.exitcode = False, -15
+
+        d = slcan.SLCAN.__new__(slcan.SLCAN)
+        d._stopping = False
+        d._proc = Proc()
+        d._tx_queue = queue.Queue(maxsize=1)
+        d._tx_queue.put('frame')                        # full
+        d._logging_thread = threading.Thread(target=lambda: None)
+        d._logging_thread.start()
+        with self.assertLogs('dronecan.driver.slcan', 'WARNING'):
+            t = threading.Thread(target=d.close, daemon=True)
+            t.start()
+            t.join(5)
+            self.assertFalse(t.is_alive(), 'close() blocked on the full queue')
+        self.assertEqual(events, ['terminate'])
+
+    def test_a_zero_phase_error_threshold_is_refused(self):
+        from dronecan.driver.timestamp_estimator import TimestampEstimator
+        with self.assertRaises(ValueError):
+            TimestampEstimator(max_phase_error_to_resync=0)
+        self.assertEqual(TimestampEstimator().max_phase_error_to_resync,
+                         TimestampEstimator.DEFAULT_MAX_PHASE_ERROR_TO_RESYNC)
 
 
 if __name__ == '__main__':

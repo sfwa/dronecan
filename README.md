@@ -311,6 +311,10 @@ What changes against pydronecan:
 - A service request with `timeout=0` times out on the next spin (pydronecan took 0 as "use the
   1 s default"). DSDL loading follows directory links but not one back to a directory on the
   path from the root, which pydronecan walked until the path grew too long.
+- SLCAN's `close()` terminates the I/O process when its transmit queue is full (a worker stuck
+  writing to an adapter that went away), instead of waiting forever to queue the stop command.
+  A `max_phase_error_to_resync` (SLCAN: `max_estimated_rx_delay_to_resync`) of 0 is refused
+  rather than replaced by the default.
 
 Checks:
 

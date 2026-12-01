@@ -74,6 +74,8 @@ DEFAULT_FIXED_RX_DELAY = 0.0002                     # Good for USB, could be hig
 DEFAULT_MAX_ESTIMATED_RX_DELAY_TO_RESYNC = 0.1      # When clock divergence exceeds this value, resync
 
 IO_PROCESS_INIT_TIMEOUT = 10
+
+IO_PROCESS_STOP_TIMEOUT = 1     # how long close() waits for room in a full transmit queue
 IO_PROCESS_NICENESS_INCREMENT = -18
 
 MAX_SUCCESSIVE_ERRORS_TO_GIVE_UP = 1000
@@ -632,7 +634,8 @@ def _io_process(device,
         max_adapter_clock_rate_error = max_adapter_clock_rate_error_ppm / 1e6
 
     fixed_rx_delay = fixed_rx_delay if fixed_rx_delay is not None else DEFAULT_FIXED_RX_DELAY
-    max_estimated_rx_delay_to_resync = max_estimated_rx_delay_to_resync or DEFAULT_MAX_ESTIMATED_RX_DELAY_TO_RESYNC
+    if max_estimated_rx_delay_to_resync is None:      # 0 is refused by the estimator, not replaced
+        max_estimated_rx_delay_to_resync = DEFAULT_MAX_ESTIMATED_RX_DELAY_TO_RESYNC
 
     ts_estimator_mono = TimestampEstimator(max_rate_error=max_adapter_clock_rate_error,
                                            source_clock_overflow_period=TIMESTAMP_OVERFLOW_PERIOD,
@@ -808,8 +811,14 @@ class SLCAN(AbstractDriver):
 
     def close(self):
         if self._proc.is_alive():
-            self._tx_queue.put(IPC_COMMAND_STOP)
-            self._proc.join(10)
+            # The transmit queue can be full while the worker is stuck writing to an adapter that
+            # went away (RetrySerial retries forever with auto_reopen): close() does not wait for
+            # room, it terminates the worker (sfwa-dronecan).
+            try:
+                self._tx_queue.put(IPC_COMMAND_STOP, timeout=IO_PROCESS_STOP_TIMEOUT)
+                self._proc.join(10)
+            except queue.Full:
+                logger.warning('IO process transmit queue is full')
             # Sometimes the child process stucks at exit, this is a workaround
             if self._proc.is_alive() or self._proc.exitcode is None:
                 logger.warning('IO process refused to exit and will be terminated')
@@ -817,6 +826,10 @@ class SLCAN(AbstractDriver):
                     self._proc.terminate()
                 except Exception as ex:
                     logger.error('Failed to terminate the IO process [%r]', ex, exc_info=True)
+                # Frames still queued have no reader now: do not wait at exit to flush them.
+                cancel = getattr(self._tx_queue, 'cancel_join_thread', None)
+                if cancel is not None:
+                    cancel()
                 try:
                     if self._proc.is_alive():
                         logger.error('IO process refused to terminate, escalating to SIGKILL')
