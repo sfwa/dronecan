@@ -18,7 +18,7 @@ import time
 import threading
 from logging import getLogger
 
-from .common import DriverError, TxQueueFullError, CANFrame, AbstractDriver
+from .common import DriverError, TxQueueFullError, CANFrame, AbstractDriver, frame_for_wire
 from .timestamp_estimator import TimestampEstimator
 
 try:
@@ -211,6 +211,7 @@ class SocketCAN(AbstractDriver):
     TIMEVAL_FORMAT = '@LL'
     TX_QUEUE_SIZE = 1000
     CLOSE_TIMEOUT = 1.0     # s close() waits for queued frames to go out
+    CLOSE_JOIN_MARGIN = 0.5 # s more for the writer to notice the deadline
 
     def __init__(self, interface, **_extras):
         """bitrate_switch=True sends CAN FD frames with BRS set (the data phase at the data bit
@@ -314,7 +315,11 @@ class SocketCAN(AbstractDriver):
     def close(self):
         self._close_deadline = time.monotonic() + self.CLOSE_TIMEOUT
         self._writer_thread_should_stop = True
-        self._writer_thread.join()                # sends what send_frame() queued first
+        # Sends what send_frame() queued first; a send blocked in the kernel is cut short by
+        # closing the socket, not waited for (sfwa-dronecan).
+        self._writer_thread.join(self.CLOSE_TIMEOUT + self.CLOSE_JOIN_MARGIN)
+        if self._writer_thread.is_alive():
+            logger.warning('SocketCAN: a send did not complete by close')
         unsent = self._write_queue.qsize()
         self.socket.close()
         try:
@@ -368,6 +373,7 @@ class SocketCAN(AbstractDriver):
             return frame
 
     def send_frame(self, frame):
+        frame = frame_for_wire(frame, 'socketcan')   # a classic frame over 8 bytes would go out cut short
         self._check_write_feedback()
         try:
             self._write_queue.put_nowait(frame)

@@ -295,7 +295,8 @@ What changes against pydronecan:
   it reported software update mode or the file server answered a read of the image without an
   error (a request alone proved nothing); a read error followed by operational mode is a failure.
   The latest read decides: an error after good reads is a failure even after update mode was
-  reported, and a good read after an error (a retry) clears it.
+  reported, and a good read after an error (a retry) clears it. Only reads addressed to the
+  updater's own node count, not the node reading the same name from another file server.
   MAVCAN stops reconnecting once its parent process has gone. SLCAN pads a CAN FD record to the
   length its DLC gives (as SocketCAN does) and refuses frames longer than their format. A named
   `bustype` without python-can installed raises DriverError instead of opening native SocketCAN.
@@ -315,12 +316,16 @@ What changes against pydronecan:
   writing to an adapter that went away), instead of waiting forever to queue the stop command.
   A `max_phase_error_to_resync` (SLCAN: `max_estimated_rx_delay_to_resync`) of 0 is refused
   rather than replaced by the default.
-- The multicast and MAVLink drivers refuse a classic frame over 8 bytes and pad a CAN FD frame to
-  a length a DLC gives (9 bytes go out as 12), as SocketCAN and SLCAN do; receivers refuse both,
-  so such a frame was lost after being reported sent. SLCAN discards input that passes 4096
+- Every driver (SocketCAN, python-can, SLCAN, multicast, MAVLink, log file, virtual bus) refuses
+  a classic frame over 8 bytes and pads a CAN FD frame to a length a DLC gives (9 bytes go out as
+  12) before queueing it: receivers and the log reader refuse both, so such a frame was lost
+  after being reported sent (SocketCAN sent a classic one cut short). SLCAN discards input that passes 4096
   bytes with no record end (a noisy or broken adapter), instead of holding it all.
 - `Transport.close()` called from the transport's own accept callback frees the node when the
   `rx()` call it came from returns, not under it.
+- python-can and SocketCAN `close()` wait at most `CLOSE_TIMEOUT` plus half a second for the
+  writer: a send blocked in the backend (a stalled adapter with no room) is cut short by shutting
+  the bus or socket down instead of holding `close()` forever.
 
 Checks:
 

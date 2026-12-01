@@ -90,7 +90,10 @@ class FirmwareUpdater(object):
         elif t.data_type_id != read.default_dtid:                  # sent: encoded
             return
         direction = getattr(t, 'direction', None)
-        if direction == 'rx' and t.request_not_response and t.source_node_id == self.target:
+        # Only reads of this node's file server: hooks also see the node reading the same name
+        # from another server, promiscuously (sfwa-dronecan).
+        if direction == 'rx' and t.request_not_response and t.source_node_id == self.target \
+                and t.dest_node_id == self.node.node_id:
             if bytes(bytearray(p.path.path)).decode('utf-8', 'replace') != self._remote_path:
                 return
             self._image_reads.add(t.transfer_id)

@@ -41,8 +41,10 @@ class VirtualDriver(AbstractDriver):
         if self._closed:
             raise DriverError('driver closed')
         from sfwa_dronecan.vbus import Frame
+        from .common import frame_for_wire
+        wire = frame_for_wire(frame, 'vbus')
         self._tx_hook(frame)
-        self.bus.transmit(self.endpoint, Frame(frame.id, bytes(frame.data), bool(frame.canfd), bool(frame.extended)))
+        self.bus.transmit(self.endpoint, Frame(wire.id, bytes(wire.data), bool(wire.canfd), bool(wire.extended)))
 
 
 def open_named(name, **_kwargs):

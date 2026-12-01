@@ -20,7 +20,7 @@
 import os
 import dronecan.dsdl.common as common
 from logging import getLogger
-from .common import DriverError, CANFrame, AbstractDriver
+from .common import DriverError, CANFrame, AbstractDriver, frame_for_wire
 import struct
 import time
 import dronecan.dsdl.common as common
@@ -189,6 +189,7 @@ class file(AbstractDriver):
     def send_frame(self, frame, timeout=None):
         if self.readonly:
             return
+        hooked, frame = frame, frame_for_wire(frame, 'file')   # a record its own reader accepts
         if self.first_receive is False:
             self.first_receive = True
             self.start_file_monotonic_ts = time.monotonic()
@@ -210,4 +211,4 @@ class file(AbstractDriver):
         self.file.write(frame.data)
         # flush
         self.file.flush()
-        self._tx_hook(frame)
+        self._tx_hook(hooked)

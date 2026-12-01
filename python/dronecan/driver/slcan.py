@@ -19,7 +19,7 @@ import threading
 import copy
 import time
 from logging import getLogger
-from .common import DriverError, TxQueueFullError, CANFrame, AbstractDriver, RxOverflow
+from .common import DriverError, TxQueueFullError, CANFrame, AbstractDriver, RxOverflow, frame_for_wire
 from .timestamp_estimator import TimestampEstimator
 
 try:
@@ -916,12 +916,10 @@ class SLCAN(AbstractDriver):
                     return
 
     def send_frame(self, frame):
-        if len(frame.data) > (64 if frame.canfd else 8):
-            raise DriverError('slcan: %d data bytes do not fit a %s frame'
-                              % (len(frame.data), 'CAN FD' if frame.canfd else 'classic'))
+        wire = frame_for_wire(frame, 'slcan')
         self._check_alive()
         try:
-            self._tx_queue.put_nowait(frame)
+            self._tx_queue.put_nowait(wire)
         except queue.Full:
             raise TxQueueFullError()
         self._tx_hook(frame)

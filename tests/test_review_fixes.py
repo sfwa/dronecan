@@ -30,6 +30,13 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Thirty-first review:
+- the log-file, SocketCAN, python-can, SLCAN and virtual bus drivers check frame lengths as the
+  network drivers do (a classic frame over 8 bytes is refused, a CAN FD one padded to a DLC
+  length), so the log writer writes only records its reader takes; the firmware updater ignores
+  the node's reads from other file servers; python-can and SocketCAN close() return when the
+  backend is blocked in a send.
+
 Thirtieth review:
 - the multicast and MAVLink drivers refuse a classic frame over 8 bytes and pad a CAN FD frame to
   a length a DLC gives before queueing it; closing the runtime transport from its accept callback
@@ -5620,6 +5627,115 @@ except ct.TransportError:
         while not rx.empty():
             frames.append(rx.get_nowait())
         self.assertEqual([bytes(f.data) for f in frames], [b'\xc0'])
+
+
+class ThirtyFirstReview(unittest.TestCase):
+    def test_log_writer_keeps_to_what_its_reader_takes(self):
+        import importlib
+        from dronecan.driver.common import CANFrame, DriverError
+        filedrv = importlib.import_module('dronecan.driver.file')
+        path = os.path.join(tempfile.mkdtemp(), 'log.bin')
+        w = filedrv.file(path)
+        sent = []
+        w.add_io_hook(lambda direction, frame: sent.append(len(frame.data)))
+        with self.assertRaises(DriverError):
+            w.send_frame(CANFrame(0x1001, bytearray(9), True))                       # classic: 8 at most
+        w.send_frame(CANFrame(0x1001, bytearray(b'\x01' * 9), True, canfd=True))    # logged as 12
+        w.send_frame(CANFrame(0x1002, bytearray(b'\xc0'), True))
+        w.close()
+        self.assertEqual(sent, [9, 1])
+        r = filedrv.file(path, readonly=True, speedup=-1)
+        got = []
+        for _ in range(10):
+            f = r.receive(0)
+            if f is not None:
+                got.append((f.id, bytes(f.data), f.canfd))
+        r.close()
+        self.assertEqual(got, [(0x1001, b'\x01' * 9 + bytes(3), True), (0x1002, b'\xc0', False)])
+
+    def test_bus_drivers_refuse_classic_frames_over_8_bytes(self):
+        import queue
+        import importlib
+        from dronecan.driver.common import AbstractDriver, CANFrame, DriverError
+        from sfwa_dronecan.vbus import VirtualBus, VirtualClock
+        socketcan = importlib.import_module('dronecan.driver.socketcan')
+        python_can = importlib.import_module('dronecan.driver.python_can')
+        drivers = [socketcan.SocketCAN]
+        if python_can.PythonCAN is not None:
+            drivers.append(python_can.PythonCAN)
+        for cls in drivers:
+            d = cls.__new__(cls)
+            AbstractDriver.__init__(d)
+            d._write_queue, d._write_feedback_queue = queue.Queue(), queue.Queue()
+            with self.assertRaises(DriverError, msg=cls.__name__):
+                d.send_frame(CANFrame(0x1001, bytearray(9), True))
+            self.assertEqual(d._write_queue.qsize(), 0, cls.__name__)
+            d.send_frame(CANFrame(0x1001, bytearray(8), True))
+            self.assertEqual(len(d._write_queue.get_nowait().data), 8, cls.__name__)
+        clock = VirtualClock()
+        bus = VirtualBus(clock)
+        a, b = bus.attach(), bus.attach()
+        with self.assertRaises(DriverError):
+            a.send_frame(CANFrame(0x1001, bytearray(9), True))
+        a.send_frame(CANFrame(0x1001, bytearray(9), True, canfd=True))
+        f = b.receive(0)
+        self.assertEqual((len(f.data), f.canfd), (12, True))
+
+    def test_firmware_update_ignores_reads_from_other_servers(self):
+        import dronecan
+        from dronecan import transport
+        from dronecan.node import Node
+        from sfwa_dronecan.vbus import VirtualBus, VirtualClock
+        clock = VirtualClock()
+        node = Node(VirtualBus(clock).attach(), node_id=10, clock=clock)
+        image = os.path.join(tempfile.mkdtemp(), 'fw.bin')
+        with open(image, 'wb') as f:
+            f.write(bytes(1000))
+        progress = []
+        up = dronecan.app.firmware_update.FirmwareUpdater(node, 42, image,
+                                                          on_progress=lambda o, n: progress.append(o))
+        up.state = 'updating'
+        for server in (11, 10):                   # another server's read, then ours
+            t = transport.Transfer()
+            t.payload = dronecan.uavcan.protocol.file.Read.Request(
+                path=dronecan.uavcan.protocol.file.Path(path='fw.bin'), offset=100 * server)
+            t.source_node_id, t.dest_node_id, t.transfer_id = 42, server, server
+            t.service_not_message, t.request_not_response, t.direction = True, True, 'rx'
+            up._on_transfer(t)
+        self.assertEqual((progress, sorted(up._image_reads)), ([1000], [10]))
+
+    def test_python_can_close_returns_with_a_blocked_backend(self):
+        import threading
+        from unittest import mock
+        from dronecan.driver import python_can
+        from dronecan.driver.common import CANFrame
+        if python_can.PythonCAN is None:
+            self.skipTest('python-can is not installed')
+        entered, released, shut = threading.Event(), threading.Event(), []
+
+        class Bus:                                      # an adapter that never makes room
+            def __init__(self, **kw): pass
+            def send(self, msg):
+                entered.set()
+                released.wait(30)
+            def shutdown(self):
+                shut.append(True)
+                released.set()
+            def recv(self, timeout=None): return None
+
+        with mock.patch.object(python_can.can.interface, 'Bus', Bus):
+            d = python_can.PythonCAN('can0', bustype='virtual')
+        try:
+            d.send_frame(CANFrame(0x100, bytearray(b'\xc0'), True))
+            self.assertTrue(entered.wait(5))
+            with self.assertLogs('dronecan.driver', 'WARNING'):
+                t = threading.Thread(target=d.close, daemon=True)
+                t.start()
+                t.join(5)
+                self.assertFalse(t.is_alive(), 'close() waited on the blocked send')
+            self.assertEqual(shut, [True])
+        finally:
+            released.set()
 
 
 if __name__ == '__main__':

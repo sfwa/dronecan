@@ -13,7 +13,7 @@ import time
 import threading
 from logging import getLogger
 
-from .common import DriverError, TxQueueFullError, CANFrame, AbstractDriver
+from .common import DriverError, TxQueueFullError, CANFrame, AbstractDriver, frame_for_wire
 from .timestamp_estimator import TimestampEstimator
 
 try:
@@ -32,6 +32,7 @@ else:
     class PythonCAN(AbstractDriver):
         TX_QUEUE_SIZE = 1000
         CLOSE_TIMEOUT = 1.0             # s close() waits for queued frames to go out
+        CLOSE_JOIN_MARGIN = 0.5         # s more for the writer to notice the deadline
         MAX_BACKEND_STAMP_AGE = 10.0    # s; an older (or later) backend stamp is not on the system clock
 
         def __init__(self, channel, **_extras):
@@ -148,7 +149,12 @@ else:
         def close(self):
             self._close_deadline = time.monotonic() + self.CLOSE_TIMEOUT
             self._writer_thread_should_stop = True
-            self._writer_thread.join()            # sends what send_frame() queued first
+            # Sends what send_frame() queued first. A backend blocked in send() (waiting for room on
+            # a stalled adapter) cannot see the deadline: it is left to shutdown() rather than
+            # waited for (sfwa-dronecan).
+            self._writer_thread.join(self.CLOSE_TIMEOUT + self.CLOSE_JOIN_MARGIN)
+            if self._writer_thread.is_alive():
+                logger.warning('python-can: the backend did not finish a send by close')
             unsent = self._write_queue.qsize()
             self._bus.shutdown()
             try:
@@ -199,6 +205,7 @@ else:
         def send_frame(self, frame):
             if frame.canfd:
                 raise DriverError('CANFD not supported by PythonCAN')
+            frame = frame_for_wire(frame, 'python-can')     # 8 bytes at most
             self._check_write_feedback()
             try:
                 self._write_queue.put_nowait(frame)
