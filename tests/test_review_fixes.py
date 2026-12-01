@@ -30,6 +30,11 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Twenty-sixth review:
+- an allocator that cannot send requests drops the binding of every ID it sees a node on (the ID
+  stays occupied); size selection measures the directions dsdlc mode generates; the classic
+  libcanard shim refuses frames longer than its 8-byte buffer.
+
 Twenty-fifth review:
 - both allocators drop a binding whose node ID is held by a node that never identifies itself; a
   firmware update succeeds only after update mode or a successful read of the image; size
@@ -5239,6 +5244,97 @@ print(w.is_alive())
         self.assertEqual(Compiler.calls, [('compile', ['/std:c11']), ('link', native.LIB_NAME + '.dll')])
         with open(out, 'rb') as f:
             self.assertEqual(f.read(), b'MZ2')
+
+
+class TwentySixthReview(unittest.TestCase):
+    def test_allocator_without_request_slots_drops_unverified_bindings(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, ALLOCATOR_TYPES, services=('node', 'allocation', 'allocator'))
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+#define S 1000000ULL
+static _Alignas(8) uint8_t arena[1 << 15];
+static dc_services_t s;
+static dc_node_t n;
+static void uid(uint8_t out[16], uint8_t tag) { for (int i = 0; i < 16; i++) out[i] = (uint8_t)(tag + i); }
+static void changed(uint8_t node_id, const uint8_t u[16], void* user) {
+    (void)user; printf("cb %u %u\n", node_id, u[0]);
+}
+static void status(uint8_t src, uint32_t uptime, uint64_t now) {
+    struct uavcan_protocol_NodeStatus m; memset(&m, 0, sizeof m);
+    m.uptime_sec = uptime;
+    uint8_t buf[UAVCAN_PROTOCOL_NODESTATUS_MAX_SIZE];
+    const int32_t len = dc_encode_uavcan_protocol_NodeStatus(&m, buf, true);
+    dc_transfer_t t; memset(&t, 0, sizeof t);
+    t.payload = buf; t.length = (uint16_t)len; t.transfer = DC_TRANSFER_MESSAGE; t.source = src;
+    t.data_type_id = UAVCAN_PROTOCOL_NODESTATUS_ID; t.timestamp_us = now;
+    dc_services_on_node_status(&n, &t, &s);
+}
+int main(void) {
+    uid(s.info.hardware_version.unique_id, 200);
+    s.allocator_enabled = true;
+    s.on_allocated = changed;
+    uint8_t one[16]; uid(one, 1);
+    if (!dc_allocator_seed(&s, 42, one)) return 3;      /* from storage: unique ID 1 holds 42 */
+    const dc_subscription_t subs[] = { DC_SERVICES_SUBSCRIPTIONS(&s) };
+    dc_node_config_t c; memset(&c, 0, sizeof c);
+    c.subscriptions = subs; c.subscription_count = (uint8_t)(sizeof subs / sizeof subs[0]);
+    c.node_id = 127; c.tx_capacity = 64; c.tid_slots = 4; c.pending_requests = 0;   /* cannot ask */
+    if (dc_node_init(&n, &c, arena, sizeof arena) != DC_OK) return 2;
+    dc_services_init(&s, &n, 1 * S);
+    status(42, 100, 2 * S);                  /* some node on 42: perhaps not unique ID 1 */
+    dc_services_tick(&s, 2 * S + 1000);
+    printf("bound %u occupied %d\n", dc_allocator_find_uid(&s, one), dc_allocator_is_occupied(&s, 42));
+    return 0;
+}
+""")
+        self.assertEqual(out.splitlines(), ['cb 42 0', 'bound 0 occupied 1'])
+
+    def test_size_selection_measures_what_dsdlc_generates(self):
+        import shutil
+        from unittest import mock
+        from sfwa_dronecan import sizing
+        ns = dsdl.load([UAVCAN])
+        cfg = config.Config('full', 'classic', False,
+                            {'uavcan.protocol.GetNodeInfo': config.parse_spec('request:decode')}, dsdlc=True)
+        final = config.Plan(ns, cfg).modes['uavcan.protocol.GetNodeInfo']
+        with mock.patch.object(sizing.Measurer, '_guess_size', staticmethod(lambda cc: 'size')):
+            m = sizing.Measurer(ns, cfg, 'cc')
+        try:
+            measured = config.Plan(ns, m._config({})).modes['uavcan.protocol.GetNodeInfo']
+        finally:
+            shutil.rmtree(m.tmp, ignore_errors=True)
+        self.assertEqual(final, {'request': {'encode', 'decode'}, 'response': {'encode', 'decode'}})
+        self.assertEqual(measured, final)
+
+    def test_classic_shim_refuses_frames_longer_than_its_buffer(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, {'uavcan.protocol.NodeStatus': 'both'}, frame='both', dsdlc=True, canard_shim=True)
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+static _Alignas(8) uint8_t pool[8192];
+static bool accept(const CanardInstance* ins, uint64_t* sig, uint16_t dtid, CanardTransferType tt, uint8_t src) {
+    (void)ins; (void)tt; (void)src;
+    *sig = 0x0f0868d0c1a7c6f1ULL;
+    return dtid == 341;
+}
+static void rx(CanardInstance* ins, CanardRxTransfer* t) { (void)ins; (void)t; }
+int main(void) {
+    CanardInstance ins;
+    canardInit(&ins, pool, sizeof pool, rx, accept, NULL);
+    canardSetLocalNodeID(&ins, 10);
+    CanardCANFrame f; memset(&f, 0, sizeof f);
+    f.id = (16UL << 24) | (341UL << 8) | 20U | CANARD_CAN_FRAME_EFF;
+    f.data_len = 12;                                    /* a CAN FD length; the buffer holds 8 */
+    printf("%d %d\n", (int)sizeof f.data, canardHandleRxFrame(&ins, &f, 1000U) == -CANARD_ERROR_RX_INCOMPATIBLE_PACKET);
+    return 0;
+}
+""")
+        self.assertEqual(out.split(), ['8', '1'])
 
 if __name__ == '__main__':
     unittest.main()

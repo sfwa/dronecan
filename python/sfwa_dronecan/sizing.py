@@ -59,6 +59,10 @@ class Measurer:
         self.ldflags = shlex.split(ldflags if ldflags is not None else default_ld)
         self.tmp = keep or tempfile.mkdtemp(prefix='dc_select_')
         self.builds = 0
+        # What the final build generates: the types the services add, and in dsdlc mode both
+        # directions of every part (both halves of a service). The measured builds leave out only
+        # the compatibility wrappers, which cost the same whichever codec sits beneath them.
+        self.types = config.Plan(ns, cfg).requested
 
     @staticmethod
     def _guess_size(cc):
@@ -77,7 +81,7 @@ class Measurer:
     def _config(self, codecs):
         c = self.cfg
         return config.Config(c.profile, c.frame, c.names, {k: {p: set(m) for p, m in v.items()}
-                                                           for k, v in c.requested.items()}, codecs, False,
+                                                           for k, v in self.types.items()}, codecs, False,
                              None, c.services, reflective=c.reflective)
 
     def cost(self, codecs):
@@ -109,7 +113,7 @@ def select(ns, cfg, cc, size=None, cflags=None, ldflags=None, log=None):
     m = Measurer(ns, cfg, cc, size, cflags, ldflags)
     # The plan's types: the configured ones and those the built-in services add (NodeStatus,
     # GetNodeInfo, Allocation), which would otherwise always stay generated code.
-    names = sorted(config.Plan(ns, cfg).requested)
+    names = sorted(m.types)
     say = log or (lambda s: None)
     fast = m.cost({})
     interp_all = {n: 'interpreter' for n in names}

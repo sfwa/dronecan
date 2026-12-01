@@ -110,7 +110,8 @@ the allocation client takes only node IDs 1 to 125. An all-zero unique ID (none 
 granted nothing, since no binding could be recorded for it. A node that restarts (its uptime goes
 back) or returns after `OFFLINE_TIMEOUT_MS` is asked for its unique ID again before its ID's binding
 is trusted, since another device may have taken the ID; when the node on an ID never answers, the
-ID stays occupied and its binding is dropped. The allocator keeps a NodeStatus session for
+ID stays occupied and its binding is dropped, as it is when the allocator has no request slots
+(`pending_requests` 0) to ask with. The allocator keeps a NodeStatus session for
 every node ID (`DC_ALLOCATOR_STATUS_SENDERS`, 127), since a node it cannot see could be given an ID
 in use. `tid_slots` holds the transfer ID of each stream the node sends; a slot is reused only after
 its stream has been idle for the 2 s transfer ID timeout (4.1), so `dc_publish` and `dc_request`
@@ -292,7 +293,10 @@ What changes against pydronecan:
   length its DLC gives (as SocketCAN does) and refuses frames longer than their format. A named
   `bustype` without python-can installed raises DriverError instead of opening native SocketCAN.
 - `select` weighs the types the built-in services add (NodeStatus, GetNodeInfo, Allocation) along
-  with the configured ones, so those can move to the interpreter too.
+  with the configured ones, so those can move to the interpreter too, and in dsdlc mode it
+  measures both directions of every part (both halves of a service), as the final build has them.
+  The libcanard shim refuses a frame whose `data_len` exceeds its own buffer (8 bytes without
+  `CANARD_ENABLE_CANFD`, even in a library generated with CAN FD frames).
 
 Checks:
 

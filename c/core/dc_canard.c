@@ -289,7 +289,10 @@ void canardPopTxQueue(CanardInstance* ins) { dc_tx_pop(&ins->node, DC_IFACE_ALL)
 int16_t canardHandleRxFrame(CanardInstance* ins, const CanardCANFrame* frame, uint64_t timestamp_usec)
 {
     if ((frame->id & CANARD_CAN_FRAME_EFF) == 0U || (frame->id & (CANARD_CAN_FRAME_RTR | CANARD_CAN_FRAME_ERR)) != 0U ||
-        frame->data_len < 1U || frame->data_len > DC_FRAME_MAX) {
+        frame->data_len < 1U || frame->data_len > sizeof frame->data) {
+        /* The frame's own buffer bounds it (8 bytes without CANARD_ENABLE_CANFD, though a library
+         * generated with CAN FD frames has a DC_FRAME_MAX of 64): a longer data_len would be read
+         * past the end. */
         return -CANARD_ERROR_RX_INCOMPATIBLE_PACKET;
     }
     dc_frame_t f;

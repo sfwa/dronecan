@@ -420,7 +420,10 @@ static void allocator_tick(dc_services_t* s, uint64_t now)
     for (uint8_t id = 1U; id <= 127U; id++) {
         if (!mask_get(s->alloc_discover, id)) continue;
         if (s->node->cfg.pending_requests == 0U) {
-            /* No pending request slots configured: cannot query GetNodeInfo, keep occupied bit. */
+            /* No pending request slots configured: the node cannot be asked who it is, so, as when
+             * it never answers, a binding to its ID is not trusted: the ID stays occupied, bound
+             * to no unique ID. */
+            (void)alloc_store_entry(s, id, NULL, true);
             mask_clear(s->alloc_discover, id);
             mask_set(s->alloc_checked, id);
             continue;
