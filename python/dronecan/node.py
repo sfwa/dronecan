@@ -87,6 +87,14 @@ class Scheduler(object):
         def caller(scheduled_deadline):
             # Event MUST be re-registered first in order to ensure that it can be cancelled from the callback
             scheduled_deadline += period_seconds
+            now = self._scheduler.timefunc()
+            if scheduled_deadline <= now:
+                # Periods missed while the process was suspended or the clock jumped are skipped,
+                # not replayed one after another: the next deadline is the first one ahead, on the
+                # same phase (sfwa-dronecan).
+                scheduled_deadline += ((now - scheduled_deadline) // period_seconds + 1) * period_seconds
+                while scheduled_deadline <= now:            # rounding
+                    scheduled_deadline += period_seconds
             event_holder[0] = self._scheduler.enterabs(scheduled_deadline, priority, caller, (scheduled_deadline,))
             callback()
 

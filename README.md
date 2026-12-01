@@ -125,6 +125,9 @@ Reception follows chapter 4.1's transfer ID rule exactly: on one interface any s
 repeat of the previous transfer ID starts a new transfer, so a sender that restarts its counter is
 followed at once. The rule relies on CAN keeping one interface's frames in order; on a link that
 reorders them (UDP multicast, a virtual bus with reordering) a late, older transfer is delivered.
+The 2 s transfer ID timeout counts from a transfer's first frame, as in 4.1, libcanard and libuavcan,
+so a multi-frame transfer whose frames span more than 2 s is dropped (on CAN that takes a bus
+starved for seconds; over a slow MAVLink link it limits the longest transfer).
 
 ```c
 static dc_services_t svc;                       /* fill svc.info: name, versions, unique ID */
@@ -297,6 +300,10 @@ What changes against pydronecan:
   measures both directions of every part (both halves of a service), as the final build has them.
   The libcanard shim refuses a frame whose `data_len` exceeds its own buffer (8 bytes without
   `CANARD_ENABLE_CANFD`, even in a library generated with CAN FD frames).
+- The python-can driver no longer calls `flush_tx_buffer()` after each send: python-can defines it
+  as discarding the frames still queued, which on a buffering backend dropped the frame just sent.
+  A periodic event (NodeStatus, say) that missed deadlines while the process was suspended or the
+  clock jumped runs once and resumes on its phase, instead of replaying every missed period.
 
 Checks:
 

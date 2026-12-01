@@ -112,11 +112,9 @@ else:
                                     dlc=len(frame.data),
                                     data=list(frame.data),
                                 )
+                            # No flush_tx_buffer(): python-can defines it as discarding what is still
+                            # queued for transmission, which would drop the frame just sent (sfwa-dronecan).
                             self._bus.send(msg)
-                            try:
-                                self._bus.flush_tx_buffer()
-                            except NotImplementedError:
-                                pass
                             frame.ts_monotonic = time.monotonic()
                             frame.ts_real = time.time()
                             self._write_feedback_queue.put(frame)

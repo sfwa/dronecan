@@ -30,6 +30,11 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Twenty-seventh review:
+- the python-can driver no longer calls flush_tx_buffer() after a send (python-can defines it as
+  discarding queued frames); periodic events skip deadlines missed in a pause instead of
+  replaying them.
+
 Twenty-sixth review:
 - an allocator that cannot send requests drops the binding of every ID it sees a node on (the ID
   stays occupied); size selection measures the directions dsdlc mode generates; the classic
@@ -5335,6 +5340,43 @@ int main(void) {
 }
 """)
         self.assertEqual(out.split(), ['8', '1'])
+
+
+class TwentySeventhReview(unittest.TestCase):
+    def test_python_can_does_not_flush_what_it_sent(self):
+        from unittest import mock
+        from dronecan.driver import python_can
+        from dronecan.driver.common import CANFrame
+        if python_can.PythonCAN is None:
+            self.skipTest('python-can is not installed')
+        queued, sent = [], []
+
+        class Bus:                                      # a backend that buffers transmissions
+            def __init__(self, **kw): pass
+            def send(self, msg): queued.append(msg.arbitration_id)
+            def flush_tx_buffer(self): del queued[:]   # python-can: discard what is still queued
+            def shutdown(self): sent.extend(queued)
+            def recv(self, timeout=None): return None
+
+        with mock.patch.object(python_can.can.interface, 'Bus', Bus):
+            d = python_can.PythonCAN('can0', bustype='virtual')
+        for i in range(3):
+            d.send_frame(CANFrame(0x100 + i, bytearray(b'\xc0'), True))
+        d.close()
+        self.assertEqual(sent, [0x100, 0x101, 0x102])
+
+    def test_periodic_skips_missed_deadlines(self):
+        from dronecan.node import Scheduler
+        now = [0.0]
+        s = Scheduler(clock=lambda: now[0])
+        calls = []
+        s.periodic(1.0, lambda: calls.append(now[0]))
+        counts = []
+        for t in (1.0, 1000.5, 1001.0, 1001.5):        # suspended for 999 s after the first call
+            now[0] = t
+            s._poll_scheduler_and_get_next_deadline()
+            counts.append(len(calls))
+        self.assertEqual(counts, [1, 2, 3, 3])          # one call for the gap, then on the old phase
 
 if __name__ == '__main__':
     unittest.main()
