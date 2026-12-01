@@ -35,7 +35,8 @@ instead of copied), joined with `+`, or `both`/`all`. `--config file.json` takes
 settings as JSON (see `python/sfwa_dronecan/config.py`). `--profile bootloader` drops the
 interpreter and schema, adds the minimal transport (`dc_tiny_*`), and uses no C library. An
 anonymous bootloader node takes no service frames, and a newer single-frame transfer from the
-stream it is reassembling ends that reassembly.
+stream it is reassembling ends that reassembly. A CAN FD bootloader takes classic frames too, but
+a frame over 8 bytes must be marked `DC_FRAME_FLAG_FD`, as in the full transport.
 `--no-reflective` leaves out the value-list API (`dc_encode_values`, `dc_decode_values`) and the
 schema's data type ID index (`dc_type_find`), which firmware calling the generated per-type
 functions does not need: 448 B less for 20 types on the interpreter (Cortex-M0). It is the default
@@ -314,13 +315,15 @@ What changes against pydronecan:
   path from the root, which pydronecan walked until the path grew too long.
 - SLCAN's `close()` terminates the I/O process when its transmit queue is full (a worker stuck
   writing to an adapter that went away), instead of waiting forever to queue the stop command.
-  A `max_phase_error_to_resync` (SLCAN: `max_estimated_rx_delay_to_resync`) of 0 is refused
-  rather than replaced by the default.
+  A `max_phase_error_to_resync` (SLCAN: `max_estimated_rx_delay_to_resync`) or
+  `source_clock_overflow_period` of 0 is refused rather than replaced by the default.
 - Every driver (SocketCAN, python-can, SLCAN, multicast, MAVLink, log file, virtual bus) refuses
   a classic frame over 8 bytes and pads a CAN FD frame to a length a DLC gives (9 bytes go out as
   12) before queueing it: receivers and the log reader refuse both, so such a frame was lost
-  after being reported sent (SocketCAN sent a classic one cut short). SLCAN discards input that passes 4096
-  bytes with no record end (a noisy or broken adapter), instead of holding it all.
+  after being reported sent (SocketCAN sent a classic one cut short). A CAN ID outside the
+  frame's format (over 11 bits standard, 29 extended, or negative) is refused the same way.
+  SLCAN discards input that passes 4096 bytes with no record end (a noisy or broken adapter),
+  instead of holding it all.
 - `Transport.close()` called from the transport's own accept callback frees the node when the
   `rx()` call it came from returns, not under it.
 - python-can and SocketCAN `close()` wait at most `CLOSE_TIMEOUT` plus half a second for the

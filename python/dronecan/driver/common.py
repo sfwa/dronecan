@@ -123,7 +123,14 @@ def frame_for_wire(frame, driver):
     """The frame a driver sends or logs: one longer than its format allows is refused, and a CAN FD
     frame whose length no DLC gives (9 bytes, say) is padded with zeros to the next one, as the
     kernel pads it.  Receivers (and the log reader) refuse both, so either would be lost after
-    being reported sent; SocketCAN would send a classic one truncated (sfwa-dronecan)."""
+    being reported sent; SocketCAN would send a classic one truncated (sfwa-dronecan).  So is an
+    identifier outside its format (11 bits standard, 29 extended), which drivers would mask,
+    reinterpret or drop."""
+    limit = 0x1FFFFFFF if frame.extended else 0x7FF
+    cid = frame.id
+    if isinstance(cid, bool) or not isinstance(cid, int) or not 0 <= cid <= limit:
+        raise DriverError('%s: CAN ID %r is not a %s identifier'
+                          % (driver, cid, '29-bit extended' if frame.extended else '11-bit standard'))
     n = len(frame.data)
     if n > (64 if frame.canfd else 8):
         raise DriverError('%s: %d data bytes do not fit a %s frame' % (driver, n, 'CAN FD' if frame.canfd else 'classic'))

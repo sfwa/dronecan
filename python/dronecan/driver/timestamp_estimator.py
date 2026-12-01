@@ -29,7 +29,7 @@ class SourceTimeResolver:
                                           overflow (i.e. absolute).
         """
         self.source_clock_overflow_period = \
-            decimal.Decimal(source_clock_overflow_period) if source_clock_overflow_period else None
+            None if source_clock_overflow_period is None else decimal.Decimal(source_clock_overflow_period)
 
         if self.source_clock_overflow_period is not None and self.source_clock_overflow_period <= 0:
             raise ValueError('source_clock_overflow_period must be positive or None')

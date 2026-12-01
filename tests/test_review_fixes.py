@@ -30,6 +30,11 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Thirty-second review:
+- drivers refuse a CAN ID outside the frame's format (11 or 29 bits) before queueing it; a zero
+  source-clock overflow period is refused instead of read as "never wraps"; the CAN FD
+  bootloader transport refuses a frame over 8 bytes not marked CAN FD.
+
 Thirty-first review:
 - the log-file, SocketCAN, python-can, SLCAN and virtual bus drivers check frame lengths as the
   network drivers do (a classic frame over 8 bytes is refused, a CAN FD one padded to a DLC
@@ -5736,6 +5741,61 @@ class ThirtyFirstReview(unittest.TestCase):
             self.assertEqual(shut, [True])
         finally:
             released.set()
+
+
+class ThirtySecondReview(unittest.TestCase):
+    def test_drivers_refuse_identifiers_outside_their_format(self):
+        from dronecan.driver.common import CANFrame, DriverError, frame_for_wire
+        from sfwa_dronecan.vbus import VirtualBus, VirtualClock
+        for can_id, extended in ((0x800, False), (0x20000000, True), (-1, True), (-1, False)):
+            with self.assertRaises(DriverError, msg=(can_id, extended)):
+                frame_for_wire(CANFrame(can_id, bytearray(b'\xc0'), extended), 'test')
+        for can_id, extended in ((0x7FF, False), (0x1FFFFFFF, True), (0, False)):
+            frame_for_wire(CANFrame(can_id, bytearray(b'\xc0'), extended), 'test')
+        bus = VirtualBus(VirtualClock())
+        a, b = bus.attach(), bus.attach()
+        with self.assertRaises(DriverError):
+            a.send_frame(CANFrame(0x800, bytearray(b'\xc0'), False))   # 12 bits: no standard ID
+        self.assertIsNone(b.receive(0))
+
+    def test_a_zero_source_clock_overflow_period_is_refused(self):
+        from dronecan.driver.timestamp_estimator import SourceTimeResolver, TimestampEstimator
+        with self.assertRaises(ValueError):
+            SourceTimeResolver(source_clock_overflow_period=0)
+        with self.assertRaises(ValueError):
+            TimestampEstimator(source_clock_overflow_period=0)
+        self.assertIsNone(SourceTimeResolver().source_clock_overflow_period)
+
+    def test_bootloader_refuses_long_frames_marked_classic(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, {'uavcan.protocol.GetNodeInfo': 'both'}, profile='bootloader', frame='fd')
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+void dc_frame_send(const dc_frame_t* f) { (void)f; }
+int main(void) {
+    static uint8_t buf[DC_TINY_BUFFER_SIZE];
+    dc_tiny_t t;
+    dc_transfer_t out;
+    dc_tiny_init(&t, 20, buf, sizeof buf);
+    dc_frame_t f;
+    memset(&f, 0, sizeof f);
+    f.id = (16UL << 24) | ((uint32_t)UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_ID << 16) | (20UL << 8) | 0x80UL | 30UL;
+    f.len = 12;
+    f.data[11] = 0xC1;
+    printf("%d ", dc_tiny_receive(&t, &f, 1000U, &out));      /* 12 bytes marked classic */
+    f.flags = DC_FRAME_FLAG_FD;
+    f.data[11] = 0xC2;
+    printf("%d ", dc_tiny_receive(&t, &f, 1010U, &out));
+    f.flags = 0;                                              /* a short classic frame still counts */
+    f.len = 8;
+    f.data[7] = 0xC3;
+    printf("%d\n", dc_tiny_receive(&t, &f, 1020U, &out));
+    return 0;
+}
+""")
+        self.assertEqual(out.split(), ['0', '1', '1'])
 
 
 if __name__ == '__main__':

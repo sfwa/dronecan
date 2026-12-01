@@ -39,8 +39,8 @@ void dc_frame_send(const dc_frame_t* f) {
     for (unsigned i = 0; i < f->len; i++) printf("%02X", f->data[i]);
     printf("\",\"fd\":%s}", DC_FRAME_FD ? "true" : "false");
 }
-static void rx(dc_tiny_t* t, uint32_t id, const uint8_t* d, uint8_t n, uint32_t now) {
-    dc_frame_t f; f.id = id; f.len = n;
+static void rx(dc_tiny_t* t, uint32_t id, const uint8_t* d, uint8_t n, uint32_t now, int fd) {
+    dc_frame_t f; f.id = id; f.len = n; f.iface = 0; f.flags = fd ? DC_FRAME_FLAG_FD : 0U;
     for (uint8_t i = 0; i < n; i++) f.data[i] = d[i];
     dc_transfer_t x;
     if (!dc_tiny_receive(t, &f, now, &x)) return;
@@ -83,8 +83,8 @@ def harness(cases):
             out.append('    printf("{\\"id\\":\\"%s\\",\\"status\\":\\"ok\\",\\"delivered\\":[");' % c['id'])
             for f in c['frames']:
                 arr, n = carr(f['data'])
-                out.append('    { static const uint8_t d[] = %s; rx(&t, 0x%sU, d, %d, %dU); }' % (
-                    arr, f['id'], n, f['t_us'] // 1000 + 1000))
+                out.append('    { static const uint8_t d[] = %s; rx(&t, 0x%sU, d, %d, %dU, %d); }' % (
+                    arr, f['id'], n, f['t_us'] // 1000 + 1000, 1 if f['fd'] else 0))
         out.append('    printf("]}\\n");')
         out.append('    }')
     out += ['    return 0;', '}']

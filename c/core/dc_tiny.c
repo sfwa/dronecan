@@ -10,7 +10,8 @@
  *   - only the generated accept list is received, and each type's CRC starts from its
  *     16-bit seed;
  *   - one frame format, fixed at build time (DC_FRAME_FD); a transfer that mixes frame
- *     types is accepted (receive policy).
+ *     types is accepted (receive policy), but a frame over 8 bytes must be marked
+ *     DC_FRAME_FLAG_FD, as in the full transport.
  */
 #include "dronecan_core.h"
 
@@ -62,6 +63,9 @@ bool dc_tiny_receive(dc_tiny_t* t, const dc_frame_t* f, uint32_t now, dc_transfe
     if (f->len == 0U || f->len > DC_FRAME_MAX) return false;
 #if DC_FRAME_FD
     if (fd_round(f->len) != f->len) return false;      /* no CAN FD DLC gives this length */
+    /* No classic frame is longer than 8 bytes: one marked classic is malformed (a tunnel or
+     * driver fault), not a CAN FD frame. */
+    if (f->len > 8U && (f->flags & DC_FRAME_FLAG_FD) == 0U) return false;
 #endif
     out->priority = (uint8_t)((id >> 24) & 0x1FU);     /* only meaningful when true is returned */
     if (id & 0x80U) {
