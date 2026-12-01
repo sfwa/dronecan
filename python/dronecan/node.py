@@ -635,7 +635,16 @@ def make_node(can_device_name, **kwargs):
         # sfwa-dronecan: a vbus: node runs on its bus's clock, the time its frames carry, so its
         # NodeStatus, request timeouts and transfer ages follow VirtualBus.run().
         kwargs['clock'] = can.clock
-    return Node(can, **kwargs)
+    try:
+        return Node(can, **kwargs)
+    except BaseException:
+        # A bad node argument (node_id=128, say) must not leave the driver open: SocketCAN's and
+        # python-can's writer threads keep it alive, socket and all (sfwa-dronecan).
+        try:
+            can.close()
+        except Exception:
+            logger.warning('could not close the driver after the node failed', exc_info=True)
+        raise
 
 
 class Monitor(object):

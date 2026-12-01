@@ -373,6 +373,9 @@ class SocketCAN(AbstractDriver):
             return frame
 
     def send_frame(self, frame):
+        if self._writer_thread_should_stop:
+            # No writer is left to send it: refused rather than queued and lost (sfwa-dronecan).
+            raise DriverError('SocketCAN: the driver is closed')
         frame = frame_for_wire(frame, 'socketcan')   # a classic frame over 8 bytes would go out cut short
         self._check_write_feedback()
         try:

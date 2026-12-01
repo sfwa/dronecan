@@ -177,7 +177,8 @@ class IPCCommandLineExecutionRequest:
         if isinstance(command, bytes):
             command = command.decode('utf8')
         self.command = command.lstrip()
-        self.monotonic_deadline = time.monotonic() + (timeout or self.DEFAULT_TIMEOUT)
+        # None takes the default; 0 expires at once (sfwa-dronecan).
+        self.monotonic_deadline = time.monotonic() + (self.DEFAULT_TIMEOUT if timeout is None else timeout)
 
     @property
     def expired(self):

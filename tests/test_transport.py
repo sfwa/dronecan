@@ -56,7 +56,8 @@ static void rx(dc_tiny_t* t, uint32_t id, const uint8_t* d, uint8_t n, uint32_t 
 def uses_fd(case):
     if case['kind'] == 'tx':
         return case['transfer']['fd']
-    return any(len(f['data']) > 16 for f in case['frames'])
+    # Any CAN FD frame needs the CAN FD build: a classic build refuses frames marked CAN FD.
+    return any(f['fd'] or len(f['data']) > 16 for f in case['frames'])
 
 
 def carr(h):

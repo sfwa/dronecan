@@ -36,7 +36,8 @@ settings as JSON (see `python/sfwa_dronecan/config.py`). `--profile bootloader` 
 interpreter and schema, adds the minimal transport (`dc_tiny_*`), and uses no C library. An
 anonymous bootloader node takes no service frames, and a newer single-frame transfer from the
 stream it is reassembling ends that reassembly. A CAN FD bootloader takes classic frames too, but
-a frame over 8 bytes must be marked `DC_FRAME_FLAG_FD`, as in the full transport.
+a frame over 8 bytes must be marked `DC_FRAME_FLAG_FD`, as in the full transport; a classic
+bootloader refuses every frame marked `DC_FRAME_FLAG_FD`, and both refuse IDs wider than 29 bits.
 `--no-reflective` leaves out the value-list API (`dc_encode_values`, `dc_decode_values`) and the
 schema's data type ID index (`dc_type_find`), which firmware calling the generated per-type
 functions does not need: 448 B less for 20 types on the interpreter (Cortex-M0). It is the default
@@ -328,7 +329,10 @@ What changes against pydronecan:
   `rx()` call it came from returns, not under it.
 - python-can and SocketCAN `close()` wait at most `CLOSE_TIMEOUT` plus half a second for the
   writer: a send blocked in the backend (a stalled adapter with no room) is cut short by shutting
-  the bus or socket down instead of holding `close()` forever.
+  the bus or socket down instead of holding `close()` forever. Once closed, they raise
+  DriverError on a send instead of queueing a frame no writer will take.
+- `make_node()` closes the driver it opened when the node cannot be built (a bad `node_id`, say).
+  An SLCAN CLI command with `timeout=0` expires at once; only None takes the 1 s default.
 
 Checks:
 

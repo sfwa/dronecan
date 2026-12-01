@@ -30,6 +30,11 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Thirty-third review:
+- an SLCAN CLI command with a zero timeout expires at once; python-can and SocketCAN refuse sends
+  once closed; make_node() closes the driver when the node cannot be built; the bootloader
+  transport refuses IDs wider than 29 bits and, in a classic build, any frame marked CAN FD.
+
 Thirty-second review:
 - drivers refuse a CAN ID outside the frame's format (11 or 29 bits) before queueing it; a zero
   source-clock overflow period is refused instead of read as "never wraps"; the CAN FD
@@ -5672,6 +5677,7 @@ class ThirtyFirstReview(unittest.TestCase):
             d = cls.__new__(cls)
             AbstractDriver.__init__(d)
             d._write_queue, d._write_feedback_queue = queue.Queue(), queue.Queue()
+            d._writer_thread_should_stop = False
             with self.assertRaises(DriverError, msg=cls.__name__):
                 d.send_frame(CANFrame(0x1001, bytearray(9), True))
             self.assertEqual(d._write_queue.qsize(), 0, cls.__name__)
@@ -5796,6 +5802,89 @@ int main(void) {
 }
 """)
         self.assertEqual(out.split(), ['0', '1', '1'])
+
+
+class ThirtyThirdReview(unittest.TestCase):
+    def test_slcan_zero_cli_timeout_expires_at_once(self):
+        from dronecan.driver import slcan
+        self.assertTrue(slcan.IPCCommandLineExecutionRequest('stat', timeout=0).expired)
+        self.assertFalse(slcan.IPCCommandLineExecutionRequest('stat').expired)       # the 1 s default
+
+    def test_closed_queued_drivers_refuse_sends(self):
+        import importlib
+        import queue
+        from unittest import mock
+        from dronecan.driver.common import AbstractDriver, CANFrame, DriverError
+        python_can = importlib.import_module('dronecan.driver.python_can')
+        socketcan = importlib.import_module('dronecan.driver.socketcan')
+        d = socketcan.SocketCAN.__new__(socketcan.SocketCAN)
+        AbstractDriver.__init__(d)
+        d._write_queue, d._write_feedback_queue = queue.Queue(), queue.Queue()
+        d._writer_thread_should_stop = True                 # as close() leaves it
+        with self.assertRaises(DriverError):
+            d.send_frame(CANFrame(0x100, bytearray(b'\xc0'), True))
+        self.assertEqual(d._write_queue.qsize(), 0)
+        if python_can.PythonCAN is None:
+            return
+
+        class Bus:
+            def __init__(self, **kw): pass
+            def send(self, msg): pass
+            def shutdown(self): pass
+            def recv(self, timeout=None): return None
+
+        with mock.patch.object(python_can.can.interface, 'Bus', Bus):
+            p = python_can.PythonCAN('can0', bustype='virtual')
+        p.close()
+        with self.assertRaises(DriverError):
+            p.send_frame(CANFrame(0x100, bytearray(b'\xc0'), True))
+        self.assertEqual(p._write_queue.qsize(), 0)
+
+    def test_make_node_closes_the_driver_when_the_node_fails(self):
+        from unittest import mock
+        import dronecan.node
+        from sfwa_dronecan.vbus import VirtualBus, VirtualClock
+        drv = VirtualBus(VirtualClock()).attach()
+        with mock.patch.object(dronecan.node.driver, 'make_driver', lambda name, **kw: drv):
+            with self.assertRaises(Exception):
+                dronecan.node.make_node('vbus:test', node_id=128)             # out of range
+        self.assertTrue(drv._closed)
+
+    def test_bootloader_checks_identifier_bits_and_classic_format(self):
+        program = r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+void dc_frame_send(const dc_frame_t* f) { (void)f; }
+int main(void) {
+    static uint8_t buf[DC_TINY_BUFFER_SIZE];
+    dc_tiny_t t;
+    dc_transfer_t out;
+    dc_tiny_init(&t, 20, buf, sizeof buf);
+    dc_frame_t f;
+    memset(&f, 0, sizeof f);
+    f.id = (16UL << 24) | ((uint32_t)UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_ID << 16) | (20UL << 8) | 0x80UL | 30UL;
+    f.len = 8;
+    f.flags = FLAGS;
+    const uint32_t id = f.id;
+    f.id = id | (1UL << 30);                                  /* a bit above the 29-bit identifier */
+    f.data[7] = 0xC1;
+    printf("%d ", dc_tiny_receive(&t, &f, 1000U, &out));
+    f.id = id;
+    f.data[7] = 0xC2;
+    printf("%d ", dc_tiny_receive(&t, &f, 1010U, &out));
+    f.flags = DC_FRAME_FLAG_FD;                               /* a short CAN FD frame */
+    f.data[7] = 0xC3;
+    printf("%d\n", dc_tiny_receive(&t, &f, 1020U, &out));
+    return 0;
+}
+"""
+        got = {}
+        for frame in ('classic', 'fd'):
+            tmp = tempfile.mkdtemp()
+            generate(tmp, {'uavcan.protocol.GetNodeInfo': 'both'}, profile='bootloader', frame=frame)
+            got[frame] = run_c(tmp, program.replace('FLAGS', '0')).split()
+        self.assertEqual(got, {'classic': ['0', '1', '0'], 'fd': ['0', '1', '1']})
 
 
 if __name__ == '__main__':

@@ -203,6 +203,9 @@ else:
                 logger.error("Receive exception", exc_info=True)
 
         def send_frame(self, frame):
+            if self._writer_thread_should_stop:
+                # No writer is left to send it: refused rather than queued and lost (sfwa-dronecan).
+                raise DriverError('python-can: the driver is closed')
             if frame.canfd:
                 raise DriverError('CANFD not supported by PythonCAN')
             frame = frame_for_wire(frame, 'python-can')     # 8 bytes at most
