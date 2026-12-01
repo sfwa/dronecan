@@ -30,6 +30,12 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Thirtieth review:
+- the multicast and MAVLink drivers refuse a classic frame over 8 bytes and pad a CAN FD frame to
+  a length a DLC gives before queueing it; closing the runtime transport from its accept callback
+  frees the node once rx() returns, not under the C call; SLCAN discards input that grows past
+  MAX_PENDING_INPUT with no record end.
+
 Twenty-ninth review:
 - SLCAN close() terminates its I/O process when the transmit queue has no room for the stop
   command, instead of waiting forever; a zero phase-error threshold reaches the timestamp
@@ -5541,6 +5547,79 @@ class TwentyNinthReview(unittest.TestCase):
             TimestampEstimator(max_phase_error_to_resync=0)
         self.assertEqual(TimestampEstimator().max_phase_error_to_resync,
                          TimestampEstimator.DEFAULT_MAX_PHASE_ERROR_TO_RESYNC)
+
+
+class ThirtiethReview(unittest.TestCase):
+    def test_network_drivers_check_frame_lengths(self):
+        import queue
+        import types
+        import importlib
+        from unittest import mock
+        from dronecan.driver.common import AbstractDriver, CANFrame, DriverError
+        mcast = importlib.import_module('dronecan.driver.mcast')
+        mavutil = types.ModuleType('pymavlink.mavutil')
+        fake = types.ModuleType('pymavlink')
+        fake.mavutil = mavutil
+        with mock.patch.dict(sys.modules, {'pymavlink': fake, 'pymavlink.mavutil': mavutil}):
+            sys.modules.pop('dronecan.driver.mavcan', None)
+            mavcan = importlib.import_module('dronecan.driver.mavcan')
+        sys.modules.pop('dronecan.driver.mavcan', None)
+        alive = types.SimpleNamespace(is_alive=lambda: True, exitcode=None)
+        for cls in (mcast.mcast, mavcan.MAVCAN):
+            name = cls.__name__
+            d = cls.__new__(cls)
+            AbstractDriver.__init__(d)
+            d.proc, d.tx_queue = alive, queue.Queue()
+            hooked = []
+            d.add_io_hook(lambda direction, frame: hooked.append(bytes(frame.data)))
+            with self.assertRaises(DriverError, msg=name):
+                d.send_frame(CANFrame(0x1001, bytearray(9), True))                  # classic: 8 at most
+            self.assertEqual((d.tx_queue.qsize(), hooked), (0, []), name)
+            d.send_frame(CANFrame(0x1001, bytearray(b'\x01' * 9), True, canfd=True))  # no DLC gives 9
+            queued = d.tx_queue.get_nowait()
+            self.assertEqual((bytes(queued.data), queued.canfd), (b'\x01' * 9 + bytes(3), True), name)
+            d.send_frame(CANFrame(0x1001, bytearray(b'\xc0'), True))
+            self.assertEqual(bytes(d.tx_queue.get_nowait().data), b'\xc0', name)
+            self.assertEqual(hooked, [b'\x01' * 9, b'\xc0'], name)
+            d.proc = None                       # close() and __del__ see no process to stop
+
+    def test_closing_the_transport_from_its_accept_callback_waits_for_rx(self):
+        # In a child process: before the fix the node was freed under the C call.
+        script = r"""
+from sfwa_dronecan.runtime import transport as ct
+t = None
+seen = []
+def accept(tr, dtid, src):
+    t.close()
+    seen.append(t._node is not None)            # still there: freed once rx() returns
+    return 0x1234
+t = ct.Transport(accept, node_id=10)
+cid = (16 << 24) | (341 << 8) | 20
+r, got = t.rx(cid, b'\xc0', 1000)
+print(seen, len(got), t._node is None)
+try:
+    t.rx(cid, b'\xc1', 2000)
+except ct.TransportError:
+    print('closed')
+"""
+        env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, 'python'))
+        out = subprocess.run([sys.executable, '-c', script], env=env, capture_output=True, text=True)
+        self.assertEqual(out.stdout.split('\n')[:2], ['[True] 1 True', 'closed'], out.stderr[-2000:])
+
+    def test_slcan_discards_input_with_no_record_end(self):
+        import queue
+        import types
+        from dronecan.driver import slcan
+        rx = queue.Queue()
+        reads = [b'x' * 5000, b'T1E01550A1C0\r']          # a noisy adapter, then a frame
+        worker = slcan.RxWorker(types.SimpleNamespace(timeout=None), rx, None, None, lambda: not reads)
+        worker._read_port = lambda: (reads.pop(0), 1.0, 2.0)
+        with self.assertLogs('dronecan.driver.slcan', 'WARNING'):
+            worker.run()
+        frames = []
+        while not rx.empty():
+            frames.append(rx.get_nowait())
+        self.assertEqual([bytes(f.data) for f in frames], [b'\xc0'])
 
 
 if __name__ == '__main__':

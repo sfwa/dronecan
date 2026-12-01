@@ -315,6 +315,12 @@ What changes against pydronecan:
   writing to an adapter that went away), instead of waiting forever to queue the stop command.
   A `max_phase_error_to_resync` (SLCAN: `max_estimated_rx_delay_to_resync`) of 0 is refused
   rather than replaced by the default.
+- The multicast and MAVLink drivers refuse a classic frame over 8 bytes and pad a CAN FD frame to
+  a length a DLC gives (9 bytes go out as 12), as SocketCAN and SLCAN do; receivers refuse both,
+  so such a frame was lost after being reported sent. SLCAN discards input that passes 4096
+  bytes with no record end (a noisy or broken adapter), instead of holding it all.
+- `Transport.close()` called from the transport's own accept callback frees the node when the
+  `rx()` call it came from returns, not under it.
 
 Checks:
 

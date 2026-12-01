@@ -119,6 +119,20 @@ class CANFrame:
     __repr__ = __str__
 
 
+def frame_for_wire(frame, driver):
+    """The frame a driver queues for a send: one longer than its format allows is refused, and a
+    CAN FD frame whose length no DLC gives (9 bytes, say) is padded with zeros to the next one, as
+    SocketCAN and SLCAN pad it.  Receivers refuse both, so either would be lost after being
+    reported sent (sfwa-dronecan)."""
+    n = len(frame.data)
+    if n > (64 if frame.canfd else 8):
+        raise DriverError('%s: %d data bytes do not fit a %s frame' % (driver, n, 'CAN FD' if frame.canfd else 'classic'))
+    wire = CANFrame.dlc_to_datalength(CANFrame.datalength_to_dlc(n))
+    if wire == n:
+        return frame
+    return CANFrame(frame.id, bytearray(frame.data) + bytearray(wire - n), frame.extended, canfd=frame.canfd)
+
+
 class AbstractDriver(object):
     FRAME_DIRECTION_INCOMING = 'rx'
     FRAME_DIRECTION_OUTGOING = 'tx'

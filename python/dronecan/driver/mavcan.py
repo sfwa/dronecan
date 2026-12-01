@@ -14,7 +14,7 @@ import select
 import signal
 import multiprocessing
 from logging import getLogger
-from .common import DriverError, CANFrame, AbstractDriver, RxOverflow, TxQueueFullError
+from .common import DriverError, CANFrame, AbstractDriver, RxOverflow, TxQueueFullError, frame_for_wire
 from pymavlink import mavutil
 
 try:
@@ -356,8 +356,9 @@ class MAVCAN(AbstractDriver):
         if self.proc is not None and not self.proc.is_alive():
             # The I/O process has exited: a frame queued now would never go out, yet be reported sent.
             raise DriverError('mavcan: the I/O process has exited (exit code %s)' % self.proc.exitcode)
+        wire = frame_for_wire(frame, 'mavcan')
         try:
-            self.tx_queue.put_nowait(frame)
+            self.tx_queue.put_nowait(wire)
         except queue.Full:
             raise TxQueueFullError()       # retryable, as with the other drivers; not reported sent
         self._tx_hook(frame)

@@ -80,6 +80,11 @@ IO_PROCESS_NICENESS_INCREMENT = -18
 
 MAX_SUCCESSIVE_ERRORS_TO_GIVE_UP = 1000
 
+# Input held while waiting for a record's end. The longest SLCAN record (an extended CAN FD frame
+# with a timestamp) is 142 characters; this also leaves room for long CLI lines. A noisy or broken
+# adapter that never sends a delimiter would otherwise grow the buffer until memory runs out.
+MAX_PENDING_INPUT = 4096
+
 
 #
 # IPC entities
@@ -399,6 +404,10 @@ class RxWorker:
                     slcan_lines, data = slcan_lines[:-1], slcan_lines[-1] + last_byte
 
                     self._process_many_slcan_lines(slcan_lines, ts_mono=ts_mono, ts_real=ts_real)
+
+                if len(data) > MAX_PENDING_INPUT:
+                    logger.warning('Discarding %d bytes of input with no record end', len(data))
+                    data = bytes()
 
                 successive_errors = 0
             except Exception as ex:

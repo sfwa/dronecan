@@ -75,6 +75,8 @@ class Transport:
         _check('block count', blocks, 0, 0xFFFE)
         _check('buffer size', buffer_size, 0, MAX_BUFFER_SIZE)
         self._node = None
+        self._in_rx = 0                  # rx() calls in progress on this thread (accept can re-enter)
+        self._close_deferred = False
         self._lib = native.lib()
         self._accept_py = accept
         self._delivered = []
@@ -100,13 +102,21 @@ class Transport:
         if lock is None:                 # the constructor failed before there was a node
             return
         with lock:
-            if self._node:
-                self._lib.dcpy_node_free(self._node)
-                self._node = None
+            if self._in_rx:
+                # Called from the accept callback, inside the node's own rx call (the lock is
+                # re-entrant): the node is freed once that call returns, not under it.
+                self._close_deferred = True
+                return
+            self._free()
+
+    def _free(self):
+        if self._node:
+            self._lib.dcpy_node_free(self._node)
+            self._node = None
 
     def _live(self):
         """The native node; call with the lock held."""
-        if not self._node:
+        if not self._node or self._close_deferred:
             raise TransportError('the transport is closed')
         return self._node
 
@@ -153,8 +163,15 @@ class Transport:
         _check('interface', iface, 0, 7)
         now_us = _time(now_us)
         with self._lock:
-            r = self._lib.dcpy_rx(self._live(), can_id, data, len(data), iface, 1 if fd else 0, now_us)
-            out, self._delivered = self._delivered, []
+            node = self._live()
+            self._in_rx += 1
+            try:
+                r = self._lib.dcpy_rx(node, can_id, data, len(data), iface, 1 if fd else 0, now_us)
+            finally:
+                self._in_rx -= 1
+                out, self._delivered = self._delivered, []
+                if self._close_deferred and not self._in_rx:
+                    self._free()
         return r, out
 
     def send(self, transfer, data_type_id, crc_seed, payload, transfer_id, priority=16, destination=0, fd=False,
