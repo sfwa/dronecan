@@ -121,6 +121,11 @@ def io_process(url, bus, target_system, baudrate, tx_queue, rx_queue, exit_queue
             if (not exit_queue.empty() and exit_queue.get() == "QUIT"):
                 exit_proc = True
                 return
+            if not parent_process_alive(parent_pid):
+                # The parent died without asking us to quit: stop rather than reopen the link once a
+                # second for ever as an orphan (sfwa-dronecan).
+                exit_proc = True
+                return
             try:
                 time.sleep(1)
                 logger.info('reconnecting to %s' % url)

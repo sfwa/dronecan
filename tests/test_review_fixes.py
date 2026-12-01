@@ -30,6 +30,13 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Twenty-fifth review:
+- both allocators drop a binding whose node ID is held by a node that never identifies itself; a
+  firmware update succeeds only after update mode or a successful read of the image; size
+  selection weighs the service types too; MAVCAN stops reconnecting once its parent is gone;
+  SLCAN pads CAN FD records to their DLC and refuses oversized frames; a named python-can bustype
+  without python-can is refused; the native core builds with MSVC.
+
 Twenty-fourth review:
 - the C allocator asks a node ID for its unique ID again when its node restarts or returns after
   OFFLINE_TIMEOUT_MS; promiscuous reception refuses service frames addressed to node 0; a refused
@@ -1453,7 +1460,7 @@ int main(void) {
         read('other.bin', 200)                # an unrelated file
         self.assertEqual((progress, up.read_offset, up._saw_update_mode), ([], 0, False))
         read('fw.bin', 300)
-        self.assertEqual((progress, up.read_offset, up._saw_update_mode), ([300], 300, True))
+        self.assertEqual((progress, up.read_offset), ([300], 300))
 
 
 class SeventhReview(unittest.TestCase):
@@ -2734,8 +2741,11 @@ int main(void) {
 
         node = ns(is_anonymous=False, node_id=127, _clock=lambda: 0.0, node_info=info(bytes([9] * 16)),
                   add_handler=lambda *a, **k: ns(remove=lambda: None))
+        def offline(node_id):
+            raise KeyError(node_id)
+
         monitor = ns(add_update_handler=lambda h: ns(remove=lambda: None), find_all=lambda f: [],
-                     are_all_nodes_discovered=lambda: True)
+                     are_all_nodes_discovered=lambda: True, get=offline)
         srv = dc.app.dynamic_node_id.CentralizedServer(node, monitor)
         ev = dc.app.node_monitor.NodeMonitor.UpdateEvent
 
@@ -4962,6 +4972,273 @@ int main(void) {
                 d.send_frame(CANFrame(0x1001, bytearray(b'\xc0'), True))
             self.assertEqual((d.tx_queue.qsize(), hooked), (0, []), cls.__name__)
             d.proc = None                       # close() and __del__ see no process to stop
+
+
+class TwentyFifthReview(unittest.TestCase):
+    def test_allocators_drop_a_binding_whose_holder_never_identifies(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, ALLOCATOR_TYPES, services=('node', 'allocation', 'allocator'))
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+#define S 1000000ULL
+static _Alignas(8) uint8_t arena[1 << 15];
+static dc_services_t s;
+static dc_node_t n;
+static void uid(uint8_t out[16], uint8_t tag) { for (int i = 0; i < 16; i++) out[i] = (uint8_t)(tag + i); }
+static void changed(uint8_t node_id, const uint8_t u[16], void* user) {
+    (void)user; printf("cb %u %u\n", node_id, u[0]);
+}
+static void drain(uint64_t now) { while (dc_tx_peek(&n, 0, now) != NULL) dc_tx_pop(&n, 0); }
+static void status(uint8_t src, uint32_t uptime, uint64_t now) {
+    struct uavcan_protocol_NodeStatus m; memset(&m, 0, sizeof m);
+    m.uptime_sec = uptime;
+    uint8_t buf[UAVCAN_PROTOCOL_NODESTATUS_MAX_SIZE];
+    const int32_t len = dc_encode_uavcan_protocol_NodeStatus(&m, buf, true);
+    dc_transfer_t t; memset(&t, 0, sizeof t);
+    t.payload = buf; t.length = (uint16_t)len; t.transfer = DC_TRANSFER_MESSAGE; t.source = src;
+    t.data_type_id = UAVCAN_PROTOCOL_NODESTATUS_ID; t.timestamp_us = now;
+    dc_services_on_node_status(&n, &t, &s);
+}
+static void no_answer(uint8_t src, uint64_t now) {
+    dc_transfer_t t; memset(&t, 0, sizeof t);
+    t.transfer = DC_TRANSFER_RESPONSE; t.source = src; t.destination = 127; t.timed_out = true;
+    t.data_type_id = UAVCAN_PROTOCOL_GETNODEINFO_REQUEST_ID; t.timestamp_us = now;
+    dc_services_on_get_node_info_response(&n, &t, &s);
+}
+static int request(uint8_t tag, uint64_t now) {
+    struct uavcan_protocol_dynamic_node_id_Allocation m; memset(&m, 0, sizeof m);
+    m.first_part_of_unique_id = true;
+    m.unique_id.len = 16;
+    uid(m.unique_id.data, tag);
+    uint8_t buf[UAVCAN_PROTOCOL_DYNAMIC_NODE_ID_ALLOCATION_MAX_SIZE];
+    const int32_t len = dc_encode_uavcan_protocol_dynamic_node_id_Allocation(&m, buf, false);
+    dc_transfer_t t; memset(&t, 0, sizeof t);
+    t.payload = buf; t.length = (uint16_t)len; t.transfer = DC_TRANSFER_MESSAGE; t.source = 0; t.canfd = true;
+    t.data_type_id = UAVCAN_PROTOCOL_DYNAMIC_NODE_ID_ALLOCATION_ID; t.timestamp_us = now;
+    dc_services_on_allocation(&n, &t, &s);
+    int frames = 0;
+    while (dc_tx_peek(&n, 0, now) != NULL) { frames++; dc_tx_pop(&n, 0); }
+    return frames > 0;
+}
+int main(void) {
+    uid(s.info.hardware_version.unique_id, 200);
+    s.allocator_enabled = true;
+    s.on_allocated = changed;
+    uint8_t one[16]; uid(one, 1);
+    if (!dc_allocator_seed(&s, 42, one)) return 3;      /* from storage: unique ID 1 holds 42 */
+    const dc_subscription_t subs[] = { DC_SERVICES_SUBSCRIPTIONS(&s) };
+    dc_node_config_t c; memset(&c, 0, sizeof c);
+    c.subscriptions = subs; c.subscription_count = (uint8_t)(sizeof subs / sizeof subs[0]);
+    c.node_id = 127; c.tx_capacity = 64; c.tid_slots = 4; c.pending_requests = 4;
+    if (dc_node_init(&n, &c, arena, sizeof arena) != DC_OK) return 2;
+    dc_services_init(&s, &n, 1 * S);
+    uint64_t now = 2 * S;
+    drain(now);
+    status(42, 100, now);                    /* a node on 42 that never answers GetNodeInfo */
+    for (int k = 0; k < 3; k++) {
+        dc_services_tick(&s, now += S / 10);
+        drain(now);
+        no_answer(42, now += S);
+    }
+    printf("bound %u occupied %d\n", dc_allocator_find_uid(&s, one), dc_allocator_is_occupied(&s, 42));
+    const int granted = request(1, now);
+    printf("granted %d %u\n", granted, dc_allocator_find_uid(&s, one));
+    return 0;
+}
+""")
+        self.assertEqual(out.splitlines(), ['cb 42 0', 'bound 0 occupied 1', 'cb 125 1', 'granted 1 125'])
+
+        import types
+        import dronecan as dc
+        ns = types.SimpleNamespace
+        node = ns(is_anonymous=False, node_id=127, _clock=lambda: 0.0,
+                  node_info=ns(hardware_version=ns(unique_id=ns(to_bytes=lambda: bytes([9] * 16)))),
+                  add_handler=lambda *a, **k: ns(remove=lambda: None))
+        online = {42: ns(node_id=42, info=None)}          # identity unknown, retries exhausted
+
+        def get(node_id):
+            return online[node_id]
+
+        monitor = ns(add_update_handler=lambda h: ns(remove=lambda: None), find_all=lambda f: [],
+                     are_all_nodes_discovered=lambda: True, get=get)
+        srv = dc.app.dynamic_node_id.CentralizedServer(node, monitor)
+        try:
+            a = bytes(range(1, 17))
+            srv._allocation_table.set(a, 42)
+            sent = []
+            srv._query = a
+            srv._allocate(ns(message=ns(node_id=0), node=ns(broadcast=sent.append)))
+            self.assertEqual([m.node_id for m in sent], [125])
+            self.assertTrue(srv._allocation_table.is_known_node_id(42))          # still occupied
+            self.assertIsNone(srv._allocation_table.get_unique_id(42))           # by nobody known
+        finally:
+            srv.close()
+
+    def test_firmware_update_needs_a_successful_read(self):
+        import dronecan
+        from dronecan import transport
+        from dronecan.node import Node
+        from sfwa_dronecan.vbus import VirtualBus, VirtualClock
+        import types
+        Read = dronecan.uavcan.protocol.file.Read
+        image = os.path.join(tempfile.mkdtemp(), 'fw.bin')
+        with open(image, 'wb') as f:
+            f.write(bytes(1000))
+        for error, want in ((Read.Response().error.NOT_FOUND, False), (Read.Response().error.OK, True)):
+            clock = VirtualClock()
+            node = Node(VirtualBus(clock).attach(), node_id=10, clock=clock)
+            done = []
+            up = dronecan.app.firmware_update.FirmwareUpdater(node, 42, image, on_done=lambda ok, why: done.append(ok))
+            up.state = 'updating'
+            req = transport.Transfer()
+            req.payload = Read.Request(path=dronecan.uavcan.protocol.file.Path(path='fw.bin'), offset=0)
+            req.source_node_id, req.dest_node_id, req.transfer_id = 42, 10, 5
+            req.service_not_message, req.request_not_response, req.direction = True, True, 'rx'
+            up._on_transfer(req)
+            answer = Read.Response()
+            answer.error.value = error
+            resp = transport.Transfer(payload=answer, source_node_id=10, dest_node_id=42, transfer_id=5,
+                                      service_not_message=True, request_not_response=False)   # as Node.respond()
+            resp.direction = 'tx'
+            up._on_transfer(resp)
+            status = dronecan.uavcan.protocol.NodeStatus(mode=dronecan.uavcan.protocol.NodeStatus().MODE_OPERATIONAL)
+            up._on_status(types.SimpleNamespace(transfer=types.SimpleNamespace(source_node_id=42), message=status))
+            self.assertEqual(done, [want], error)
+
+    def test_size_selection_counts_the_service_types(self):
+        from unittest import mock
+        from sfwa_dronecan import sizing
+        ns = dsdl.load([UAVCAN])
+        cfg = config.Config('full', 'both', False, {}, services=('node',))
+        measured = []
+
+        def cost(self, codecs):
+            measured.append(dict(codecs))
+            return 100 if not codecs else 50           # the interpreter build is the smaller
+
+        with mock.patch.object(sizing.Measurer, 'cost', cost), \
+                mock.patch.object(sizing.Measurer, '_guess_size', staticmethod(lambda cc: 'size')):
+            codecs, _ = sizing.select(ns, cfg, 'cc')
+        self.assertEqual(sorted(codecs), ['uavcan.protocol.GetNodeInfo', 'uavcan.protocol.NodeStatus'])
+        self.assertEqual(set(codecs.values()), {'interpreter'})
+
+    def test_mavcan_stops_reconnecting_once_the_parent_is_gone(self):
+        script = r"""
+import os, queue, sys, threading, time, types
+conns = []
+class Mav:
+    def can_frame_send(self, *a): pass
+    canfd_frame_send = can_frame_send
+    def command_long_send(self, *a): pass
+    def can_filter_modify_send(self, *a): pass
+class Conn:
+    fd = None
+    def __init__(self): self.mav = Mav()
+    def recv_match(self, **kw):
+        time.sleep(0.005)
+        raise OSError('link down')
+    def packet_loss(self): return 0.0
+    def close(self): pass
+    def setup_signing(self, *a, **kw): pass
+def connection(url, **kw):
+    if conns:
+        raise OSError('no such device')          # the link stays unavailable
+    conns.append(Conn())
+    return conns[-1]
+mavutil = types.ModuleType('pymavlink.mavutil')
+mavutil.mavlogfile = type('mavlogfile', (), {})
+mavutil.mavlink = types.SimpleNamespace(MAV_COMP_ID_MAVCAN=1, MAV_CMD_CAN_FORWARD=2, CAN_FILTER_REPLACE=0)
+mavutil.mavlink_connection = connection
+fake = types.ModuleType('pymavlink'); fake.mavutil = mavutil
+sys.modules['pymavlink'], sys.modules['pymavlink.mavutil'] = fake, mavutil
+import importlib
+mavcan = importlib.import_module('dronecan.driver.mavcan')
+mavcan.signal = types.SimpleNamespace(signal=lambda *a: None, SIGINT=None, SIG_IGN=None)
+parent = {'alive': True}
+mavcan.parent_process_alive = lambda pid: parent['alive']
+tx, rx, stop = queue.Queue(), queue.Queue(), queue.Queue()
+w = threading.Thread(target=mavcan.io_process, args=('udp:x', 0, 1, 115200, tx, rx, stop, os.getpid()), daemon=True)
+w.start()
+time.sleep(1.5)                                  # reconnecting now
+parent['alive'] = False                          # the parent died without sending QUIT
+w.join(5)
+print(w.is_alive())
+"""
+        env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, 'python'))
+        out = subprocess.run([sys.executable, '-c', script], env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(out.stdout.split(), ['False'], out.stderr[-2000:])
+
+    def test_slcan_pads_can_fd_records_to_their_dlc(self):
+        import importlib
+        slcan = importlib.import_module('dronecan.driver.slcan')
+        from dronecan.driver.common import CANFrame, DriverError
+        written = []
+        conn = type('Port', (), {'write': lambda self, b: written.append(b), 'flush': lambda self: None})()
+        w = slcan.TxWorker(conn, None, None, lambda: True)
+        w._send_frame(CANFrame(0x1234567, bytearray(range(1, 10)), True, canfd=True))
+        self.assertEqual(written, [b'D012345679' + bytes(range(1, 10)).hex().upper().encode() + b'000000\r'])
+        d = slcan.SLCAN.__new__(slcan.SLCAN)
+        d._stopping = True                                                 # nothing to close at __del__
+        with self.assertRaises(DriverError):
+            d.send_frame(CANFrame(0x123, bytearray(9), True))            # classic: 8 bytes at most
+
+    def test_named_bustype_without_python_can_is_refused(self):
+        from unittest import mock
+        import dronecan.driver as drv
+        opened = []
+
+        class Native:
+            def __init__(self, name, **kw):
+                opened.append(name)
+
+        with mock.patch.object(drv, 'PythonCAN', None), mock.patch.object(drv, 'SocketCAN', Native):
+            with self.assertRaises(drv.DriverError):
+                drv.make_driver('can0', bustype='virtual')
+            drv.make_driver('can0')                                        # no bustype: native
+        self.assertEqual(opened, ['can0'])
+
+    def test_native_build_uses_msvc(self):
+        from unittest import mock
+        from sfwa_dronecan.runtime import native
+        out = os.path.join(tempfile.mkdtemp(), 'lib.dll')
+        cmds = []
+
+        def run(cmd, **kw):
+            cmds.append(cmd)
+            fe = [a for a in cmd if a.startswith('/Fe')]
+            if fe:
+                with open(fe[0][3:], 'wb') as f:
+                    f.write(b'MZ')
+            return subprocess.CompletedProcess(cmd, 0, b'')
+
+        with mock.patch.dict(os.environ, {'CC': 'cl'}), mock.patch.object(native.subprocess, 'run', run):
+            native.build(out)                                              # cl from $CC or a developer prompt
+        self.assertEqual(cmds[0][:5], ['cl', '/nologo', '/std:c11', '/O2', '/LD'], cmds)
+        with open(out, 'rb') as f:
+            self.assertEqual(f.read(), b'MZ')
+
+        class Compiler:                                                    # Visual Studio as setuptools finds it
+            calls = []
+
+            def compile(self, sources, output_dir=None, include_dirs=None, extra_preargs=None):
+                self.calls.append(('compile', extra_preargs))
+                return [os.path.join(output_dir, 'binding.obj')]
+
+            def link_shared_object(self, objects, output, build_temp=None):
+                self.calls.append(('link', os.path.basename(output)))
+                with open(output, 'wb') as f:
+                    f.write(b'MZ2')
+
+        env = {k: v for k, v in os.environ.items() if k != 'CC'}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(native.sys, 'platform', 'win32'), \
+                mock.patch.object(native.shutil, 'which', lambda name: None), \
+                mock.patch.object(native, '_setuptools_msvc', lambda: Compiler()):
+            native.build(out)
+        self.assertEqual(Compiler.calls, [('compile', ['/std:c11']), ('link', native.LIB_NAME + '.dll')])
+        with open(out, 'rb') as f:
+            self.assertEqual(f.read(), b'MZ2')
 
 if __name__ == '__main__':
     unittest.main()

@@ -107,7 +107,9 @@ class Measurer:
 def select(ns, cfg, cc, size=None, cflags=None, ldflags=None, log=None):
     """Return (codecs, report) for the smaller of the two builds."""
     m = Measurer(ns, cfg, cc, size, cflags, ldflags)
-    names = sorted(cfg.requested)
+    # The plan's types: the configured ones and those the built-in services add (NodeStatus,
+    # GetNodeInfo, Allocation), which would otherwise always stay generated code.
+    names = sorted(config.Plan(ns, cfg).requested)
     say = log or (lambda s: None)
     fast = m.cost({})
     interp_all = {n: 'interpreter' for n in names}

@@ -2,7 +2,8 @@
 
 The library is the full core (interpreter, value-list tier, transport) plus binding.c's small
 glue API.  A wheel ships it prebuilt next to this module; otherwise it is compiled once with
-the system C compiler ($CC, else cc/gcc/clang) into a per-user cache keyed by the source hash.
+the system C compiler ($CC; else on Windows cl.exe, or Visual Studio as setuptools finds it; else
+cc/gcc/clang) into a per-user cache keyed by the source hash.
 $SFWA_DRONECAN_LIB names a library to load instead.
 """
 import ctypes
@@ -96,29 +97,96 @@ def split_command(text):
     return [w[1:-1] if len(w) >= 2 and w[0] == w[-1] and w[0] in '"\'' else w for w in words]
 
 
+def _is_msvc(cmd):
+    """cl.exe, or clang-cl, which takes its options."""
+    return os.path.splitext(os.path.basename(cmd[0]).lower())[0] in ('cl', 'clang-cl')
+
+
+def _setuptools_msvc():
+    """An initialised MSVC compiler object from setuptools (which finds Visual Studio the way pip
+    builds do, without a developer prompt), or None."""
+    try:
+        try:
+            from setuptools._distutils.ccompiler import new_compiler
+        except ImportError:
+            from distutils.ccompiler import new_compiler
+        c = new_compiler(compiler='msvc')
+        c.initialize()
+        return c
+    except Exception:
+        return None
+
+
 def _compiler():
+    """The compiler command, or on Windows a setuptools MSVC compiler object."""
     cc = os.environ.get('CC')
     if cc:
         return split_command(cc)
+    if sys.platform == 'win32':
+        # The platform compiler first: Python on Windows is built with MSVC (sfwa-dronecan).
+        path = shutil.which('cl')
+        if path:
+            return [path]
+        msvc = _setuptools_msvc()
+        if msvc is not None:
+            return msvc
     for name in ('cc', 'gcc', 'clang'):
         path = shutil.which(name)
         if path:
             return [path]
-    raise NativeError('no C compiler found: set $CC, or install a wheel with the prebuilt library')
+    raise NativeError('no C compiler found: set $CC, install Visual Studio (Windows) or a C compiler, '
+                      'or install a wheel with the prebuilt library')
 
 
 def build(out_path):
     """Compile the library to out_path."""
     core, _ = _sources()
     src = os.path.join(HERE, 'binding.c')
+    cc = _compiler()
+    if not isinstance(cc, list):
+        return _build_setuptools(cc, core, src, out_path)
+    if _is_msvc(cc):
+        return _build_msvc(cc, core, src, out_path)
     arch = os.environ.get('ARCHFLAGS', '').split()      # e.g. "-arch arm64 -arch x86_64" for universal2
-    cmd = _compiler() + arch + ['-std=c11', '-O2', '-shared', '-fPIC', '-fvisibility=hidden', '-I', core, src, '-o',
-                                out_path]
+    cmd = cc + arch + ['-std=c11', '-O2', '-shared', '-fPIC', '-fvisibility=hidden', '-I', core, src, '-o',
+                       out_path]
     if sys.platform == 'win32':
-        cmd = _compiler() + ['-std=c11', '-O2', '-shared', '-I', core, src, '-o', out_path]
-    r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        cmd = cc + ['-std=c11', '-O2', '-shared', '-I', core, src, '-o', out_path]
+    _run(cmd)
+    return out_path
+
+
+def _run(cmd, cwd=None):
+    r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=cwd)
     if r.returncode != 0:
         raise NativeError('building the C core failed:\n%s\n%s' % (' '.join(cmd), r.stdout.decode(errors='replace')))
+
+
+def _build_msvc(cc, core, src, out_path):
+    """cl.exe (or clang-cl) from a developer prompt or $CC: a DLL, with the object, import library and
+    export file left in a scratch directory."""
+    tmp = tempfile.mkdtemp(prefix='dc_native_')
+    try:
+        dll = os.path.join(tmp, LIB_NAME + '.dll')
+        _run(cc + ['/nologo', '/std:c11', '/O2', '/LD', '/I', core, src, '/Fe' + dll], cwd=tmp)
+        shutil.copyfile(dll, out_path)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return out_path
+
+
+def _build_setuptools(compiler, core, src, out_path):
+    """Visual Studio found by setuptools (its environment and paths), as a pip build finds it."""
+    tmp = tempfile.mkdtemp(prefix='dc_native_')
+    try:
+        objs = compiler.compile([src], output_dir=tmp, include_dirs=[core], extra_preargs=['/std:c11'])
+        dll = os.path.join(tmp, LIB_NAME + '.dll')
+        compiler.link_shared_object(objs, dll, build_temp=tmp)
+        shutil.copyfile(dll, out_path)
+    except Exception as ex:                  # distutils' CompileError, LinkError, ...
+        raise NativeError('building the C core with Visual Studio failed: %s' % (ex,))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
     return out_path
 
 

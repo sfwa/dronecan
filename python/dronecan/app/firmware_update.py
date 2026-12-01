@@ -32,6 +32,9 @@ class FirmwareUpdater(object):
         self.state = 'requesting'
         self._started = node._clock() if hasattr(node, '_clock') else None
         self._saw_update_mode = False
+        self._image_read_ok = False          # the file server answered a read of the image
+        self._read_error = None              # or the error it answered with
+        self._image_reads = set()            # transfer IDs of the node's reads awaiting an answer
         self._hook = node.add_transfer_hook(self._on_transfer)
         self._status = node.add_handler(dronecan.uavcan.protocol.NodeStatus, self._on_status)
         self._timer = node.periodic(1.0, self._check_timeout)
@@ -73,21 +76,43 @@ class FirmwareUpdater(object):
         self.node.request(req, self.target, done, timeout=self.REQUEST_TIMEOUT)
 
     def _on_transfer(self, t):
-        # Watch the node's reads of this image (the FileServer answers them) while updating; any
-        # other file it reads says nothing about this update.
-        if getattr(t, 'direction', None) != 'rx' or t.source_node_id != self.target or not t.service_not_message:
+        # Watch the node's reads of this image, and the FileServer's answers to them; any other
+        # file it reads says nothing about this update. A node may start reading before its
+        # answer to BeginFirmwareUpdate arrives, so reads count from the request on; progress is
+        # reported once the node has accepted.
+        if self.state not in ('requesting', 'updating') or not t.service_not_message:
             return
-        if self.state != 'updating' or not t.request_not_response:
-            return
+        read = dronecan.uavcan.protocol.file.Read
         p = t.payload
-        if dronecan.get_dronecan_data_type(p).full_name != 'uavcan.protocol.file.Read':
+        if hasattr(p, '_type'):                                    # received: decoded
+            if dronecan.get_dronecan_data_type(p).full_name != 'uavcan.protocol.file.Read':
+                return
+        elif t.data_type_id != read.default_dtid:                  # sent: encoded
             return
-        if bytes(bytearray(p.path.path)).decode('utf-8', 'replace') != self._remote_path:
-            return
-        self.read_offset = max(self.read_offset, p.offset)
-        self._saw_update_mode = True         # reading the image is as good as reporting the mode
-        if self.on_progress:
-            self.on_progress(self.read_offset, self.image_size)
+        direction = getattr(t, 'direction', None)
+        if direction == 'rx' and t.request_not_response and t.source_node_id == self.target:
+            if bytes(bytearray(p.path.path)).decode('utf-8', 'replace') != self._remote_path:
+                return
+            self._image_reads.add(t.transfer_id)
+            if self.state == 'updating':
+                self.read_offset = max(self.read_offset, p.offset)
+                if self.on_progress:
+                    self.on_progress(self.read_offset, self.image_size)
+        elif direction == 'tx' and not t.request_not_response and t.dest_node_id == self.target \
+                and t.transfer_id in self._image_reads:
+            # A request is no proof the node is updating: the image may be missing or unreadable.
+            # A successful answer is (sfwa-dronecan).
+            self._image_reads.discard(t.transfer_id)
+            if not hasattr(p, 'error'):
+                p = read.Response()
+                try:
+                    p._load(bytes(t.payload), not t.canfd)
+                except ValueError:
+                    return
+            if p.error.value == p.error.OK:
+                self._image_read_ok = True
+            else:
+                self._read_error = p.error.value
 
     def _on_status(self, e):
         if e.transfer.source_node_id != self.target or self.state != 'updating':
@@ -95,8 +120,11 @@ class FirmwareUpdater(object):
         mode = e.message.mode
         if mode == e.message.MODE_SOFTWARE_UPDATE:
             self._saw_update_mode = True
-        elif self._saw_update_mode and mode == e.message.MODE_OPERATIONAL:
-            self._finish(True, 'node is back in operational mode')
+        elif mode == e.message.MODE_OPERATIONAL:
+            if self._saw_update_mode or self._image_read_ok:
+                self._finish(True, 'node is back in operational mode')
+            elif self._read_error is not None:
+                self._finish(False, 'node could not read the image (file error %d)' % self._read_error)
 
     def _check_timeout(self):
         if self._started is not None and self.node._clock() - self._started > self.UPDATE_TIMEOUT:

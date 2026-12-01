@@ -225,6 +225,15 @@ class CentralizedServer(object):
 
             self._allocate(e)
 
+    def _held_by_unidentified_node(self, node_id):
+        """True when a node is online on node_id and its unique ID is not known."""
+        try:
+            entry = self._node_monitor.get(node_id)
+        except KeyError:
+            return False                # offline: the binding stands
+        uid = entry.info.hardware_version.unique_id.to_bytes() if entry.info else None
+        return uid is None or uid == bytes(len(uid))
+
     def _allocate(self, e):
         """Answer a complete unique ID (self._query) with a node ID."""
         if not any(bytearray(self._query)):
@@ -235,6 +244,14 @@ class CentralizedServer(object):
             return
         node_requested_id = e.message.node_id
         node_allocated_id = self._allocation_table.get_node_id(self._query)
+        if node_allocated_id and self._held_by_unidentified_node(node_allocated_id):
+            # sfwa-dronecan: the node on that ID never said who it is (the monitor gave up asking),
+            # so it may be another device: granting the ID could collide. The ID stays occupied,
+            # bound to no unique ID, and this unique ID is given a free one.
+            logger.warning('[CentralizedServer] Node ID %d, allocated to %s, is held by a node that did not '
+                           'identify itself', node_allocated_id, _unique_id_to_string(self._query))
+            self._allocation_table.set(None, node_allocated_id)
+            node_allocated_id = None
 
         # If an ID was requested but not allocated yet, allocate the first
         # ID equal to or higher than the one that was requested

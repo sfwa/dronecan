@@ -109,7 +109,8 @@ away from stays occupied until `dc_allocator_clear` or a restart. A full table g
 the allocation client takes only node IDs 1 to 125. An all-zero unique ID (none set) is
 granted nothing, since no binding could be recorded for it. A node that restarts (its uptime goes
 back) or returns after `OFFLINE_TIMEOUT_MS` is asked for its unique ID again before its ID's binding
-is trusted, since another device may have taken the ID. The allocator keeps a NodeStatus session for
+is trusted, since another device may have taken the ID; when the node on an ID never answers, the
+ID stays occupied and its binding is dropped. The allocator keeps a NodeStatus session for
 every node ID (`DC_ALLOCATOR_STATUS_SENDERS`, 127), since a node it cannot see could be given an ID
 in use. `tid_slots` holds the transfer ID of each stream the node sends; a slot is reused only after
 its stream has been idle for the 2 s transfer ID timeout (4.1), so `dc_publish` and `dc_request`
@@ -193,7 +194,9 @@ so Python and firmware share one implementation of the wire format. DSDL is pars
 frontend the generator uses; vendor DSDL loads at run time with `dronecan.load_dsdl(path)` and
 nothing in a definition is evaluated as code. A wheel ships the library prebuilt (one binary for
 every Python version); from a checkout it is compiled on first use with the system C compiler
-(`$CC` if set, read with shell quoting) into a per-user cache.
+(`$CC` if set, read with shell quoting) into a per-user cache. On Windows that is `cl.exe` from a
+developer prompt, else Visual Studio as setuptools finds it (as a pip build does), else gcc or
+clang; a `$CC` of `cl` or `clang-cl` is given MSVC options.
 
 What changes against pydronecan:
 
@@ -280,6 +283,16 @@ What changes against pydronecan:
   instead of failing an assertion and dropping the frame. The multicast and MAVLink drivers raise
   DriverError on a send once their I/O process has exited, instead of queueing frames that
   cannot go out and reporting them sent.
+- The Python allocator does not grant a unique ID the node ID it is bound to while a node that
+  never identified itself holds that ID: the ID stays occupied, bound to no unique ID, and the
+  unique ID is given a free one. The firmware updater counts a node's update as done only after
+  it reported software update mode or the file server answered a read of the image without an
+  error (a request alone proved nothing); a read error followed by operational mode is a failure.
+  MAVCAN stops reconnecting once its parent process has gone. SLCAN pads a CAN FD record to the
+  length its DLC gives (as SocketCAN does) and refuses frames longer than their format. A named
+  `bustype` without python-can installed raises DriverError instead of opening native SocketCAN.
+- `select` weighs the types the built-in services add (NodeStatus, GetNodeInfo, Allocation) along
+  with the configured ones, so those can move to the interpreter too.
 
 Checks:
 

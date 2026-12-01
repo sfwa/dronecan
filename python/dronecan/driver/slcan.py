@@ -427,13 +427,16 @@ class TxWorker:
 
     def _send_frame(self, frame):
         dlc_len = CANFrame.datalength_to_dlc(len(frame.data))
+        # The record carries as many bytes as its DLC gives: a CAN FD length between DLC lengths
+        # (9 bytes, say) is padded with zeros, as SocketCAN pads it (sfwa-dronecan).
+        data = bytes(frame.data) + bytes(CANFrame.dlc_to_datalength(dlc_len) - len(frame.data))
         if frame.extended:
             header = '%c%08X' % ('D' if frame.canfd else 'T', frame.id)
         else:
             header = '%c%03X' % ('d' if frame.canfd else 't', frame.id)
         line = '%s%X%s\r' % (header,
                              dlc_len,
-                             binascii.b2a_hex(frame.data).decode('ascii'))
+                             binascii.b2a_hex(data).decode('ascii'))
 
         self._conn.write(line.encode('ascii'))
         self._conn.flush()
@@ -891,6 +894,9 @@ class SLCAN(AbstractDriver):
                     return
 
     def send_frame(self, frame):
+        if len(frame.data) > (64 if frame.canfd else 8):
+            raise DriverError('slcan: %d data bytes do not fit a %s frame'
+                              % (len(frame.data), 'CAN FD' if frame.canfd else 'classic'))
         self._check_alive()
         try:
             self._tx_queue.put_nowait(frame)

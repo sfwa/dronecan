@@ -78,6 +78,10 @@ def make_driver(device_name, **kwargs):
         return SocketCAN(device_name, **kwargs)
     elif PythonCAN is not None:
         return PythonCAN(device_name, **kwargs)
+    elif 'bustype' in kwargs:
+        # A python-can backend was named but python-can is missing: opening native SocketCAN
+        # instead could put traffic meant for a virtual bus onto a real one (sfwa-dronecan).
+        raise DriverError('bustype=%r needs python-can, which is not installed' % (kwargs['bustype'],))
     elif SocketCAN is not None:
         return SocketCAN(device_name, **kwargs)
     else:

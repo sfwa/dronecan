@@ -383,6 +383,10 @@ void dc_services_on_get_node_info_response(dc_node_t* node, const dc_transfer_t*
                 s->alloc_discover_retries++;
                 mask_set(s->alloc_discover, t->source);
             } else {
+                /* The node holding this ID never said who it is, so a binding to it is not
+                 * trusted: the ID stays occupied, bound to no unique ID, and the unique ID it was
+                 * bound to is given a free ID when it asks (granting this one could collide). */
+                (void)alloc_store_entry(s, t->source, NULL, true);
                 mask_set(s->alloc_checked, t->source);
                 mask_clear(s->alloc_discover, t->source);
                 s->alloc_discover_retries = 0;
