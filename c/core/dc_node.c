@@ -485,6 +485,9 @@ int dc_rx_frame(dc_node_t* n, const dc_frame_t* f, uint64_t now)
     /* A length no CAN FD DLC gives (9..11, 13..15, ...) never came off a bus: drivers that carry
      * frames over UDP or MAVLink could pass one, and its padding would not be the wire's. */
     if (fd_round(f->len) != f->len) return rx_error(n, DC_RX_BAD_FRAME);
+    /* No classic frame carries more than 8 bytes: one marked classic is malformed, and taking it
+     * as CAN FD would decode it under the TAO rule its caller said it does not have. */
+    if (f->len > 8U && (f->flags & DC_FRAME_FLAG_FD) == 0U) return rx_error(n, DC_RX_BAD_FRAME);
     /* An interface the node does not have: recorded in a session, it would make the transfer's
      * real continuation look like another interface's. */
     if (f->iface >= n->cfg.interfaces) return rx_error(n, DC_RX_BAD_FRAME);
@@ -513,7 +516,7 @@ int dc_rx_frame(dc_node_t* n, const dc_frame_t* f, uint64_t now)
     m.tid = tail & 0x1FU;
     const bool sot = (tail & 0x80U) != 0U, eot = (tail & 0x40U) != 0U;
     const uint8_t toggle = (uint8_t)((tail >> 5) & 1U);
-    m.fd = (f->flags & DC_FRAME_FLAG_FD) != 0U || f->len > 8U;
+    m.fd = (f->flags & DC_FRAME_FLAG_FD) != 0U;
     /* A build without a frame format has codecs fixed to the other one's TAO rule: a frame in the
      * missing format would be decoded (and answered) with the wrong one. */
     if ((m.fd && !DC_FRAME_FD) || (!m.fd && !DC_FRAME_CLASSIC)) return rx_error(n, DC_RX_BAD_FRAME);

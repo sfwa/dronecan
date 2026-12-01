@@ -552,7 +552,7 @@ class Node(Scheduler):
                 pass
             callback(None)
 
-        timeout = timeout or DEFAULT_SERVICE_TIMEOUT
+        timeout = DEFAULT_SERVICE_TIMEOUT if timeout is None else timeout   # 0 expires at once
         timeout_caller_handle = self.defer(timeout, on_timeout)
 
         # This wrapper will automatically cancel the timeout callback if there was a response

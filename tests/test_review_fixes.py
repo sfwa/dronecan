@@ -30,6 +30,12 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Twenty-eighth review:
+- the firmware updater goes by the latest image read (an error after good reads fails the update);
+  a frame over 8 bytes not marked CAN FD is refused (core and the CAN FD libcanard shim); a
+  service request with a zero timeout expires at once; DSDL loading does not follow a directory
+  link back to an ancestor.
+
 Twenty-seventh review:
 - the python-can driver no longer calls flush_tx_buffer() after a send (python-can defines it as
   discarding queued frames); periodic events skip deadlines missed in a pause instead of
@@ -4445,7 +4451,7 @@ class TwentySecondReview(unittest.TestCase):
             cid = (16 << 24) | (16383 << 8) | 10                     # a message from node 10
             got = {}
             for n, tid in ((10, 1), (12, 2), (15, 3), (16, 4)):        # frame lengths, tail included
-                r, transfers = rx.rx(cid, bytes(n - 1) + bytes([0xC0 | tid]), 1000 + tid)
+                r, transfers = rx.rx(cid, bytes(n - 1) + bytes([0xC0 | tid]), 1000 + tid, fd=True)
                 got[n] = (r, len(transfers))
             self.assertEqual(got[10][0], -22)                          # DC_RX_BAD_FRAME
             self.assertEqual(got[15][0], -22)
@@ -5377,6 +5383,122 @@ class TwentySeventhReview(unittest.TestCase):
             s._poll_scheduler_and_get_next_deadline()
             counts.append(len(calls))
         self.assertEqual(counts, [1, 2, 3, 3])          # one call for the gap, then on the old phase
+
+class TwentyEighthReview(unittest.TestCase):
+    def test_firmware_update_goes_by_the_latest_read(self):
+        import dronecan
+        from dronecan import transport
+        from dronecan.node import Node
+        from sfwa_dronecan.vbus import VirtualBus, VirtualClock
+        import types
+        Read = dronecan.uavcan.protocol.file.Read
+        OK, NOT_FOUND = Read.Response().error.OK, Read.Response().error.NOT_FOUND
+        image = os.path.join(tempfile.mkdtemp(), 'fw.bin')
+        with open(image, 'wb') as f:
+            f.write(bytes(1000))
+        status = dronecan.uavcan.protocol.NodeStatus
+        cases = (((OK, NOT_FOUND), False, False),       # aborted after a good chunk
+                 ((OK, NOT_FOUND), True, False),        # even after the node reported update mode
+                 ((NOT_FOUND, OK), False, True))        # the node retried and read on
+        for answers, update_mode, want in cases:
+            clock = VirtualClock()
+            node = Node(VirtualBus(clock).attach(), node_id=10, clock=clock)
+            done = []
+            up = dronecan.app.firmware_update.FirmwareUpdater(node, 42, image, on_done=lambda ok, why: done.append(ok))
+            up.state = 'updating'
+            for tid, error in enumerate(answers):
+                req = transport.Transfer()
+                req.payload = Read.Request(path=dronecan.uavcan.protocol.file.Path(path='fw.bin'), offset=0)
+                req.source_node_id, req.dest_node_id, req.transfer_id = 42, 10, tid
+                req.service_not_message, req.request_not_response, req.direction = True, True, 'rx'
+                up._on_transfer(req)
+                answer = Read.Response()
+                answer.error.value = error
+                resp = transport.Transfer(payload=answer, source_node_id=10, dest_node_id=42, transfer_id=tid,
+                                          service_not_message=True, request_not_response=False)
+                resp.direction = 'tx'
+                up._on_transfer(resp)
+            source = types.SimpleNamespace(source_node_id=42)
+            if update_mode:
+                up._on_status(types.SimpleNamespace(transfer=source,
+                                                    message=status(mode=status().MODE_SOFTWARE_UPDATE)))
+            up._on_status(types.SimpleNamespace(transfer=source, message=status(mode=status().MODE_OPERATIONAL)))
+            self.assertEqual(done, [want], (answers, update_mode))
+
+    def test_a_classic_frame_over_8_bytes_is_refused(self):
+        from sfwa_dronecan.runtime import transport as ct
+        t = ct.Transport(lambda tr, dtid, src: 0x1234, node_id=10)
+        try:
+            frame_id = (16 << 24) | (341 << 8) | 20                         # NodeStatus from 20
+            result, got = t.rx(frame_id, bytes(11) + b'\xc0', 1000, fd=False)
+            self.assertEqual((ct.RX_RESULTS.get(result, result), got), ('bad frame', []))
+            result, got = t.rx(frame_id, bytes(11) + b'\xc1', 2000, fd=True)
+            self.assertEqual(len(got), 1, ct.RX_RESULTS.get(result, result))
+        finally:
+            t.close()
+
+    def test_fd_shim_refuses_a_long_frame_marked_classic(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, {'uavcan.protocol.NodeStatus': 'both'}, frame='both', dsdlc=True, canard_shim=True)
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+static _Alignas(8) uint8_t pool[8192];
+static int delivered;
+static bool accept(const CanardInstance* ins, uint64_t* sig, uint16_t dtid, CanardTransferType tt, uint8_t src) {
+    (void)ins; (void)tt; (void)src;
+    *sig = 0x0f0868d0c1a7c6f1ULL;
+    return dtid == 341;
+}
+static void rx(CanardInstance* ins, CanardRxTransfer* t) { (void)ins; (void)t; delivered++; }
+int main(void) {
+    CanardInstance ins;
+    canardInit(&ins, pool, sizeof pool, rx, accept, NULL);
+    canardSetLocalNodeID(&ins, 10);
+    CanardCANFrame f; memset(&f, 0, sizeof f);
+    f.id = (16UL << 24) | (341UL << 8) | 20U | CANARD_CAN_FRAME_EFF;
+    f.data_len = 12;
+    f.data[11] = 0xC0;
+    f.canfd = false;                                    /* no classic frame is this long */
+    int r = canardHandleRxFrame(&ins, &f, 1000U) == -CANARD_ERROR_RX_INCOMPATIBLE_PACKET;
+    printf("%d %d\n", r, delivered);
+    f.data[11] = 0xC1;
+    f.canfd = true;
+    r = canardHandleRxFrame(&ins, &f, 2000U);
+    printf("%d %d\n", r, delivered);
+    return 0;
+}
+""", extra=['-DCANARD_ENABLE_CANFD=1'])
+        self.assertEqual(out.splitlines(), ['1 0', '0 1'])
+
+    def test_a_zero_service_timeout_expires_at_once(self):
+        import dronecan
+        from dronecan.node import Node
+        from sfwa_dronecan.vbus import VirtualBus, VirtualClock
+        clock = VirtualClock()
+        client = Node(VirtualBus(clock).attach(), node_id=20, clock=clock)
+        calls = []
+        client.request(dronecan.uavcan.protocol.param.GetSet.Request(index=0), 10, calls.append, timeout=0)
+        clock.advance(0.01)
+        client.spin(0)
+        self.assertEqual(calls, [None])
+
+    def test_dsdl_walk_stops_at_a_link_back_to_an_ancestor(self):
+        from dronecan.dsdl import parser
+        tmp = tempfile.mkdtemp()
+        root = os.path.join(tmp, 'ns')
+        os.makedirs(os.path.join(root, 'sub'))
+        os.makedirs(os.path.join(tmp, 'elsewhere'))
+        for path, body in (('ns/T.uavcan', 'uint8 a\n'), ('ns/sub/S.uavcan', 'uint8 b\n'),
+                           ('elsewhere/U.uavcan', 'uint8 c\n')):
+            with open(os.path.join(tmp, path), 'w') as f:
+                f.write(body)
+        os.symlink(root, os.path.join(root, 'sub', 'up'))                 # a cycle
+        os.symlink(os.path.join(tmp, 'elsewhere'), os.path.join(root, 'ext'))   # a link out: followed
+        names = sorted(t.full_name for t in parser.parse_namespaces([root]))
+        self.assertEqual(names, ['ns.T', 'ns.ext.U', 'ns.sub.S'])
+
 
 if __name__ == '__main__':
     unittest.main()

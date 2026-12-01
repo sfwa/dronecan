@@ -120,7 +120,9 @@ session of its subscription busy takes over a finished one (never one mid-reasse
 several servers in turn does not wait out the 2 s each sender otherwise keeps its session.
 A node takes up to `DC_MAX_IFACES` interfaces and never more than 8 (interface sets are 8-bit masks).
 A received frame longer than 8 bytes must have a length a CAN FD DLC gives (12, 16, 20, 24, 32,
-48 or 64): drivers that carry frames over UDP or MAVLink could pass others.
+48 or 64) and be marked CAN FD (`DC_FRAME_FLAG_FD`): drivers that carry frames over UDP or MAVLink
+could pass others, and a long frame marked classic is refused rather than read as CAN FD (the
+libcanard shim built with `CANARD_ENABLE_CANFD` refuses it as an incompatible packet).
 Reception follows chapter 4.1's transfer ID rule exactly: on one interface any start frame but a
 repeat of the previous transfer ID starts a new transfer, so a sender that restarts its counter is
 followed at once. The rule relies on CAN keeping one interface's frames in order; on a link that
@@ -292,6 +294,8 @@ What changes against pydronecan:
   unique ID is given a free one. The firmware updater counts a node's update as done only after
   it reported software update mode or the file server answered a read of the image without an
   error (a request alone proved nothing); a read error followed by operational mode is a failure.
+  The latest read decides: an error after good reads is a failure even after update mode was
+  reported, and a good read after an error (a retry) clears it.
   MAVCAN stops reconnecting once its parent process has gone. SLCAN pads a CAN FD record to the
   length its DLC gives (as SocketCAN does) and refuses frames longer than their format. A named
   `bustype` without python-can installed raises DriverError instead of opening native SocketCAN.
@@ -304,6 +308,9 @@ What changes against pydronecan:
   as discarding the frames still queued, which on a buffering backend dropped the frame just sent.
   A periodic event (NodeStatus, say) that missed deadlines while the process was suspended or the
   clock jumped runs once and resumes on its phase, instead of replaying every missed period.
+- A service request with `timeout=0` times out on the next spin (pydronecan took 0 as "use the
+  1 s default"). DSDL loading follows directory links but not one back to a directory on the
+  path from the root, which pydronecan walked until the path grew too long.
 
 Checks:
 

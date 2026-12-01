@@ -302,6 +302,7 @@ int16_t canardHandleRxFrame(CanardInstance* ins, const CanardCANFrame* frame, ui
     f.flags = 0;
 #if CANARD_ENABLE_CANFD
     if (frame->canfd) f.flags = DC_FRAME_FLAG_FD;
+    else if (frame->data_len > 8U) return -CANARD_ERROR_RX_INCOMPATIBLE_PACKET;   /* no classic frame is longer */
 #endif
     f.deadline_us = 0;
     dc_copy(f.data, frame->data, frame->data_len);

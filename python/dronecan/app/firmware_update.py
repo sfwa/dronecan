@@ -109,9 +109,13 @@ class FirmwareUpdater(object):
                     p._load(bytes(t.payload), not t.canfd)
                 except ValueError:
                     return
+            # The latest answer wins: a failed read after good ones aborts the update, and a
+            # good read after a failed one means the node retried (sfwa-dronecan).
             if p.error.value == p.error.OK:
                 self._image_read_ok = True
+                self._read_error = None
             else:
+                self._image_read_ok = False
                 self._read_error = p.error.value
 
     def _on_status(self, e):
@@ -121,10 +125,10 @@ class FirmwareUpdater(object):
         if mode == e.message.MODE_SOFTWARE_UPDATE:
             self._saw_update_mode = True
         elif mode == e.message.MODE_OPERATIONAL:
-            if self._saw_update_mode or self._image_read_ok:
-                self._finish(True, 'node is back in operational mode')
-            elif self._read_error is not None:
+            if self._read_error is not None:
                 self._finish(False, 'node could not read the image (file error %d)' % self._read_error)
+            elif self._saw_update_mode or self._image_read_ok:
+                self._finish(True, 'node is back in operational mode')
 
     def _check_timeout(self):
         if self._started is not None and self.node._clock() - self._started > self.UPDATE_TIMEOUT:

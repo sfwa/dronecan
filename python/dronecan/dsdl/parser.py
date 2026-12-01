@@ -378,8 +378,18 @@ def _wrap_error(e):
 
 def _walk(dirs):
     for root in dirs:
+        # Directory links are followed, but not into a directory already on the path from the
+        # root: a link back to an ancestor would be walked forever (sfwa-dronecan).
+        above = {root: {os.path.realpath(root)}}
         for dirpath, dirnames, filenames in os.walk(root, followlinks=True):
-            dirnames.sort()
+            chain = above.pop(dirpath, set())
+            kept = []
+            for d in sorted(dirnames):
+                real = os.path.realpath(os.path.join(dirpath, d))
+                if real not in chain:
+                    kept.append(d)
+                    above[os.path.join(dirpath, d)] = chain | {real}
+            dirnames[:] = kept
             for fn in sorted(filenames):
                 if fn.endswith('.uavcan'):
                     yield root, os.path.join(dirpath, fn)
