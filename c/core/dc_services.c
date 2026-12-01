@@ -347,6 +347,18 @@ void dc_services_on_node_status(dc_node_t* node, const dc_transfer_t* t, void* u
 
     if (t->source != node->node_id) {
         mask_set(s->alloc_occupied, t->source);
+        /* A node that restarted (its uptime went back) or comes back after OFFLINE_TIMEOUT_MS may be
+         * another device that took the ID: what was checked before is checked again, so a binding
+         * its former holder's unique ID still has is not granted onto it. */
+        const uint32_t seen_ms = (uint32_t)(t->timestamp_us / 1000ULL);
+        if (mask_get(s->alloc_status_seen, t->source) &&
+            (m.uptime_sec < s->alloc_last_uptime_s[t->source] ||
+             seen_ms - s->alloc_last_seen_ms[t->source] > (uint32_t)UAVCAN_PROTOCOL_NODESTATUS_OFFLINE_TIMEOUT_MS)) {
+            mask_clear(s->alloc_checked, t->source);
+        }
+        mask_set(s->alloc_status_seen, t->source);
+        s->alloc_last_uptime_s[t->source] = m.uptime_sec;
+        s->alloc_last_seen_ms[t->source] = seen_ms;
         /* A binding from the table (seeded from storage, say) does not show who holds the ID now:
          * every node seen is asked for its unique ID once, and allocation waits for the answers. */
         if (s->allocator_enabled && !mask_get(s->alloc_checked, t->source) && t->source != s->alloc_discover_node) {
@@ -447,6 +459,7 @@ void dc_allocator_clear(dc_services_t* s)
     dc_zero(s->alloc_occupied, sizeof s->alloc_occupied);
     dc_zero(s->alloc_discover, sizeof s->alloc_discover);
     dc_zero(s->alloc_checked, sizeof s->alloc_checked);
+    dc_zero(s->alloc_status_seen, sizeof s->alloc_status_seen);
     dc_zero(s->alloc_entries, sizeof s->alloc_entries);
     s->alloc_query_len = 0;
     s->alloc_discover_node = 0;

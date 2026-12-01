@@ -503,8 +503,11 @@ class Node(Scheduler):
         if canfd is None:
             canfd = self._send_canfd
 
-        # Preparing the transfer
-        transfer_id = self._next_transfer_id((get_dronecan_data_type(payload).default_dtid, dest_node_id))
+        # Preparing the transfer. The transfer ID is taken (the counter advanced) only once the request
+        # is accepted: a refused one leaves it for the next call, which finds it free when its holder
+        # completes (sfwa-dronecan).
+        tid_key = (get_dronecan_data_type(payload).default_dtid, dest_node_id)
+        transfer_id = self._next_transfer_ids[tid_key]
         transfer = transport.Transfer(payload=payload,
                                       source_node_id=self._node_id,
                                       dest_node_id=dest_node_id,
@@ -521,6 +524,7 @@ class Node(Scheduler):
             # responses are matched without the priority.
             raise UAVCANException('Too many outstanding %s requests to node %d (transfer ID %d is still in use)' % (
                 get_dronecan_data_type(payload).full_name, dest_node_id, transfer_id))
+        self._next_transfer_ids[tid_key] = (transfer_id + 1) & 0x1F
 
         self._transfer_hook_dispatcher.call_hooks(self._transfer_hook_dispatcher.TRANSFER_DIRECTION_OUTGOING, transfer)
 

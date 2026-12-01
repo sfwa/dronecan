@@ -30,6 +30,12 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Twenty-fourth review:
+- the C allocator asks a node ID for its unique ID again when its node restarts or returns after
+  OFFLINE_TIMEOUT_MS; promiscuous reception refuses service frames addressed to node 0; a refused
+  request leaves its transfer ID for the next; the timestamp estimator starts over when the target
+  clock steps back; multicast and MAVCAN refuse sends once their I/O process has exited.
+
 Twenty-third review:
 - SocketCAN and python-can close() sends the frames queued before it (up to CLOSE_TIMEOUT on a
   bus that takes none); both allocators grant nothing to an all-zero unique ID; MAVCAN reconnects
@@ -4809,6 +4815,153 @@ w.join(5)
         for bad in (8192, -1):
             with self.assertRaises(ValueError, msg=bad):
                 client.get(bad, done.append)
+
+
+class TwentyFourthReview(unittest.TestCase):
+    def test_allocator_checks_an_id_again_after_its_node_restarts(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, ALLOCATOR_TYPES, services=('node', 'allocation', 'allocator'))
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+#define S 1000000ULL
+static _Alignas(8) uint8_t arena[1 << 15];
+static dc_services_t s;
+static dc_node_t n;
+static void uid(uint8_t out[16], uint8_t tag) { for (int i = 0; i < 16; i++) out[i] = (uint8_t)(tag + i); }
+static void status(uint8_t src, uint32_t uptime, uint64_t now) {
+    struct uavcan_protocol_NodeStatus m; memset(&m, 0, sizeof m);
+    m.uptime_sec = uptime;
+    uint8_t buf[UAVCAN_PROTOCOL_NODESTATUS_MAX_SIZE];
+    const int32_t len = dc_encode_uavcan_protocol_NodeStatus(&m, buf, true);
+    dc_transfer_t t; memset(&t, 0, sizeof t);
+    t.payload = buf; t.length = (uint16_t)len; t.transfer = DC_TRANSFER_MESSAGE; t.source = src;
+    t.data_type_id = UAVCAN_PROTOCOL_NODESTATUS_ID; t.timestamp_us = now;
+    dc_services_on_node_status(&n, &t, &s);
+}
+static void info(uint8_t src, uint8_t tag, uint64_t now) {
+    static struct uavcan_protocol_GetNodeInfoResponse r; memset(&r, 0, sizeof r);
+    uid(r.hardware_version.unique_id, tag);
+    static uint8_t buf[UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_MAX_SIZE];
+    const int32_t len = dc_encode_uavcan_protocol_GetNodeInfoResponse(&r, buf, true);
+    dc_transfer_t t; memset(&t, 0, sizeof t);
+    t.payload = buf; t.length = (uint16_t)len; t.transfer = DC_TRANSFER_RESPONSE; t.source = src;
+    t.destination = 127; t.data_type_id = UAVCAN_PROTOCOL_GETNODEINFO_REQUEST_ID; t.timestamp_us = now;
+    dc_services_on_get_node_info_response(&n, &t, &s);
+}
+/* An anonymous allocation request for unique ID `tag`: 1 if the allocator answered. */
+static int request(uint8_t tag, uint64_t now) {
+    struct uavcan_protocol_dynamic_node_id_Allocation m; memset(&m, 0, sizeof m);
+    m.first_part_of_unique_id = true;
+    m.unique_id.len = 16;
+    uid(m.unique_id.data, tag);
+    uint8_t buf[UAVCAN_PROTOCOL_DYNAMIC_NODE_ID_ALLOCATION_MAX_SIZE];
+    const int32_t len = dc_encode_uavcan_protocol_dynamic_node_id_Allocation(&m, buf, false);
+    dc_transfer_t t; memset(&t, 0, sizeof t);
+    t.payload = buf; t.length = (uint16_t)len; t.transfer = DC_TRANSFER_MESSAGE; t.source = 0; t.canfd = true;
+    t.data_type_id = UAVCAN_PROTOCOL_DYNAMIC_NODE_ID_ALLOCATION_ID; t.timestamp_us = now;
+    dc_services_on_allocation(&n, &t, &s);
+    int frames = 0;
+    while (dc_tx_peek(&n, 0, now) != NULL) { frames++; dc_tx_pop(&n, 0); }
+    return frames > 0;
+}
+int main(void) {
+    uid(s.info.hardware_version.unique_id, 200);
+    s.allocator_enabled = true;
+    const dc_subscription_t subs[] = { DC_SERVICES_SUBSCRIPTIONS(&s) };
+    dc_node_config_t c; memset(&c, 0, sizeof c);
+    c.subscriptions = subs; c.subscription_count = (uint8_t)(sizeof subs / sizeof subs[0]);
+    c.node_id = 127; c.tx_capacity = 64; c.tid_slots = 4;
+    if (dc_node_init(&n, &c, arena, sizeof arena) != DC_OK) return 2;
+    dc_services_init(&s, &n, 1 * S);
+    uint64_t now = 2 * S;
+    while (dc_tx_peek(&n, 0, now) != NULL) dc_tx_pop(&n, 0);
+    status(42, 100, now);
+    info(42, 1, now);                                 /* unique ID 1 holds 42 */
+    status(42, 101, now += S);
+    printf("steady %d\n", request(1, now));           /* 1 asks again: 42 is granted */
+    status(42, 3, now += S);                          /* 42 restarted: perhaps another device */
+    printf("restarted %d\n", request(1, now));        /* not granted until 42 is asked again */
+    info(42, 2, now);                                 /* it was: unique ID 2 */
+    status(42, 4, now += S);
+    const int granted = request(1, now);
+    uint8_t one[16]; uid(one, 1);
+    printf("granted %d %u\n", granted, dc_allocator_find_uid(&s, one));     /* a free ID, not 42 */
+    status(42, 10, now += 6 * S);                     /* back after more than OFFLINE_TIMEOUT_MS */
+    printf("returned %d\n", request(2, now));
+    return 0;
+}
+""")
+        self.assertEqual(out.splitlines(), ['steady 1', 'restarted 0', 'granted 1 125', 'returned 0'])
+
+    def test_promiscuous_reception_refuses_service_frames_to_node_0(self):
+        from sfwa_dronecan.runtime import transport as ct
+        t = ct.Transport(lambda tr, dtid, src: 0x1234, node_id=10)
+        try:
+            def response(dest):
+                return (30 << 24) | (1 << 16) | (dest << 8) | 0x80 | 20     # GetNodeInfo response from 20
+            result, got = t.rx(response(0), b'\xc0', 1000)
+            self.assertEqual((ct.RX_RESULTS.get(result, result), got), ('bad frame', []))
+            result, got = t.rx(response(30), b'\xc1', 2000)                 # another node's: seen
+            self.assertEqual(len(got), 1, ct.RX_RESULTS.get(result, result))
+        finally:
+            t.close()
+
+    def test_a_refused_request_leaves_its_transfer_id(self):
+        import dronecan
+        from dronecan.node import Node
+        from sfwa_dronecan.vbus import VirtualBus, VirtualClock
+        clock = VirtualClock()
+        bus = VirtualBus(clock)
+        client = Node(bus.attach(), node_id=20, clock=clock)
+        req = dronecan.uavcan.protocol.param.GetSet.Request(index=0)   # nobody answers
+        client.request(req, 10, lambda e: None, timeout=1.0)            # transfer ID 0, given up first
+        for _ in range(31):
+            client.request(req, 10, lambda e: None, timeout=30.0)
+        with self.assertRaises(dronecan.UAVCANException):
+            client.request(req, 10, lambda e: None, timeout=30.0)
+        clock.advance(1.5)
+        client.spin(0)                                                  # transfer ID 0 is free again
+        client.request(req, 10, lambda e: None, timeout=30.0)
+
+    def test_timestamps_survive_a_wall_clock_step_back(self):
+        from dronecan.driver.timestamp_estimator import SourceTimeResolver, TimestampEstimator
+        r = SourceTimeResolver(source_clock_overflow_period=60)
+        r.update(1.0, 1000.0)
+        r.update(2.0, 1001.0)
+        r.update(3.0, 500.0)                                            # NTP stepped the clock back
+        est = TimestampEstimator(max_rate_error=100e-6, source_clock_overflow_period=60,
+                                 max_phase_error_to_resync=0.05)
+        got = [est.update(src, tgt) for src, tgt in ((1.0, 1000.0), (2.0, 1001.0), (3.0, 500.0), (4.0, 501.0))]
+        self.assertAlmostEqual(got[2], 500.0, places=3)
+        self.assertAlmostEqual(got[3], 501.0, places=3)
+
+    def test_sends_are_refused_once_the_io_process_exits(self):
+        import queue
+        import types
+        import importlib
+        from unittest import mock
+        from dronecan.driver.common import AbstractDriver, CANFrame, DriverError
+        mcast = importlib.import_module('dronecan.driver.mcast')
+        mavutil = types.ModuleType('pymavlink.mavutil')
+        fake = types.ModuleType('pymavlink')
+        fake.mavutil = mavutil
+        with mock.patch.dict(sys.modules, {'pymavlink': fake, 'pymavlink.mavutil': mavutil}):
+            sys.modules.pop('dronecan.driver.mavcan', None)
+            mavcan = importlib.import_module('dronecan.driver.mavcan')
+        sys.modules.pop('dronecan.driver.mavcan', None)
+        dead = types.SimpleNamespace(is_alive=lambda: False, exitcode=1)
+        for cls in (mcast.mcast, mavcan.MAVCAN):
+            d = cls.__new__(cls)
+            AbstractDriver.__init__(d)
+            d.proc, d.tx_queue = dead, queue.Queue()
+            hooked = []
+            d.add_io_hook(lambda direction, frame: hooked.append(frame))
+            with self.assertRaises(DriverError, msg=cls.__name__):
+                d.send_frame(CANFrame(0x1001, bytearray(b'\xc0'), True))
+            self.assertEqual((d.tx_queue.qsize(), hooked), (0, []), cls.__name__)
+            d.proc = None                       # close() and __del__ see no process to stop
 
 if __name__ == '__main__':
     unittest.main()

@@ -86,6 +86,9 @@ typedef struct {
     uint8_t alloc_occupied[16];          /* 128-bit mask of occupied node IDs (1..127) */
     uint8_t alloc_discover[16];          /* 128-bit mask of nodes queued for GetNodeInfo discovery */
     uint8_t alloc_checked[16];           /* 128-bit mask of nodes already discovered or timed out */
+    uint8_t alloc_status_seen[16];       /* 128-bit mask of nodes whose last NodeStatus is below */
+    uint32_t alloc_last_uptime_s[128];   /* per node: uptime and receive time (ms, wrapping) of its */
+    uint32_t alloc_last_seen_ms[128];    /* last NodeStatus, to see it restart or come back */
     uint8_t alloc_query_uid[16];
     uint8_t alloc_query_len;
     uint8_t alloc_discover_node;

@@ -107,7 +107,9 @@ announces on that ID, the allocator asks it for its unique ID before granting th
 binding (its unique ID moved, or a node reporting no unique ID holds it); the ID a unique ID moves
 away from stays occupied until `dc_allocator_clear` or a restart. A full table grants nothing, and
 the allocation client takes only node IDs 1 to 125. An all-zero unique ID (none set) is
-granted nothing, since no binding could be recorded for it. The allocator keeps a NodeStatus session for
+granted nothing, since no binding could be recorded for it. A node that restarts (its uptime goes
+back) or returns after `OFFLINE_TIMEOUT_MS` is asked for its unique ID again before its ID's binding
+is trusted, since another device may have taken the ID. The allocator keeps a NodeStatus session for
 every node ID (`DC_ALLOCATOR_STATUS_SENDERS`, 127), since a node it cannot see could be given an ID
 in use. `tid_slots` holds the transfer ID of each stream the node sends; a slot is reused only after
 its stream has been idle for the 2 s transfer ID timeout (4.1), so `dc_publish` and `dc_request`
@@ -271,6 +273,13 @@ What changes against pydronecan:
   forwarding request fails, as a failed send or receive does. The parameter client's
   `fetch_all()` stops at index 8191 (the request's 13-bit limit), and `get()` refuses indices
   outside 0..8191.
+- Promiscuous reception refuses service frames addressed to node 0 (no service call produces
+  one), so response sniffers never see them. A request refused because its transfer ID is still
+  outstanding leaves the counter where it was, so the next request takes that ID once it is
+  free. The timestamp estimator starts over when the local clock steps back (an NTP step, say)
+  instead of failing an assertion and dropping the frame. The multicast and MAVLink drivers raise
+  DriverError on a send once their I/O process has exited, instead of queueing frames that
+  cannot go out and reporting them sent.
 
 Checks:
 

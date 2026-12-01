@@ -291,6 +291,9 @@ class mcast(AbstractDriver):
                 return frame
 
     def send_frame(self, frame):
+        if self.proc is not None and not self.proc.is_alive():
+            # The I/O process has exited: a frame queued now would never go out, yet be reported sent.
+            raise DriverError('mcast: the I/O process has exited (exit code %s)' % self.proc.exitcode)
         try:
             self.tx_queue.put_nowait(frame)
         except queue.Full:

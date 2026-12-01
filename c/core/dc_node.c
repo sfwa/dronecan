@@ -498,6 +498,8 @@ int dc_rx_frame(dc_node_t* n, const dc_frame_t* f, uint64_t now)
         m.destination = (uint8_t)((m.id >> 8) & 0x7FU);
         if (n->node_id == 0U || m.destination != n->node_id) {
             if (!n->cfg.promiscuous || !DYN(&n->cfg)) return DC_RX_WRONG_ADDRESS;
+            /* Node 0 is no service endpoint: no call produced a frame addressed to it. */
+            if (m.destination == 0U) return rx_error(n, DC_RX_BAD_FRAME);
             foreign = true;
         }
         if (m.source == 0U) return rx_error(n, DC_RX_BAD_FRAME);

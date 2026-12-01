@@ -55,7 +55,11 @@ class SourceTimeResolver:
 
         Returns: Resolved absolute source clock value
         """
-        if self._resolved_time is None or self.source_clock_overflow_period is None:
+        # A target clock that went back (the wall clock stepped: NTP, a manual change, a VM restore)
+        # cannot count the overflows in between: start over from this sample instead of failing,
+        # which dropped the frame being stamped (sfwa-dronecan).
+        if self._resolved_time is None or self.source_clock_overflow_period is None or \
+                target_clock_sample < self._prev_target_sample:
             self._resolved_time = decimal.Decimal(source_clock_sample)
             self._prev_source_sample = source_clock_sample
             self._prev_target_sample = target_clock_sample
@@ -63,7 +67,6 @@ class SourceTimeResolver:
             # Time between updates in the target clock domain
             tgt_delta = target_clock_sample - self._prev_target_sample
             self._prev_target_sample = target_clock_sample
-            assert tgt_delta >= 0
 
             # Time between updates in the source clock domain
             src_delta = source_clock_sample - self._prev_source_sample
@@ -151,8 +154,9 @@ class TimestampEstimator:
         # Sync error - refer to the reference implementation of the algorithm
         self._estimated_delay = abs((pi - self._p) - (qi - self._q))
 
-        # Resynchronization (discarding known state)
-        if self._estimated_delay > self.max_phase_error_to_resync:
+        # Resynchronization (discarding known state), also when either clock went back past the
+        # reference sample: the resolver started over, or the target clock stepped.
+        if self._estimated_delay > self.max_phase_error_to_resync or pi < self._p or qi < self._q:
             self._source_time_resolver.reset()
             self._resync_count += 1
             self._p = pi = float(self._source_time_resolver.update(source_clock_sample, target_clock_sample))
