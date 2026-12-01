@@ -30,6 +30,13 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Twenty-second review:
+- CAN FD frame lengths no DLC gives are refused (transport and bootloader); SocketCAN and
+  python-can drop remote and error frames; a fresh union renders its first field; MAVCAN closes
+  the link it replaces; file playback refuses speedups that are not positive or -1; the POSIX
+  serial fallback reports a readable end of file, so SLCAN reopens the port; transmit hooks run
+  for every completed send and on close.
+
 Twenty-first review:
 - the bootloader drops a reassembly a newer single-frame transfer of its stream supersedes, and
   takes no service frames while anonymous; MAVCAN drops frames longer than their format; the
@@ -4396,6 +4403,206 @@ print(sorted(k[0] for k, v in dronecan.DATATYPES.items() if v.full_name == 'sfwa
         r = subprocess.run([sys.executable, '-c', script, first, second], env=env, capture_output=True, text=True,
                            timeout=120)
         self.assertEqual(r.stdout.split(), ['[20122]'], r.stderr[-2000:])
+
+
+class TwentySecondReview(unittest.TestCase):
+    def test_fd_lengths_no_dlc_gives_are_refused(self):
+        from sfwa_dronecan.runtime.transport import Transport
+        rx = Transport(lambda t, d, s: 0x1234, node_id=1)
+        try:
+            cid = (16 << 24) | (16383 << 8) | 10                     # a message from node 10
+            got = {}
+            for n, tid in ((10, 1), (12, 2), (15, 3), (16, 4)):        # frame lengths, tail included
+                r, transfers = rx.rx(cid, bytes(n - 1) + bytes([0xC0 | tid]), 1000 + tid)
+                got[n] = (r, len(transfers))
+            self.assertEqual(got[10][0], -22)                          # DC_RX_BAD_FRAME
+            self.assertEqual(got[15][0], -22)
+            self.assertEqual((got[12][1], got[16][1]), (1, 1))
+        finally:
+            rx.close()
+
+    def test_bootloader_refuses_fd_lengths_no_dlc_gives(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, {'uavcan.protocol.GetNodeInfo': 'both'}, profile='bootloader', frame='fd')
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+void dc_frame_send(const dc_frame_t* f) { (void)f; }
+int main(void) {
+    static uint8_t buf[DC_TINY_BUFFER_SIZE];
+    dc_tiny_t t;
+    dc_transfer_t out;
+    dc_tiny_init(&t, 20, buf, sizeof buf);
+    for (uint8_t n = 10; n <= 12; n++) {        /* a response to node 20, one frame of n bytes */
+        dc_frame_t f;
+        memset(&f, 0, sizeof f);
+        f.id = (16UL << 24) | ((uint32_t)UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_ID << 16) | (20UL << 8) | 0x80UL | 30UL;
+        f.flags = DC_FRAME_FLAG_FD;
+        f.len = n;
+        f.data[n - 1] = (uint8_t)(0xC0U | n);
+        printf("%d ", dc_tiny_receive(&t, &f, 1000U + n, &out));
+    }
+    printf("\n");
+    return 0;
+}
+""")
+        self.assertEqual(out.split(), ['0', '0', '1'])
+
+    def test_socketcan_and_python_can_drop_remote_and_error_frames(self):
+        import queue
+        import struct
+        if not sys.platform.startswith('linux'):
+            self.skipTest('SocketCAN is Linux only')
+        from dronecan.driver import socketcan
+        from dronecan.driver.common import AbstractDriver
+        if not socketcan.NATIVE_SOCKETCAN:
+            self.skipTest('no native CAN sockets')
+        packets = [struct.pack('=IB3x8s', 0x1001550A | f, 1, b'\xc0'.ljust(8, b'\0'))
+                   for f in (0xC0000000, 0xA0000000, 0x80000000)]           # RTR, error, data
+
+        class Sock:
+            def recvmsg(self, *a):
+                return packets.pop(0), [], 0, None
+
+        d = socketcan.SocketCAN.__new__(socketcan.SocketCAN)
+        AbstractDriver.__init__(d)
+        d._write_feedback_queue = queue.Queue()
+        d._poll_rx = type('Poll', (), {'poll': lambda self, t: True})()
+        d.socket = Sock()
+        got = [d.receive(0) for _ in range(3)]
+        self.assertEqual(got[:2], [None, None])
+        self.assertEqual((got[2].id, got[2].extended), (0x1001550A, True))
+        try:
+            import can
+        except ImportError:
+            return
+        from dronecan.driver import python_can
+        msgs = [can.Message(arbitration_id=0x1001550A, is_extended_id=True, is_remote_frame=True),
+                can.Message(arbitration_id=0x1001550A, is_extended_id=True, is_error_frame=True),
+                can.Message(arbitration_id=0x1001550A, is_extended_id=True, data=b'\xc0')]
+        p = python_can.PythonCAN.__new__(python_can.PythonCAN)
+        AbstractDriver.__init__(p)
+        p._write_feedback_queue = queue.Queue()
+        p._bus = type('Bus', (), {'recv': lambda self, timeout=None: msgs.pop(0)})()
+        got = [p.receive(0) for _ in range(3)]
+        self.assertEqual(got[:2], [None, None])
+        self.assertEqual(got[2].id, 0x1001550A)
+
+    def test_a_fresh_union_shows_its_first_field(self):
+        import dronecan
+        v = dronecan.uavcan.protocol.param.Value()
+        from dronecan.introspect import to_json_compatible_object
+        self.assertEqual(to_json_compatible_object(v), {'empty': {}})
+        self.assertIn('empty', dronecan.to_yaml(v))
+        v.integer_value = 7
+        self.assertEqual(to_json_compatible_object(v), {'integer_value': 7})
+
+    def test_mavcan_reconnect_closes_the_old_link(self):
+        script = r"""
+import os, queue, sys, threading, time, types
+conns = []
+class Mav:
+    def can_frame_send(self, *a): pass
+    canfd_frame_send = can_frame_send
+    def command_long_send(self, *a): pass
+    def can_filter_modify_send(self, *a): pass
+class Conn:
+    fd = None
+    def __init__(self):
+        self.mav, self.closed = Mav(), False
+    def recv_match(self, **kw):
+        time.sleep(0.005)
+        if self is conns[0]:
+            raise OSError('link down')
+        return None
+    def packet_loss(self): return 0.0
+    def close(self): self.closed = True
+    def setup_signing(self, *a, **kw): pass
+mavutil = types.ModuleType('pymavlink.mavutil')
+mavutil.mavlogfile = type('mavlogfile', (), {})
+mavutil.mavlink = types.SimpleNamespace(MAV_COMP_ID_MAVCAN=1, MAV_CMD_CAN_FORWARD=2, CAN_FILTER_REPLACE=0)
+mavutil.mavlink_connection = lambda url, **kw: conns.append(Conn()) or conns[-1]
+fake = types.ModuleType('pymavlink'); fake.mavutil = mavutil
+sys.modules['pymavlink'], sys.modules['pymavlink.mavutil'] = fake, mavutil
+import importlib
+mavcan = importlib.import_module('dronecan.driver.mavcan')
+mavcan.signal = types.SimpleNamespace(signal=lambda *a: None, SIGINT=None, SIG_IGN=None)
+tx, rx, stop = queue.Queue(), queue.Queue(), queue.Queue()
+w = threading.Thread(target=mavcan.io_process, args=('udp:x', 0, 1, 115200, tx, rx, stop, os.getpid()), daemon=True)
+w.start()
+deadline = time.monotonic() + 10
+while len(conns) < 2 and time.monotonic() < deadline:
+    time.sleep(0.05)
+time.sleep(0.1)
+print(len(conns), conns[0].closed, conns[1].closed)
+stop.put('QUIT')
+w.join(5)
+"""
+        env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, 'python'))
+        out = subprocess.run([sys.executable, '-c', script], env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(out.stdout.split(), ['2', 'True', 'False'], out.stderr[-2000:])
+
+    def test_file_playback_refuses_unusable_speedups(self):
+        import importlib
+        filedrv = importlib.import_module('dronecan.driver.file')
+        path = os.path.join(tempfile.mkdtemp(), 'log.bin')
+        _log(path, [(1.0, 0x1001550A, True, b'\x01', False)])
+        for bad in (0, -2, -0.5, float('nan')):
+            with self.assertRaises(ValueError, msg=bad):
+                filedrv.file(path, readonly=True, speedup=bad)
+        for good in (-1, 0.5, 4):
+            filedrv.file(path, readonly=True, speedup=good).close()
+
+    def test_slcan_reopens_a_port_at_end_of_file(self):
+        import pty
+        from dronecan.driver import posix_serial, slcan
+        try:
+            master, slave = pty.openpty()
+        except OSError:
+            self.skipTest('no pseudo-terminals here')
+        try:
+            port = posix_serial.Serial(os.ttyname(slave), 115200)
+            port.timeout = 0
+            os.close(master)                         # the other end goes away: readable, no data
+            master = None
+            r = slcan.RetrySerial.__new__(slcan.RetrySerial)
+            r.conn, r.timeout, reopened = port, 0, []
+
+            def retry():
+                reopened.append(True)
+                r.conn = type('Port', (), {'read': lambda self, n: b'x', 'timeout': 0})()
+
+            r.retry = retry
+            r.select_read(0.5)
+            self.assertEqual((r.read(10), reopened), (b'x', [True]))
+            port.close()
+        finally:
+            if master is not None:
+                os.close(master)
+            os.close(slave)
+
+    def test_transmit_hooks_run_for_every_send_and_on_close(self):
+        import queue
+        import threading
+        from dronecan.driver import python_can
+        from dronecan.driver.common import AbstractDriver, CANFrame
+        p = python_can.PythonCAN.__new__(python_can.PythonCAN)
+        AbstractDriver.__init__(p)
+        p._write_feedback_queue = queue.Queue()
+        p._writer_thread_should_stop = False
+        p._writer_thread = threading.Thread(target=lambda: None)
+        p._writer_thread.start()
+        p._bus = type('Bus', (), {'shutdown': lambda self: None,
+                                  'recv': lambda self, timeout=None: None})()
+        sent = []
+        p.add_io_hook(lambda direction, frame: sent.append((direction, frame.id)))
+        for i in range(3):
+            p._write_feedback_queue.put(CANFrame(0x100 + i, bytearray(b'\xc0'), True))
+        p.receive(0)                                   # one call dispatches all three
+        p._write_feedback_queue.put(CANFrame(0x200, bytearray(b'\xc0'), True))
+        p.close()                                      # and close the last one
+        self.assertEqual([i for _, i in sent], [0x100, 0x101, 0x102, 0x200])
 
 
 if __name__ == '__main__':

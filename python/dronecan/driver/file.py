@@ -40,8 +40,14 @@ class file(AbstractDriver):
         """
         super(file, self).__init__()
         self.filename = filename
+        self.file = None                  # close() (and __del__) may run before the file opens
         self.start_file_monotonic_ts = 0
         self.speedup = kwargs.get('speedup', 1)
+        # A positive factor, or -1 for as fast as possible: 0 divides by zero and other negative
+        # values run the timeline backwards (sfwa-dronecan).
+        if isinstance(self.speedup, bool) or not isinstance(self.speedup, (int, float)) or \
+                not (self.speedup > 0 or self.speedup == -1):           # NaN fails both
+            raise ValueError('speedup must be positive, or -1 for as fast as possible: %r' % (self.speedup,))
         # check if read only option selected
         if kwargs.get('readonly', False):
             self.readonly = True

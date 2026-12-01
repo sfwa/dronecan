@@ -114,6 +114,8 @@ return `DC_ERR_FULL` when every slot is busy. A reply to a waiting `dc_request` 
 session of its subscription busy takes over a finished one (never one mid-reassembly), so asking
 several servers in turn does not wait out the 2 s each sender otherwise keeps its session.
 A node takes up to `DC_MAX_IFACES` interfaces and never more than 8 (interface sets are 8-bit masks).
+A received frame longer than 8 bytes must have a length a CAN FD DLC gives (12, 16, 20, 24, 32,
+48 or 64): drivers that carry frames over UDP or MAVLink could pass others.
 Reception follows chapter 4.1's transfer ID rule exactly: on one interface any start frame but a
 repeat of the previous transfer ID starts a new transfer, so a sender that restarts its counter is
 followed at once. The rule relies on CAN keeping one interface's frames in order; on a link that
@@ -256,6 +258,12 @@ What changes against pydronecan:
   monitor and parameter client decode remote names and strings with replacement characters
   instead of raising, and `ArrayValue.decode()` takes `errors`. A type loaded again gives up the
   data type ID it no longer has, so that ID's traffic no longer decodes as the old definition.
+- SocketCAN and python-can drop remote and error frames; MAVCAN closes the link it replaces on a
+  reconnect. File playback takes a positive `speedup` or -1 (0 divided by zero). The POSIX serial
+  fallback reports a port that is readable with no data (the device went away) as pyserial does,
+  so SLCAN reopens it. The python-can and SocketCAN drivers run the outgoing I/O hook for every
+  completed send and on close (one per call before). A union nothing was assigned to renders
+  its first field in JSON and YAML, the field it encodes.
 
 Checks:
 

@@ -195,6 +195,8 @@ except Exception:
 
 # from linux/can.h
 CAN_EFF_FLAG = 0x80000000
+CAN_RTR_FLAG = 0x40000000
+CAN_ERR_FLAG = 0x20000000
 CAN_EFF_MASK = 0x1FFFFFFF
 CANFD_BRS = 0x01            # bit rate switch: send the data phase at the data bit rate
 
@@ -284,23 +286,30 @@ class SocketCAN(AbstractDriver):
                 self._write_feedback_queue.put(ex)
 
     def _check_write_feedback(self):
-        try:
-            item = self._write_feedback_queue.get_nowait()
-        except queue.Empty:
-            return
+        # Every completed send, not one per call: a burst of sends must not leave its outgoing
+        # hooks behind (sfwa-dronecan).
+        while True:
+            try:
+                item = self._write_feedback_queue.get_nowait()
+            except queue.Empty:
+                return
 
-        if isinstance(item, Exception):
-            raise item
+            if isinstance(item, Exception):
+                raise item
 
-        if isinstance(item, CANFrame):
-            self._tx_hook(item)
-        else:
-            raise DriverError('Unexpected item in write feedback queue: %r' % item)
+            if isinstance(item, CANFrame):
+                self._tx_hook(item)
+            else:
+                raise DriverError('Unexpected item in write feedback queue: %r' % item)
 
     def close(self):
         self._writer_thread_should_stop = True
         self._writer_thread.join()
         self.socket.close()
+        try:
+            self._check_write_feedback()          # the last sends' outgoing hooks run before close returns
+        except Exception:
+            logger.warning('socketcan: a send failed before close', exc_info=True)
 
     def receive(self, timeout=None):
         self._check_write_feedback()
@@ -338,6 +347,8 @@ class SocketCAN(AbstractDriver):
             if ts_real and not ts_mono:
                 ts_mono = self._convert_real_to_monotonic(ts_real)
 
+            if can_id & (CAN_RTR_FLAG | CAN_ERR_FLAG):
+                return None         # a remote or error frame carries no DroneCAN data (sfwa-dronecan)
             frame = CANFrame(can_id & CAN_EFF_MASK, can_data[0:can_len], bool(can_id & CAN_EFF_FLAG),
                              ts_monotonic=ts_mono, ts_real=ts_real, canfd=canfd)
             self._rx_hook(frame)

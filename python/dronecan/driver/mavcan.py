@@ -87,17 +87,32 @@ def io_process(url, bus, target_system, baudrate, tx_queue, rx_queue, exit_queue
     readonly = False
     overflow = RxOverflow('mavcan')
 
+    def close_quietly(c):
+        if c is None:                     # a reconnect that never succeeded
+            return
+        try:
+            c.close()
+        except Exception:
+            pass
+
     def connect():
         nonlocal conn, baudrate, readonly
-        conn = mavutil.mavlink_connection(url, baud=baudrate, source_system=250,
-                                          source_component=mavutil.mavlink.MAV_COMP_ID_MAVCAN,
-                                          dialect='ardupilotmega')
-        if conn is None:
+        if conn is not None:              # the failed link's descriptor is not kept (sfwa-dronecan)
+            close_quietly(conn)
+            conn = None
+        new = mavutil.mavlink_connection(url, baud=baudrate, source_system=250,
+                                         source_component=mavutil.mavlink.MAV_COMP_ID_MAVCAN,
+                                         dialect='ardupilotmega')
+        if new is None:
             raise DriverError('unable to connect to %s' % url)
         nonlocal signing_key
         if signing_key is not None:
-            conn.setup_signing(signing_key, sign_outgoing=True)
-
+            try:
+                new.setup_signing(signing_key, sign_outgoing=True)
+            except BaseException:
+                close_quietly(new)        # a half-set-up link is closed, not leaked
+                raise
+        conn = new
         readonly = isinstance(conn, mavutil.mavlogfile)
 
     def reconnect():
@@ -175,15 +190,15 @@ def io_process(url, bus, target_system, baudrate, tx_queue, rx_queue, exit_queue
 
     while True:
         if (not exit_queue.empty() and exit_queue.get() == "QUIT") or exit_proc:
-            conn.close()
+            close_quietly(conn)
             return
         if not parent_process_alive(parent_pid):
             # ensure we die when parent dies
-            conn.close()
+            close_quietly(conn)
             return
         while not tx_queue.empty():
             if (not exit_queue.empty() and exit_queue.get() == "QUIT") or exit_proc:
-                conn.close()
+                close_quietly(conn)
                 return
             frame = tx_queue.get()
             if readonly:
@@ -215,7 +230,7 @@ def io_process(url, bus, target_system, baudrate, tx_queue, rx_queue, exit_queue
                     if exit_proc:
                         break
             if exit_proc:                      # asked to quit while reconnecting
-                conn.close()
+                close_quietly(conn)
                 return
             if time.time() - last_enable > 1:
                 enable_can_forward()

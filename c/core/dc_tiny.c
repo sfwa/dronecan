@@ -60,6 +60,9 @@ bool dc_tiny_receive(dc_tiny_t* t, const dc_frame_t* f, uint32_t now, dc_transfe
     uint8_t transfer;
     uint16_t dtid;
     if (f->len == 0U || f->len > DC_FRAME_MAX) return false;
+#if DC_FRAME_FD
+    if (fd_round(f->len) != f->len) return false;      /* no CAN FD DLC gives this length */
+#endif
     out->priority = (uint8_t)((id >> 24) & 0x1FU);     /* only meaningful when true is returned */
     if (id & 0x80U) {
         if (src == 0U) return false;                    /* only messages can be anonymous (4.1) */

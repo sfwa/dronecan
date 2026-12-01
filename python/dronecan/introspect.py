@@ -18,6 +18,12 @@ except ImportError:
     from StringIO import StringIO
 
 
+def _active_union_field(obj):
+    """The field a union encodes: the one last set, or the first while none has been (as the
+    encoder and repr take it; sfwa-dronecan)."""
+    return dronecan.get_active_union_field(obj) or next(iter(dronecan.get_fields(obj)), None)
+
+
 def _to_json_compatible_object_impl(obj):
     # Decomposing PrimitiveValue to value and type. This is ugly but it's by design...
     if isinstance(obj, PrimitiveValue):
@@ -27,7 +33,7 @@ def _to_json_compatible_object_impl(obj):
     if isinstance(obj, CompoundValue):
         output = dict()
         for field_name, field in dronecan.get_fields(obj).items():
-            if dronecan.is_union(obj) and dronecan.get_active_union_field(obj) != field_name:
+            if dronecan.is_union(obj) and _active_union_field(obj) != field_name:
                 continue
             if isinstance(field, VoidValue):
                 continue
@@ -128,7 +134,7 @@ def _to_yaml_impl(obj, indent_level=0, parent=None, name=None, dronecan_type=Non
 
         # Rendering all fields than can be rendered
         for field_name, field in dronecan.get_fields(obj).items():
-            if dronecan.is_union(obj) and dronecan.get_active_union_field(obj) != field_name:
+            if dronecan.is_union(obj) and _active_union_field(obj) != field_name:
                 continue
             if isinstance(field, VoidValue):
                 continue

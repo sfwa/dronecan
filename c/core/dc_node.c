@@ -198,6 +198,17 @@ void dc_node_set_id(dc_node_t* n, uint8_t node_id) { n->node_id = node_id <= 127
 
 /* ---- Sessions -------------------------------------------------------------------------- */
 
+/* The frame length CAN FD can carry at or above `len` (0..8, 12, 16, 20, 24, 32, 48, 64). */
+static uint8_t fd_round(uint8_t len)
+{
+    static const uint8_t lengths[] = {12, 16, 20, 24, 32, 48, 64};
+    if (len <= 8U) return len;
+    for (unsigned i = 0; i < sizeof lengths; i++) {
+        if (lengths[i] >= len) return lengths[i];
+    }
+    return 64U;
+}
+
 static uint8_t tid_distance(uint8_t from, uint8_t to) { return (uint8_t)((to - from) & 31U); }
 
 #if DC_FEATURE_DYNAMIC
@@ -471,6 +482,9 @@ int dc_rx_frame(dc_node_t* n, const dc_frame_t* f, uint64_t now)
 {
     n->stats.rx_frames++;
     if (f->len == 0U || f->len > DC_FRAME_MAX || (f->id & ~0x1FFFFFFFUL) != 0U) return rx_error(n, DC_RX_BAD_FRAME);
+    /* A length no CAN FD DLC gives (9..11, 13..15, ...) never came off a bus: drivers that carry
+     * frames over UDP or MAVLink could pass one, and its padding would not be the wire's. */
+    if (fd_round(f->len) != f->len) return rx_error(n, DC_RX_BAD_FRAME);
     /* An interface the node does not have: recorded in a session, it would make the transfer's
      * real continuation look like another interface's. */
     if (f->iface >= n->cfg.interfaces) return rx_error(n, DC_RX_BAD_FRAME);
@@ -633,16 +647,6 @@ int dc_rx_frame(dc_node_t* n, const dc_frame_t* f, uint64_t now)
 }
 
 /* ---- Transmission ---------------------------------------------------------------------- */
-
-static uint8_t fd_round(uint8_t len)
-{
-    static const uint8_t lengths[] = {12, 16, 20, 24, 32, 48, 64};
-    if (len <= 8U) return len;
-    for (unsigned i = 0; i < sizeof lengths; i++) {
-        if (lengths[i] >= len) return lengths[i];
-    }
-    return 64U;
-}
 
 static void tx_changed(dc_node_t* n) { n->tx_seq++; }
 

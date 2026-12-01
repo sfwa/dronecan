@@ -88,7 +88,12 @@ class Serial(object):
                     continue
                 raise SerialException(str(ex))
             if not chunk:
-                break
+                if out:
+                    break
+                # Readable yet no data: the device went away (end of file). Raise as pyserial does,
+                # so a reopening caller reopens instead of reading nothing in a tight loop.
+                raise SerialException('%s reports readiness to read but returned no data '
+                                      '(device disconnected?)' % (self.port,))
             out += chunk
             if self.timeout == 0:
                 break

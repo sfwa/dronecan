@@ -229,7 +229,11 @@ class RxWorker:
             ts_mono = time.monotonic()
             ts_real = time.time()
         else:
-            self._conn.select_read(self.SELECT_TIMEOUT)
+            select_read = getattr(self._conn, 'select_read', None)     # RetrySerial (auto_reopen) has it
+            if select_read is not None:
+                select_read(self.SELECT_TIMEOUT)
+            else:
+                select.select([self._conn.fileno()], [], [], self.SELECT_TIMEOUT)
             # Timestamping as soon as possible after unblocking
             ts_mono = time.monotonic()
             ts_real = time.time()

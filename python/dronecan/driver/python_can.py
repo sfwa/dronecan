@@ -122,23 +122,30 @@ else:
                     self._write_feedback_queue.put(ex)
 
         def _check_write_feedback(self):
-            try:
-                item = self._write_feedback_queue.get_nowait()
-            except queue.Empty:
-                return
+            # Every completed send, not one per call: a burst of sends must not leave its outgoing
+            # hooks behind (sfwa-dronecan).
+            while True:
+                try:
+                    item = self._write_feedback_queue.get_nowait()
+                except queue.Empty:
+                    return
 
-            if isinstance(item, Exception):
-                raise item
+                if isinstance(item, Exception):
+                    raise item
 
-            if isinstance(item, CANFrame):
-                self._tx_hook(item)
-            else:
-                raise DriverError("Unexpected item in write feedback queue: %r" % item)
+                if isinstance(item, CANFrame):
+                    self._tx_hook(item)
+                else:
+                    raise DriverError("Unexpected item in write feedback queue: %r" % item)
 
         def close(self):
             self._writer_thread_should_stop = True
             self._writer_thread.join()
             self._bus.shutdown()
+            try:
+                self._check_write_feedback()      # the last sends' outgoing hooks run before close returns
+            except Exception:
+                logger.warning('python-can: a send failed before close', exc_info=True)
 
         def receive(self, timeout=None):
             self._check_write_feedback()
@@ -150,6 +157,9 @@ else:
                 # drivers do, instead of returning None, which Node.spin() takes for a timeout.
                 raise DriverError('python-can receive failed: %s' % (ex,))
             try:
+                if msg is not None and (getattr(msg, 'is_remote_frame', False)
+                                        or getattr(msg, 'is_error_frame', False)):
+                    return None     # a remote or error frame carries no DroneCAN data (sfwa-dronecan)
                 if msg is not None:
                     ts_real = time.time()
                     ts_mono = time.monotonic()
