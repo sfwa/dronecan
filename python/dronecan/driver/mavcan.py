@@ -163,6 +163,15 @@ def io_process(url, bus, target_system, baudrate, tx_queue, rx_queue, exit_queue
             except Exception as ex:
                 print(ex)
 
+    def refresh_can_forward():
+        '''enable_can_forward(), reconnecting when the link has failed: an idle link that dies
+        recovers as a failed send or receive does, instead of ending the I/O process (sfwa-dronecan)'''
+        try:
+            enable_can_forward()
+        except Exception as ex:
+            logger.warning('mavcan: CAN forwarding request failed (%s); reconnecting', ex)
+            reconnect()
+
     def handle_control_message(m):
         '''handle a ControlMessage'''
         if m.command == "BusNum":
@@ -177,7 +186,7 @@ def io_process(url, bus, target_system, baudrate, tx_queue, rx_queue, exit_queue
             conn.setup_signing(signing_key, sign_outgoing=True)
 
     connect()
-    enable_can_forward()
+    refresh_can_forward()
 
     tx_fd = tx_wait_fd(tx_queue)
 
@@ -233,7 +242,10 @@ def io_process(url, bus, target_system, baudrate, tx_queue, rx_queue, exit_queue
                 close_quietly(conn)
                 return
             if time.time() - last_enable > 1:
-                enable_can_forward()
+                refresh_can_forward()
+                if exit_proc:                  # asked to quit while reconnecting
+                    close_quietly(conn)
+                    return
 
         wait_fds = wait_set()
         try:
@@ -257,7 +269,10 @@ def io_process(url, bus, target_system, baudrate, tx_queue, rx_queue, exit_queue
         now = time.time()
         if m is None:
             if now - last_enable > 1:
-                enable_can_forward()
+                refresh_can_forward()
+                if exit_proc:                  # asked to quit while reconnecting
+                    close_quietly(conn)
+                    return
             if now - last_loss_print_t > 5:
                 last_loss_print_t = now
                 print("MAVLink packet loss %.2f%%" % conn.packet_loss())

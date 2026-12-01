@@ -106,7 +106,8 @@ announces on that ID, the allocator asks it for its unique ID before granting th
 `on_allocated` reports every binding change, with an all-zero unique ID when a node ID loses its
 binding (its unique ID moved, or a node reporting no unique ID holds it); the ID a unique ID moves
 away from stays occupied until `dc_allocator_clear` or a restart. A full table grants nothing, and
-the allocation client takes only node IDs 1 to 125. The allocator keeps a NodeStatus session for
+the allocation client takes only node IDs 1 to 125. An all-zero unique ID (none set) is
+granted nothing, since no binding could be recorded for it. The allocator keeps a NodeStatus session for
 every node ID (`DC_ALLOCATOR_STATUS_SENDERS`, 127), since a node it cannot see could be given an ID
 in use. `tid_slots` holds the transfer ID of each stream the node sends; a slot is reused only after
 its stream has been idle for the 2 s transfer ID timeout (4.1), so `dc_publish` and `dc_request`
@@ -264,6 +265,12 @@ What changes against pydronecan:
   so SLCAN reopens it. The python-can and SocketCAN drivers run the outgoing I/O hook for every
   completed send and on close (one per call before). A union nothing was assigned to renders
   its first field in JSON and YAML, the field it encodes.
+- Closing the python-can or SocketCAN driver sends the frames queued before it (waiting up to
+  `CLOSE_TIMEOUT`, 1 s, on a bus that takes none, and logging what is left). The Python allocator
+  grants nothing to an all-zero unique ID, as the C one. MAVCAN reconnects when the 1 Hz CAN
+  forwarding request fails, as a failed send or receive does. The parameter client's
+  `fetch_all()` stops at index 8191 (the request's 13-bit limit), and `get()` refuses indices
+  outside 0..8191.
 
 Checks:
 

@@ -308,6 +308,15 @@ static void allocator_server_rx(dc_node_t* node, const dc_transfer_t* t, dc_serv
         return;
     }
 
+    /* An all-zero unique ID names no device ("not available"): granting it would record no
+     * binding, so every restart of an unprogrammed node would take another ID. */
+    bool uid_set = false;
+    for (uint8_t i = 0U; i < 16U; i++) uid_set = uid_set || s->alloc_query_uid[i] != 0U;
+    if (!uid_set) {
+        s->alloc_query_len = 0;
+        return;
+    }
+
     /* Complete 16-byte unique ID collected: find existing allocation or assign a free node ID. */
     uint8_t allocated = dc_allocator_find_uid(s, s->alloc_query_uid);
     if (allocated == 0U) {

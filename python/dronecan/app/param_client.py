@@ -49,6 +49,7 @@ def _set_value(target, value):
 class ParamClient(object):
     TIMEOUT = 1.0
     RETRIES = 3
+    MAX_INDEX = (1 << 13) - 1     # GetSet.Request.index is uint13: a larger index saturates to this
 
     def __init__(self, node, target_node_id, priority=None):
         self.node = node
@@ -75,6 +76,8 @@ class ParamClient(object):
         """callback(Param or None)."""
         req = dronecan.uavcan.protocol.param.GetSet.Request()
         if isinstance(name_or_index, int):
+            if not 0 <= name_or_index <= self.MAX_INDEX:
+                raise ValueError('parameter index %d is outside 0..%d' % (name_or_index, self.MAX_INDEX))
             req.index = index = name_or_index
         else:
             req.name = name_or_index
@@ -109,6 +112,9 @@ class ParamClient(object):
             params.append(self._param(len(params), r))
             if progress:
                 progress(params[-1])
+            if len(params) > self.MAX_INDEX:
+                callback(params)        # the last index a request can name: asking again repeats it
+                return
             self._request(dronecan.uavcan.protocol.param.GetSet.Request(index=len(params)), next_index)
         self._request(dronecan.uavcan.protocol.param.GetSet.Request(index=0), next_index)
 

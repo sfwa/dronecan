@@ -30,6 +30,12 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Twenty-third review:
+- SocketCAN and python-can close() sends the frames queued before it (up to CLOSE_TIMEOUT on a
+  bus that takes none); both allocators grant nothing to an all-zero unique ID; MAVCAN reconnects
+  when the 1 Hz forwarding refresh fails; parameter enumeration stops at index 8191 and get()
+  refuses indices a request cannot carry.
+
 Twenty-second review:
 - CAN FD frame lengths no DLC gives are refused (transport and bootloader); SocketCAN and
   python-can drop remote and error frames; a fresh union renders its first field; MAVCAN closes
@@ -4589,7 +4595,7 @@ w.join(5)
         from dronecan.driver.common import AbstractDriver, CANFrame
         p = python_can.PythonCAN.__new__(python_can.PythonCAN)
         AbstractDriver.__init__(p)
-        p._write_feedback_queue = queue.Queue()
+        p._write_queue, p._write_feedback_queue = queue.Queue(), queue.Queue()
         p._writer_thread_should_stop = False
         p._writer_thread = threading.Thread(target=lambda: None)
         p._writer_thread.start()
@@ -4604,6 +4610,205 @@ w.join(5)
         p.close()                                      # and close the last one
         self.assertEqual([i for _, i in sent], [0x100, 0x101, 0x102, 0x200])
 
+
+
+class TwentyThirdReview(unittest.TestCase):
+    def test_close_sends_the_frames_queued_before_it(self):
+        import errno
+        import struct
+        import time
+        from unittest import mock
+        from dronecan.driver import python_can, socketcan
+        from dronecan.driver.common import CANFrame
+        frames = [CANFrame(0x100 + i, bytearray(b'\xc0'), True) for i in range(20)]
+        sent, full = [], [False]
+
+        def record(can_id):
+            if full[0]:
+                raise OSError(errno.ENOBUFS, 'No buffer space available')
+            time.sleep(0.002)
+            sent.append(can_id)
+
+        class Sock:
+            def __init__(self):
+                self.r, self.w = os.pipe()
+            def fileno(self): return self.r
+            def setsockopt(self, *a): pass
+            def send(self, raw): record(struct.unpack('=I', raw[:4])[0] & 0x1FFFFFFF)
+            def close(self): os.close(self.r); os.close(self.w)
+
+        class Bus:
+            def __init__(self, **kw): pass
+            def send(self, msg): record(msg.arbitration_id)
+            def flush_tx_buffer(self): pass
+            def shutdown(self): pass
+            def recv(self, timeout=None): return None
+
+        def make_socketcan():
+            with mock.patch.object(socketcan, 'get_socket', lambda name: Sock()):
+                return socketcan.SocketCAN('can0')
+
+        makers = [make_socketcan]
+        if python_can.PythonCAN is not None:
+            def make_python_can():
+                with mock.patch.object(python_can.can.interface, 'Bus', Bus):
+                    return python_can.PythonCAN('can0', bustype='virtual')
+            makers.append(make_python_can)
+        for make in makers:
+            del sent[:]
+            full[0] = False
+            d = make()
+            for f in frames:
+                d.send_frame(f)
+            d.close()                                  # right after queueing: nothing is lost
+            self.assertEqual(sent, [f.id for f in frames], make.__name__)
+            # A bus that never takes a frame holds close() for CLOSE_TIMEOUT, not for ever.
+            full[0] = True
+            d = make()
+            d.CLOSE_TIMEOUT = 0.2
+            for f in frames:
+                d.send_frame(f)
+            started = time.monotonic()
+            with self.assertLogs('dronecan.driver', level='WARNING'):     # the unsent frames are reported
+                d.close()
+            self.assertLess(time.monotonic() - started, 5, make.__name__)
+
+    def test_allocators_grant_nothing_to_an_all_zero_unique_id(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, ALLOCATOR_TYPES, services=('node', 'allocation', 'allocator'))
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+static _Alignas(8) uint8_t arena[1 << 15];
+static dc_services_t s;
+static dc_node_t n;
+static int request(uint8_t tag, uint64_t now) {
+    struct uavcan_protocol_dynamic_node_id_Allocation m; memset(&m, 0, sizeof m);
+    m.first_part_of_unique_id = true;
+    m.unique_id.len = 16;
+    for (int i = 0; i < 16; i++) m.unique_id.data[i] = tag == 0U ? 0U : (uint8_t)(tag + i);
+    uint8_t buf[UAVCAN_PROTOCOL_DYNAMIC_NODE_ID_ALLOCATION_MAX_SIZE];
+    const int32_t len = dc_encode_uavcan_protocol_dynamic_node_id_Allocation(&m, buf, false);
+    if (len < 0) return -1;
+    dc_transfer_t t; memset(&t, 0, sizeof t);
+    t.payload = buf; t.length = (uint16_t)len; t.transfer = DC_TRANSFER_MESSAGE; t.source = 0;
+    t.canfd = true;
+    t.data_type_id = UAVCAN_PROTOCOL_DYNAMIC_NODE_ID_ALLOCATION_ID; t.timestamp_us = now;
+    dc_services_on_allocation(&n, &t, &s);
+    int frames = 0;
+    while (dc_tx_peek(&n, 0, now) != NULL) { frames++; dc_tx_pop(&n, 0); }
+    return frames;
+}
+int main(void) {
+    for (int i = 0; i < 16; i++) s.info.hardware_version.unique_id[i] = (uint8_t)(200 + i);
+    s.allocator_enabled = true;
+    const dc_subscription_t subs[] = { DC_SERVICES_SUBSCRIPTIONS(&s) };
+    dc_node_config_t c; memset(&c, 0, sizeof c);
+    c.subscriptions = subs; c.subscription_count = (uint8_t)(sizeof subs / sizeof subs[0]);
+    c.node_id = 127; c.tx_capacity = 64; c.tid_slots = 4;
+    if (dc_node_init(&n, &c, arena, sizeof arena) != DC_OK) return 2;
+    dc_services_init(&s, &n, 1000000);
+    uint64_t now = 2000000;
+    while (dc_tx_peek(&n, 0, now) != NULL) dc_tx_pop(&n, 0);
+    for (int k = 0; k < 3; k++) printf("zero %d\n", request(0, now += 1000));
+    printf("set %d\n", request(1, now += 1000) > 0);
+    printf("occupied 125 %d 124 %d\n", dc_allocator_is_occupied(&s, 125), dc_allocator_is_occupied(&s, 124));
+    return 0;
+}
+""")
+        # Three restarts of an unprogrammed node take no IDs; a real unique ID gets the highest.
+        self.assertEqual(out.splitlines(), ['zero 0', 'zero 0', 'zero 0', 'set 1', 'occupied 125 1 124 0'])
+
+        import types
+        import dronecan as dc
+        ns = types.SimpleNamespace
+        node = ns(is_anonymous=False, node_id=127, _clock=lambda: 0.0,
+                  node_info=ns(hardware_version=ns(unique_id=ns(to_bytes=lambda: bytes([9] * 16)))),
+                  add_handler=lambda *a, **k: ns(remove=lambda: None))
+        monitor = ns(add_update_handler=lambda h: ns(remove=lambda: None), find_all=lambda f: [],
+                     are_all_nodes_discovered=lambda: True)
+        srv = dc.app.dynamic_node_id.CentralizedServer(node, monitor)
+        try:
+            sent = []
+            for uid in (bytes(16), bytes(16), bytes(range(1, 17))):
+                srv._query = uid
+                srv._allocate(ns(message=ns(node_id=0), node=ns(broadcast=sent.append)))
+            self.assertEqual([m.node_id for m in sent], [125])
+        finally:
+            srv.close()
+
+    def test_mavcan_reconnects_when_the_forwarding_refresh_fails(self):
+        script = r"""
+import os, queue, sys, threading, time, types
+conns = []
+class Mav:
+    def __init__(self, conn): self.conn = conn
+    def can_frame_send(self, *a): pass
+    canfd_frame_send = can_frame_send
+    def command_long_send(self, *a):
+        self.conn.forwards += 1
+        if self.conn is conns[0] and self.conn.forwards > 1:
+            raise OSError('link down')          # the link dies while idle: the 1 Hz refresh finds it
+    def can_filter_modify_send(self, *a): pass
+class Conn:
+    fd = None
+    def __init__(self):
+        self.mav, self.closed, self.forwards = Mav(self), False, 0
+    def recv_match(self, **kw):
+        time.sleep(0.005)
+        return None
+    def packet_loss(self): return 0.0
+    def close(self): self.closed = True
+    def setup_signing(self, *a, **kw): pass
+mavutil = types.ModuleType('pymavlink.mavutil')
+mavutil.mavlogfile = type('mavlogfile', (), {})
+mavutil.mavlink = types.SimpleNamespace(MAV_COMP_ID_MAVCAN=1, MAV_CMD_CAN_FORWARD=2, CAN_FILTER_REPLACE=0)
+mavutil.mavlink_connection = lambda url, **kw: conns.append(Conn()) or conns[-1]
+fake = types.ModuleType('pymavlink'); fake.mavutil = mavutil
+sys.modules['pymavlink'], sys.modules['pymavlink.mavutil'] = fake, mavutil
+import importlib
+mavcan = importlib.import_module('dronecan.driver.mavcan')
+mavcan.signal = types.SimpleNamespace(signal=lambda *a: None, SIGINT=None, SIG_IGN=None)
+tx, rx, stop = queue.Queue(), queue.Queue(), queue.Queue()
+w = threading.Thread(target=mavcan.io_process, args=('udp:x', 0, 1, 115200, tx, rx, stop, os.getpid()), daemon=True)
+w.start()
+deadline = time.monotonic() + 15
+while len(conns) < 2 and w.is_alive() and time.monotonic() < deadline:
+    time.sleep(0.05)
+time.sleep(0.1)
+print(len(conns), conns[0].closed, w.is_alive())
+stop.put('QUIT')
+w.join(5)
+"""
+        env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, 'python'))
+        out = subprocess.run([sys.executable, '-c', script], env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(out.stdout.split(), ['2', 'True', 'True'], out.stderr[-2000:])
+
+    def test_parameter_enumeration_stops_at_the_last_index(self):
+        import types
+        import dronecan
+        from dronecan.app.param_client import ParamClient
+        GetSet = dronecan.uavcan.protocol.param.GetSet
+        r = GetSet.Response(name='p')
+        r.value.integer_value = 1
+        pending, asked = [], []
+
+        class FakeNode:                                # a node with 8192 parameters, answering later
+            def request(self, payload, target, callback, priority=None, timeout=None):
+                asked.append(payload.index)
+                pending.append(lambda: callback(types.SimpleNamespace(response=r)))
+
+        done = []
+        client = ParamClient(FakeNode(), 20)
+        client.fetch_all(done.append)
+        while pending and len(asked) <= 8200:
+            pending.pop(0)()
+        self.assertEqual([len(p) for p in done], [8192])
+        self.assertEqual(asked[-1], 8191)
+        for bad in (8192, -1):
+            with self.assertRaises(ValueError, msg=bad):
+                client.get(bad, done.append)
 
 if __name__ == '__main__':
     unittest.main()

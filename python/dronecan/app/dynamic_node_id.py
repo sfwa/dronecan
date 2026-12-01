@@ -227,6 +227,12 @@ class CentralizedServer(object):
 
     def _allocate(self, e):
         """Answer a complete unique ID (self._query) with a node ID."""
+        if not any(bytearray(self._query)):
+            # An all-zero unique ID names no device: granting it would record no binding (the table
+            # stores it as NULL), so every restart of an unprogrammed node would take another ID.
+            logger.warning('[CentralizedServer] Request with an all-zero unique ID ignored')
+            self._query = bytes()
+            return
         node_requested_id = e.message.node_id
         node_allocated_id = self._allocation_table.get_node_id(self._query)
 
