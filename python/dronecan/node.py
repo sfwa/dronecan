@@ -44,7 +44,13 @@ class Scheduler(object):
     def __init__(self, clock=None):
         self._clock = clock or time.monotonic
         self._scheduler = sched.scheduler(self._clock)
-        self._run_scheduler = lambda: self._scheduler.run(blocking=False) + self._scheduler.timefunc()
+
+        def run_scheduler():
+            # The next deadline, or None when no event is left (sched returns None then).
+            delay = self._scheduler.run(blocking=False)
+            return None if delay is None else delay + self._scheduler.timefunc()
+
+        self._run_scheduler = run_scheduler
 
     def _make_sched_handle(self, get_event):
         class EventHandle(object):
@@ -534,11 +540,12 @@ class Node(Scheduler):
                 get_dronecan_data_type(payload).full_name, dest_node_id, transfer_id))
         self._next_transfer_ids[tid_key] = (transfer_id + 1) & 0x1F
 
-        self._transfer_hook_dispatcher.call_hooks(self._transfer_hook_dispatcher.TRANSFER_DIRECTION_OUTGOING, transfer)
-
-        # Sending the transfer
+        # Sending the transfer; outgoing hooks see it only once the driver has taken every frame
+        # (a refused one was never sent: sfwa-dronecan).
         for frame in transfer.to_frames():
             self._can_driver.send(frame.message_id, frame.bytes, extended=True, canfd=canfd)
+
+        self._transfer_hook_dispatcher.call_hooks(self._transfer_hook_dispatcher.TRANSFER_DIRECTION_OUTGOING, transfer)
 
         # Registering a callback that will be invoked if there was no response after 'timeout' seconds
         def on_timeout():
@@ -584,10 +591,10 @@ class Node(Scheduler):
             canfd=canfd
         )
 
-        self._transfer_hook_dispatcher.call_hooks(self._transfer_hook_dispatcher.TRANSFER_DIRECTION_OUTGOING, transfer)
-
         for frame in transfer.to_frames():
             self._can_driver.send(frame.message_id, frame.bytes, extended=True, canfd=canfd)
+
+        self._transfer_hook_dispatcher.call_hooks(self._transfer_hook_dispatcher.TRANSFER_DIRECTION_OUTGOING, transfer)
 
         logger.debug("Node.respond(dest_node_id={0:d}, transfer_id={0:d}, priority={0:d}): sent {1!r}"
                      .format(dest_node_id, transfer_id, priority, payload))
@@ -611,10 +618,10 @@ class Node(Scheduler):
             raise UAVCANException('Cannot broadcast %s%s: %s' % (
                 get_dronecan_data_type(payload).full_name, ' anonymously' if self.is_anonymous else '', ex))
 
-        self._transfer_hook_dispatcher.call_hooks(self._transfer_hook_dispatcher.TRANSFER_DIRECTION_OUTGOING, transfer)
-
         for frame in frames:
             self._can_driver.send(frame.message_id, frame.bytes, extended=True, canfd=canfd)
+
+        self._transfer_hook_dispatcher.call_hooks(self._transfer_hook_dispatcher.TRANSFER_DIRECTION_OUTGOING, transfer)
 
     def close(self):
         self._can_driver.close()

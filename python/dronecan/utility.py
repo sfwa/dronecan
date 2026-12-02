@@ -90,7 +90,7 @@ class DroneCANSerial(object):
                 time.sleep(0.01)
                 continue
             break
-        self.last_send = time.time()
+        self.last_send = time.monotonic()
         return n
 
     def write(self, b):
@@ -110,7 +110,7 @@ class DroneCANSerial(object):
         while True:
             # ensure we have recent packets
             self.spin()
-            if time.time() - self.last_send > 0.5:
+            if time.monotonic() - self.last_send > 0.5:     # monotonic: a wall clock step changes nothing
                 # keep connection alive
                 self.send_bytes(bytearray())
             remaining = deadline - time.monotonic()

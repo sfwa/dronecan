@@ -185,10 +185,12 @@ class NodeMonitor(object):
             should_retry_now = entry.monotonic_timestamp - entry._info_requested_at > self.MIN_RETRY_INTERVAL
             if should_retry_now:
                 entry._info_requested_at = entry.monotonic_timestamp
-                # noinspection PyProtectedMember
-                entry._register_retry()
                 e.node.request(uavcan.protocol.GetNodeInfo.Request(), node_id,  # @UndefinedVariable
                                priority=self.TRANSFER_PRIORITY, callback=self._on_info_response)
+                # A retry counts once the request is queued: a refused one (a full transmit queue)
+                # must not use up the node's discovery (sfwa-dronecan).
+                # noinspection PyProtectedMember
+                entry._register_retry()
 
     def _on_info_response(self, e):
         if not e:

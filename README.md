@@ -339,6 +339,13 @@ What changes against pydronecan:
   was holding; only a failure of the first connection ends its I/O process. The firmware updater
   removes its hook, handler and timer when its first request raises. The serial tunnel
   (`DroneCANSerial`) takes only `Targetted` packets of its own protocol (2).
+- Outgoing transfer hooks run once the driver has taken every frame of the transfer, so a send
+  the driver refuses (a full queue, a closed driver) is never reported. A Scheduler whose last
+  event has run reports no deadline instead of raising. MAVCAN refuses sends once its link turns
+  out to be a MAVLink log (playback only), and `set_bus()`/`set_filter_list()` change its state
+  only after the command is queued (a full queue raises TxQueueFullError). The node monitor
+  counts a GetNodeInfo retry only once the request is queued. The serial tunnel's keepalive runs
+  on the monotonic clock, so a wall clock step back does not suspend it.
 
 Checks:
 

@@ -30,6 +30,13 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Thirty-fifth review:
+- a Scheduler with no events left has no deadline (instead of a TypeError); MAVCAN refuses sends
+  once its link is a read-only MAVLink log, and changes its bus or filter list only after the
+  command is queued; the node monitor counts a GetNodeInfo retry only once the request is queued;
+  the serial tunnel's keepalive runs on the monotonic clock; outgoing transfer hooks run only
+  after the driver has taken every frame.
+
 Thirty-fourth review:
 - SLCAN terminates its I/O process and stops its logging thread when adapter initialisation
   fails or times out; the firmware updater removes its hook, handler and timer when its first
@@ -2325,6 +2332,7 @@ for name, cls in (('mcast', 'mcast'), ('mavcan', 'MAVCAN')):
     d = getattr(mod, cls).__new__(getattr(mod, cls))
     AbstractDriver.__init__(d)
     d.proc = None                                       # no I/O process to stop
+    d._readonly = types.SimpleNamespace(value=0)        # MAVCAN: a live link, not a log
     hooked = []
     d.add_io_hook(lambda direction, f: hooked.append(f))
     d.tx_queue = queue.Queue(maxsize=1)
@@ -5594,6 +5602,7 @@ class ThirtiethReview(unittest.TestCase):
             d = cls.__new__(cls)
             AbstractDriver.__init__(d)
             d.proc, d.tx_queue = alive, queue.Queue()
+            d._readonly = types.SimpleNamespace(value=0)        # MAVCAN: a live link, not a log
             hooked = []
             d.add_io_hook(lambda direction, frame: hooked.append(bytes(frame.data)))
             with self.assertRaises(DriverError, msg=name):
@@ -6015,6 +6024,152 @@ class ThirtyFourthReview(unittest.TestCase):
             self.assertEqual(bytes(port.buf), b'serial')
         finally:
             port.close()
+
+
+def _fake_pymavlink():
+    import importlib
+    import types
+    from unittest import mock
+    mavutil = types.ModuleType('pymavlink.mavutil')
+    fake = types.ModuleType('pymavlink')
+    fake.mavutil = mavutil
+    with mock.patch.dict(sys.modules, {'pymavlink': fake, 'pymavlink.mavutil': mavutil}):
+        sys.modules.pop('dronecan.driver.mavcan', None)
+        mavcan = importlib.import_module('dronecan.driver.mavcan')
+    sys.modules.pop('dronecan.driver.mavcan', None)
+    return mavcan, mavutil
+
+
+class ThirtyFifthReview(unittest.TestCase):
+    def test_scheduler_with_no_events_has_no_deadline(self):
+        from dronecan.node import Scheduler
+        now = [0.0]
+        s = Scheduler(clock=lambda: now[0])
+        self.assertIsNone(s._poll_scheduler_and_get_next_deadline())         # nothing registered
+        calls = []
+        s.defer(0.5, lambda: calls.append(now[0]))
+        self.assertEqual(s._poll_scheduler_and_get_next_deadline(), 0.5)
+        now[0] = 1.0
+        self.assertIsNone(s._poll_scheduler_and_get_next_deadline())         # the last event ran
+        self.assertEqual(calls, [1.0])
+
+    def test_mavcan_refuses_sends_to_a_read_only_log(self):
+        import queue
+        import types
+        from unittest import mock
+        from dronecan.driver.common import AbstractDriver, CANFrame, DriverError
+        mavcan, mavutil = _fake_pymavlink()
+
+        class Log:                                      # what mavlink_connection opens for a .tlog
+            fd = None
+            def close(self): pass
+
+        mavutil.mavlogfile = Log
+        mavutil.mavlink_connection = lambda url, **kw: Log()
+        mavutil.mavlink = types.SimpleNamespace(MAV_COMP_ID_MAVCAN=1, MAV_CMD_CAN_FORWARD=32000)
+        flag = types.SimpleNamespace(value=0)
+        exit_queue = queue.Queue()
+        exit_queue.put('QUIT')
+        with mock.patch.object(mavcan.signal, 'signal'):
+            mavcan.io_process('flight.tlog', 0, 0, 115200, queue.Queue(), queue.Queue(), exit_queue,
+                              os.getpid(), flag)
+        self.assertEqual(flag.value, 1)
+        d = mavcan.MAVCAN.__new__(mavcan.MAVCAN)
+        AbstractDriver.__init__(d)
+        d.proc, d.tx_queue, d.url = types.SimpleNamespace(is_alive=lambda: True), queue.Queue(), 'flight.tlog'
+        d._readonly = flag
+        hooked = []
+        d.add_io_hook(lambda direction, frame: hooked.append(frame))
+        with self.assertRaises(DriverError):
+            d.send_frame(CANFrame(0x1001, bytearray(b'\xc0'), True))
+        self.assertEqual((d.tx_queue.qsize(), hooked), (0, []))
+        d.proc = None
+
+    def test_mavcan_settings_change_only_once_queued(self):
+        import queue
+        import types
+        from dronecan.driver.common import AbstractDriver, TxQueueFullError
+        mavcan, _ = _fake_pymavlink()
+        d = mavcan.MAVCAN.__new__(mavcan.MAVCAN)
+        AbstractDriver.__init__(d)
+        d.proc, d.bus, d.filter_list = None, 0, None
+        d.tx_queue = queue.Queue(maxsize=1)
+        d.tx_queue.put('frame')                         # full
+        with self.assertRaises(TxQueueFullError):
+            d.set_bus(3)
+        with self.assertRaises(TxQueueFullError):
+            d.set_filter_list([341])
+        self.assertEqual((d.get_bus(), d.filter_list), (1, None))
+        d.tx_queue.get_nowait()
+        d.set_bus(3)
+        self.assertEqual((d.get_bus(), d.tx_queue.get_nowait().data), (3, 2))
+
+    def test_node_monitor_counts_only_queued_info_requests(self):
+        import types
+        import dronecan
+        from dronecan.app.node_monitor import NodeMonitor
+        from dronecan.driver.common import TxQueueFullError
+        ns = types.SimpleNamespace
+
+        def refuse(*a, **kw):
+            raise TxQueueFullError()
+
+        node = ns(add_handler=lambda *a, **kw: ns(remove=lambda: None),
+                  periodic=lambda *a: ns(remove=lambda: None), _clock=lambda: 0.0,
+                  is_anonymous=False, request=refuse)
+        mon = NodeMonitor(node)
+        for t in range(1, 2 * NodeMonitor.MAX_RETRIES + 2):          # every request refused
+            status = dronecan.uavcan.protocol.NodeStatus(uptime_sec=t)
+            with self.assertRaises(TxQueueFullError):
+                mon._on_node_status(ns(transfer=ns(ts_monotonic=float(t), source_node_id=42),
+                                       message=status, node=node))
+        self.assertFalse(mon.get(42).discovered)
+
+    def test_serial_tunnel_keepalive_ignores_wall_clock_steps(self):
+        import types
+        from unittest import mock
+        from dronecan import utility
+        ns = types.SimpleNamespace
+        clock = {'mono': 100.0, 'wall': 1e9}
+        fake_time = ns(monotonic=lambda: clock['mono'], time=lambda: clock['wall'],
+                       sleep=lambda s: clock.__setitem__('mono', clock['mono'] + s))
+        sent = []
+        node = ns(add_handler=lambda *a: ns(remove=lambda: None), node_id=100, spin=lambda t: 0,
+                  broadcast=lambda m: sent.append(bytes(m.buffer)))
+        with mock.patch.object(utility, 'time', fake_time):
+            port = utility.DroneCANSerial(None, 10, 0, node=node, timeout=0.1)
+            port.write(b'x')
+            clock['wall'] -= 3600                       # NTP steps the clock back an hour
+            clock['mono'] += 1.0
+            port.read(1)                                # idle for a second: keep the port alive
+            port.close()
+        self.assertEqual(sent, [b'x', b''])
+
+    def test_outgoing_hooks_follow_an_accepted_send(self):
+        import dronecan
+        from dronecan.node import Node
+        from dronecan.driver.common import TxQueueFullError
+        from sfwa_dronecan.vbus import VirtualBus, VirtualClock
+        clock = VirtualClock()
+        node = Node(VirtualBus(clock).attach(), node_id=10, clock=clock)
+        seen = []
+        node.add_transfer_hook(lambda t: seen.append(t.direction))
+        send = node._can_driver.send
+
+        def full(*a, **kw):
+            raise TxQueueFullError()
+
+        node._can_driver.send = full
+        with self.assertRaises(TxQueueFullError):
+            node.broadcast(dronecan.uavcan.protocol.debug.KeyValue(key='k', value=1.0))
+        with self.assertRaises(TxQueueFullError):
+            node.request(dronecan.uavcan.protocol.GetNodeInfo.Request(), 20, lambda e: None)
+        with self.assertRaises(TxQueueFullError):
+            node.respond(dronecan.uavcan.protocol.GetNodeInfo.Response(), 20, 3, 16)
+        self.assertEqual(seen, [])
+        node._can_driver.send = send
+        node.broadcast(dronecan.uavcan.protocol.debug.KeyValue(key='k', value=1.0))
+        self.assertEqual(seen, ['tx'])
 
 
 if __name__ == '__main__':

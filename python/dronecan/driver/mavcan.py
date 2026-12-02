@@ -70,7 +70,7 @@ def tx_wait_fd(tx_queue):
     except Exception:
         return None
 
-def io_process(url, bus, target_system, baudrate, tx_queue, rx_queue, exit_queue, parent_pid):
+def io_process(url, bus, target_system, baudrate, tx_queue, rx_queue, exit_queue, parent_pid, readonly_flag=None):
     # leave Ctrl-C (SIGINT) handling to the parent process; this daemon
     # child is torn down when the parent exits
     signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -85,6 +85,7 @@ def io_process(url, bus, target_system, baudrate, tx_queue, rx_queue, exit_queue
     last_loss_print_t = time.time()
     exit_proc = False
     readonly = False
+    dropped_readonly = False
     overflow = RxOverflow('mavcan')
 
     def close_quietly(c):
@@ -114,6 +115,8 @@ def io_process(url, bus, target_system, baudrate, tx_queue, rx_queue, exit_queue
                 raise
         conn = new
         readonly = isinstance(conn, mavutil.mavlogfile)
+        if readonly_flag is not None:
+            readonly_flag.value = 1 if readonly else 0   # the parent refuses sends from now on
 
     def reconnect():
         nonlocal exit_proc
@@ -216,6 +219,9 @@ def io_process(url, bus, target_system, baudrate, tx_queue, rx_queue, exit_queue
                 return
             frame = tx_queue.get()
             if readonly:
+                if not dropped_readonly:
+                    logger.warning('mavcan: %s is a read-only log; queued frames are dropped', url)
+                    dropped_readonly = True
                 continue
             if isinstance(frame, ControlMessage):
                 handle_control_message(frame)
@@ -312,10 +318,13 @@ class MAVCAN(AbstractDriver):
         self.rx_queue = multiprocessing.Queue(maxsize=RX_QUEUE_SIZE)
         self.tx_queue = multiprocessing.Queue(maxsize=TX_QUEUE_SIZE)
         self.exit_queue = multiprocessing.Queue(maxsize=1)
+        self.url = url
+        self._readonly = multiprocessing.Value('b', 0)   # set by the I/O process: a log file opened
 
         self.proc = multiprocessing.Process(target=io_process, name='mavcan_io_process',
                                             args=(url, self.bus, self.target_system, baudrate,
-                                            self.tx_queue, self.rx_queue, self.exit_queue, os.getpid()))
+                                            self.tx_queue, self.rx_queue, self.exit_queue, os.getpid(),
+                                            self._readonly))
         self.proc.daemon = True
         self.proc.start()
 
@@ -356,6 +365,9 @@ class MAVCAN(AbstractDriver):
         if self.proc is not None and not self.proc.is_alive():
             # The I/O process has exited: a frame queued now would never go out, yet be reported sent.
             raise DriverError('mavcan: the I/O process has exited (exit code %s)' % self.proc.exitcode)
+        if self._readonly.value:
+            # A MAVLink log plays back; nothing sent to it goes anywhere (sfwa-dronecan).
+            raise DriverError('mavcan: %s is a read-only log' % self.url)
         wire = frame_for_wire(frame, 'mavcan')
         try:
             self.tx_queue.put_nowait(wire)
@@ -373,10 +385,18 @@ class MAVCAN(AbstractDriver):
         conn.close()
         return m is not None
 
+    def _control(self, message):
+        # The command is queued before the parent's state changes: a full queue leaves both as
+        # they were, and is retryable as a full queue is for frames (sfwa-dronecan).
+        try:
+            self.tx_queue.put_nowait(message)
+        except queue.Full:
+            raise TxQueueFullError()
+
     def set_filter_list(self, ids):
         '''set list of message IDs to accept, sent to the remote capture node with mavcan'''
+        self._control(ControlMessage('FilterList', ids))
         self.filter_list = ids
-        self.tx_queue.put_nowait(ControlMessage('FilterList', self.filter_list))
 
     def get_filter_list(self, ids):
         '''set list of message IDs to accept, sent to the remote capture node with mavcan'''
@@ -386,8 +406,8 @@ class MAVCAN(AbstractDriver):
         '''set the remote bus number to attach to'''
         if busnum <= 0:
             raise DriverError('invalid bus %s' % busnum)
+        self._control(ControlMessage('BusNum', busnum - 1))
         self.bus = busnum - 1
-        self.tx_queue.put_nowait(ControlMessage('BusNum', self.bus))
 
     def get_bus(self):
         '''get the remote bus number we are attached to'''
@@ -409,4 +429,4 @@ class MAVCAN(AbstractDriver):
     def set_signing_passphrase(self, passphrase):
         '''set MAVLink2 signing passphrase'''
         signing_key = self.passphrase_to_key(passphrase)
-        self.tx_queue.put_nowait(ControlMessage('SigningKey', signing_key))
+        self._control(ControlMessage('SigningKey', signing_key))
