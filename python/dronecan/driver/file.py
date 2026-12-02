@@ -188,7 +188,9 @@ class file(AbstractDriver):
 
     def send_frame(self, frame, timeout=None):
         if self.readonly:
-            return
+            # A log being played back: nothing sent here goes anywhere, so it is refused rather
+            # than reported sent (sfwa-dronecan).
+            raise DriverError('file: %s is open for playback only' % self.filename)
         hooked, frame = frame, frame_for_wire(frame, 'file')   # a record its own reader accepts
         if self.first_receive is False:
             self.first_receive = True

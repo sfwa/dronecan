@@ -308,6 +308,8 @@ class MAVCAN(AbstractDriver):
     Driver for MAVLink CAN bus adapters, using CAN_FRAME MAVLink packets
     """
 
+    CLOSE_TIMEOUT = 3.0     # s close() waits for the I/O process (its reconnect sleeps 1 s)
+
     def __init__(self, url, **kwargs):
         super(MAVCAN, self).__init__()
         self.bus = kwargs.get('bus_number', 1) - 1
@@ -333,10 +335,26 @@ class MAVCAN(AbstractDriver):
         if pass_phrase:
             self.set_signing_passphrase(pass_phrase)
 
+    @property
+    def readonly(self):
+        return bool(self._readonly.value)
+
     def close(self):
         if self.proc is not None and self.proc.is_alive():
-            self.exit_queue.put_nowait("QUIT")
-            self.proc.join()
+            try:
+                self.exit_queue.put_nowait("QUIT")
+            except queue.Full:
+                pass                           # asked already
+            # A worker stuck in pymavlink (a send or a connection that blocks) never reads QUIT:
+            # it is terminated rather than waited for (sfwa-dronecan).
+            self.proc.join(self.CLOSE_TIMEOUT)
+            if self.proc.is_alive():
+                logger.warning('mavcan: the I/O process did not stop; terminating it')
+                self.proc.terminate()
+                self.proc.join(self.CLOSE_TIMEOUT)
+                cancel = getattr(self.tx_queue, 'cancel_join_thread', None)
+                if cancel is not None:
+                    cancel()                       # its frames have no reader now
 
     def __del__(self):
         self.close()
@@ -365,7 +383,7 @@ class MAVCAN(AbstractDriver):
         if self.proc is not None and not self.proc.is_alive():
             # The I/O process has exited: a frame queued now would never go out, yet be reported sent.
             raise DriverError('mavcan: the I/O process has exited (exit code %s)' % self.proc.exitcode)
-        if self._readonly.value:
+        if self.readonly:
             # A MAVLink log plays back; nothing sent to it goes anywhere (sfwa-dronecan).
             raise DriverError('mavcan: %s is a read-only log' % self.url)
         wire = frame_for_wire(frame, 'mavcan')

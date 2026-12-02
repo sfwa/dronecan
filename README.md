@@ -346,6 +346,13 @@ What changes against pydronecan:
   only after the command is queued (a full queue raises TxQueueFullError). The node monitor
   counts a GetNodeInfo retry only once the request is queued. The serial tunnel's keepalive runs
   on the monotonic clock, so a wall clock step back does not suspend it.
+- A log file opened for playback (`filein:`) raises DriverError on a send instead of reporting it
+  sent, and a node on a playback driver sends no NodeStatus. Multicast and MAVCAN `close()` wait
+  at most `CLOSE_TIMEOUT` for the I/O process, then terminate it (a worker stuck in a socket or
+  pymavlink call). A transfer the driver refuses before taking its first frame leaves the
+  transfer ID counter where it was (32 refusals wrapped it round onto the last ID sent, which a
+  receiver drops as a repeat); one cut short after its first frame has used its ID. A request is
+  registered before the outgoing hooks run, so a hook that spins the node gets the response.
 
 Checks:
 

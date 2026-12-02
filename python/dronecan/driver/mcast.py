@@ -277,10 +277,23 @@ class mcast(AbstractDriver):
         self.proc.daemon = True
         self.proc.start()
 
+    CLOSE_TIMEOUT = 2.0     # s close() waits for the I/O process
+
     def close(self):
         if self.proc is not None and self.proc.is_alive():
-            self.exit_queue.put_nowait("QUIT")
-            self.proc.join()
+            try:
+                self.exit_queue.put_nowait("QUIT")
+            except queue.Full:
+                pass                           # asked already
+            # Bounded, as for MAVCAN: a worker stuck in a socket call is terminated (sfwa-dronecan).
+            self.proc.join(self.CLOSE_TIMEOUT)
+            if self.proc.is_alive():
+                logger.warning('mcast: the I/O process did not stop; terminating it')
+                self.proc.terminate()
+                self.proc.join(self.CLOSE_TIMEOUT)
+                cancel = getattr(self.tx_queue, 'cancel_join_thread', None)
+                if cancel is not None:
+                    cancel()                       # its frames have no reader now
 
     def __del__(self):
         self.close()

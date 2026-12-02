@@ -30,6 +30,12 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Thirty-sixth review:
+- a log file open for playback refuses sends, and a node on it sends no NodeStatus; multicast and
+  MAVCAN close() terminate an I/O process that does not stop in time; a refused transfer leaves
+  the transfer ID counter as it was (a partly sent one has used its ID); a request is registered
+  before the outgoing hooks run, so a hook that spins the node sees the response.
+
 Thirty-fifth review:
 - a Scheduler with no events left has no deadline (instead of a TypeError); MAVCAN refuses sends
   once its link is a read-only MAVLink log, and changes its bus or filter list only after the
@@ -6170,6 +6176,152 @@ class ThirtyFifthReview(unittest.TestCase):
         node._can_driver.send = send
         node.broadcast(dronecan.uavcan.protocol.debug.KeyValue(key='k', value=1.0))
         self.assertEqual(seen, ['tx'])
+
+
+class ThirtySixthReview(unittest.TestCase):
+    def test_read_only_file_log_refuses_sends(self):
+        import shutil
+        import dronecan
+        from dronecan.driver import make_driver
+        from dronecan.driver.common import CANFrame, DriverError
+        from dronecan.node import Node
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        path = os.path.join(tmp, 'bus.log')
+        out = make_driver('fileout:' + path)
+        out.send_frame(CANFrame(0x1001, bytearray(b'\x01\xc0'), True))
+        out.close()
+        log = make_driver('filein:' + path, speedup=-1)
+        self.assertTrue(log.readonly)
+        with self.assertRaises(DriverError):
+            log.send_frame(CANFrame(0x1001, bytearray(b'\xc0'), True))
+        now = [0.0]
+        node = Node(log, node_id=10, clock=lambda: now[0])
+        seen = []
+        node.add_transfer_hook(lambda t: seen.append(t.direction))
+        for _ in range(12):                             # three NodeStatus intervals of playback
+            now[0] += 0.25
+            node.spin(0)
+        with self.assertRaises(DriverError):
+            node.broadcast(dronecan.uavcan.protocol.debug.KeyValue(key='k', value=1.0))
+        with self.assertRaises(DriverError):
+            node.request(dronecan.uavcan.protocol.GetNodeInfo.Request(), 20, lambda e: None)
+        self.assertEqual((node._outstanding_requests, [d for d in seen if d == 'tx']), ({}, []))
+        node.close()
+
+    def _stuck_worker_close(self, driver):
+        import queue
+        import types
+        calls = []
+
+        class Proc:
+            alive = True
+            def is_alive(self): return self.alive
+            def join(self, timeout=None): calls.append(('join', timeout))
+            def terminate(self):
+                calls.append(('terminate',))
+                self.alive = False
+
+        driver.proc = Proc()
+        driver.exit_queue = queue.Queue()
+        driver.tx_queue = types.SimpleNamespace(cancel_join_thread=lambda: calls.append(('cancel',)))
+        driver.CLOSE_TIMEOUT = 0.01
+        with self.assertLogs(level='WARNING'):
+            driver.close()
+        driver.proc = None
+        self.assertNotIn(('join', None), calls)          # never waits without a bound
+        self.assertIn(('terminate',), calls)
+        self.assertIn(('cancel',), calls)
+
+    def test_mcast_close_is_bounded(self):
+        from dronecan.driver.common import AbstractDriver
+        from dronecan.driver.mcast import mcast
+        d = mcast.__new__(mcast)
+        AbstractDriver.__init__(d)
+        self._stuck_worker_close(d)
+
+    def test_mavcan_close_is_bounded(self):
+        from dronecan.driver.common import AbstractDriver
+        mavcan, _ = _fake_pymavlink()
+        d = mavcan.MAVCAN.__new__(mavcan.MAVCAN)
+        AbstractDriver.__init__(d)
+        self._stuck_worker_close(d)
+
+    def test_refused_sends_keep_their_transfer_id(self):
+        import dronecan
+        from dronecan.node import Node
+        from dronecan.driver.common import TxQueueFullError
+        from sfwa_dronecan.vbus import VirtualBus, VirtualClock
+        clock = VirtualClock()
+        node = Node(VirtualBus(clock).attach(), node_id=10, clock=clock)
+        sent = []
+        refuse = [0]
+
+        def send(can_id, data, extended=False, canfd=False):
+            if refuse[0]:
+                refuse[0] -= 1
+                raise TxQueueFullError()
+            sent.append(bytes(data))
+
+        node._can_driver.send = send
+        request = dronecan.uavcan.protocol.GetNodeInfo.Request
+        message = dronecan.uavcan.protocol.debug.KeyValue
+        for _ in range(40):                             # more than the 32 transfer IDs
+            refuse[0] = 1
+            with self.assertRaises(TxQueueFullError):
+                node.request(request(), 20, lambda e: None)
+            refuse[0] = 1
+            with self.assertRaises(TxQueueFullError):
+                node.broadcast(message(key='k', value=1.0))
+        self.assertEqual(node._outstanding_requests, {})
+        node.request(request(), 20, lambda e: None)
+        node.broadcast(message(key='k', value=1.0))
+        self.assertEqual([d[-1] & 0x1F for d in sent], [0, 0])   # the first IDs, not 40 % 32
+        # A transfer cut short after its first frame has used its ID.
+        sent[:] = []
+        log = dronecan.uavcan.protocol.debug.LogMessage(source='s', text='x' * 60)
+        calls = [0]
+
+        def second_frame_refused(can_id, data, extended=False, canfd=False):
+            calls[0] += 1
+            if calls[0] == 2:
+                raise TxQueueFullError()
+            sent.append(bytes(data))
+
+        node._can_driver.send = second_frame_refused
+        with self.assertRaises(TxQueueFullError):
+            node.broadcast(log)
+        node._can_driver.send = send
+        node.broadcast(log)
+        self.assertEqual(sent[0][-1] & 0x1F, 0)
+        self.assertEqual(set(d[-1] & 0x1F for d in sent[1:]), {1})
+
+    def test_hook_that_spins_sees_the_response(self):
+        import dronecan
+        from dronecan.node import Node
+        from sfwa_dronecan.vbus import VirtualBus, VirtualClock
+        clock = VirtualClock()
+        bus = VirtualBus(clock)
+        client = Node(bus.attach(), node_id=10, clock=clock)
+        server = Node(bus.attach(), node_id=20, clock=clock)
+        busy = []
+
+        def hook(t):
+            if t.direction == 'tx' and t.service_not_message and t.request_not_response and not busy:
+                busy.append(1)
+                server.spin(0)                          # the server answers at once
+                client.spin(0)                          # and the client takes the answer here
+                busy.pop()
+
+        client.add_transfer_hook(hook)
+        got = []
+        client.request(dronecan.uavcan.protocol.GetNodeInfo.Request(), 20, got.append, timeout=0.5)
+        bus.run(1.0, nodes=[client, server])
+        self.assertEqual(len(got), 1)
+        self.assertIsNotNone(got[0])                    # the response, not a timeout
+        self.assertEqual(got[0].transfer.source_node_id, 20)
+        client.close()
+        server.close()
 
 
 if __name__ == '__main__':

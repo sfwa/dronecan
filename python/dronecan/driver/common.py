@@ -144,6 +144,7 @@ def frame_for_wire(frame, driver):
 class AbstractDriver(object):
     FRAME_DIRECTION_INCOMING = 'rx'
     FRAME_DIRECTION_OUTGOING = 'tx'
+    readonly = False        # a log played back: sends raise DriverError, and Node sends no NodeStatus
 
     class HookRemover:
         def __init__(self, remover):

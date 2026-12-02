@@ -405,10 +405,14 @@ class Node(Scheduler):
             self._last_tick = now
             self._transport.tick(now)
 
-    def _next_transfer_id(self, key):
-        transfer_id = self._next_transfer_ids[key]
-        self._next_transfer_ids[key] = (transfer_id + 1) & 0x1F
-        return transfer_id
+    def _send_frames(self, frames, tid_key, transfer_id, canfd):
+        # The transfer ID counter moves on once the driver has taken the first frame: a refused
+        # transfer leaves it (32 refusals would otherwise wrap it round onto the last ID sent,
+        # which a receiver drops as a repeat), and a partly sent one has used its ID (sfwa-dronecan).
+        for i, frame in enumerate(frames):
+            self._can_driver.send(frame.message_id, frame.bytes, extended=True, canfd=canfd)
+            if i == 0:
+                self._next_transfer_ids[tid_key] = (transfer_id + 1) & 0x1F
 
     def _throw_if_anonymous(self):
         if not self._node_id:
@@ -431,6 +435,8 @@ class Node(Scheduler):
         self._fill_node_status(self.node_info.status)
         if self._node_id:
             # TODO: transmit self.node_info.status instead of creating a new object
+            if getattr(self._can_driver, 'readonly', False):
+                return          # a log being played back takes no sends (sfwa-dronecan)
             msg = dronecan.uavcan.protocol.NodeStatus()  # @UndefinedVariable
             self._fill_node_status(msg)
             self.broadcast(msg)
@@ -531,21 +537,15 @@ class Node(Scheduler):
                                       request_not_response=True,
                                       canfd=canfd)
 
-        # Calling hooks
         if any(t.data_type_id == transfer.data_type_id and t.dest_node_id == dest_node_id and
                t.transfer_id == transfer_id for t in self._outstanding_requests.values()):
             # 32 transfer IDs per (service, server): an older request still waits on this one, and
             # responses are matched without the priority.
             raise UAVCANException('Too many outstanding %s requests to node %d (transfer ID %d is still in use)' % (
                 get_dronecan_data_type(payload).full_name, dest_node_id, transfer_id))
-        self._next_transfer_ids[tid_key] = (transfer_id + 1) & 0x1F
 
-        # Sending the transfer; outgoing hooks see it only once the driver has taken every frame
-        # (a refused one was never sent: sfwa-dronecan).
-        for frame in transfer.to_frames():
-            self._can_driver.send(frame.message_id, frame.bytes, extended=True, canfd=canfd)
-
-        self._transfer_hook_dispatcher.call_hooks(self._transfer_hook_dispatcher.TRANSFER_DIRECTION_OUTGOING, transfer)
+        # Sending the transfer
+        self._send_frames(transfer.to_frames(), tid_key, transfer_id, canfd)
 
         # Registering a callback that will be invoked if there was no response after 'timeout' seconds
         def on_timeout():
@@ -570,6 +570,11 @@ class Node(Scheduler):
         # Registering the pending request using the wrapper above instead of the callback
         self._outstanding_requests[transfer.key] = transfer
         self._outstanding_request_callbacks[transfer.key] = timeout_cancelling_wrapper
+
+        # Outgoing hooks see the transfer once the driver has taken every frame (a refused one was
+        # never sent), and after the request is registered: a hook that spins the node may already
+        # handle the response (sfwa-dronecan).
+        self._transfer_hook_dispatcher.call_hooks(self._transfer_hook_dispatcher.TRANSFER_DIRECTION_OUTGOING, transfer)
 
         logger.debug("Node.request(dest_node_id={0:d}): sent {1!r}".format(dest_node_id, payload))
 
@@ -605,7 +610,8 @@ class Node(Scheduler):
         if canfd is None:
             canfd = self._send_canfd
 
-        transfer_id = self._next_transfer_id(get_dronecan_data_type(payload).default_dtid)
+        tid_key = get_dronecan_data_type(payload).default_dtid
+        transfer_id = self._next_transfer_ids[tid_key]
         transfer = transport.Transfer(payload=payload,
                                       source_node_id=self._node_id or 0,
                                       transfer_id=transfer_id,
@@ -618,8 +624,7 @@ class Node(Scheduler):
             raise UAVCANException('Cannot broadcast %s%s: %s' % (
                 get_dronecan_data_type(payload).full_name, ' anonymously' if self.is_anonymous else '', ex))
 
-        for frame in frames:
-            self._can_driver.send(frame.message_id, frame.bytes, extended=True, canfd=canfd)
+        self._send_frames(frames, tid_key, transfer_id, canfd)
 
         self._transfer_hook_dispatcher.call_hooks(self._transfer_hook_dispatcher.TRANSFER_DIRECTION_OUTGOING, transfer)
 
