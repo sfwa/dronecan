@@ -14,7 +14,8 @@ import select
 import signal
 import multiprocessing
 from logging import getLogger
-from .common import DriverError, CANFrame, AbstractDriver, RxOverflow, TxQueueFullError, frame_for_wire
+from .common import DriverError, CANFrame, AbstractDriver, RxOverflow, TxQueueFullError, frame_for_wire, \
+    report_io_open, await_io_open
 from pymavlink import mavutil
 
 try:
@@ -70,7 +71,8 @@ def tx_wait_fd(tx_queue):
     except Exception:
         return None
 
-def io_process(url, bus, target_system, baudrate, tx_queue, rx_queue, exit_queue, parent_pid, readonly_flag=None):
+def io_process(url, bus, target_system, baudrate, tx_queue, rx_queue, exit_queue, parent_pid, readonly_flag=None,
+               opened=None):
     # leave Ctrl-C (SIGINT) handling to the parent process; this daemon
     # child is torn down when the parent exits
     signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -193,7 +195,12 @@ def io_process(url, bus, target_system, baudrate, tx_queue, rx_queue, exit_queue
             signing_key = m.data
             conn.setup_signing(signing_key, sign_outgoing=True)
 
-    connect()
+    try:
+        connect()
+    except Exception as ex:
+        report_io_open(opened, ex)
+        raise
+    report_io_open(opened)          # the link is open and its kind (log or live) is known
     refresh_can_forward()
 
     tx_fd = tx_wait_fd(tx_queue)
@@ -290,6 +297,10 @@ def io_process(url, bus, target_system, baudrate, tx_queue, rx_queue, exit_queue
             continue
         if target_system == 0:
             target_system = m.get_srcSystem()
+        if m.get_srcSystem() != target_system or m.bus != bus:
+            # Another vehicle on the link (or in the log), or another of its CAN buses: not this
+            # driver's bus (sfwa-dronecan).
+            continue
         is_extended = (m.id & (1<<31)) != 0
         is_canfd = m.get_type() == 'CANFD_FRAME'
         if m.id & 0x60000000 or (not is_extended and (m.id & 0x1FFFFFFF) > 0x7FF):
@@ -308,6 +319,7 @@ class MAVCAN(AbstractDriver):
     Driver for MAVLink CAN bus adapters, using CAN_FRAME MAVLink packets
     """
 
+    OPEN_TIMEOUT = 10.0     # s the constructor waits for the I/O process to open the link
     CLOSE_TIMEOUT = 3.0     # s close() waits for the I/O process (its reconnect sleeps 1 s)
 
     def __init__(self, url, **kwargs):
@@ -322,13 +334,17 @@ class MAVCAN(AbstractDriver):
         self.exit_queue = multiprocessing.Queue(maxsize=1)
         self.url = url
         self._readonly = multiprocessing.Value('b', 0)   # set by the I/O process: a log file opened
+        opened = multiprocessing.Queue(maxsize=1)
 
         self.proc = multiprocessing.Process(target=io_process, name='mavcan_io_process',
                                             args=(url, self.bus, self.target_system, baudrate,
                                             self.tx_queue, self.rx_queue, self.exit_queue, os.getpid(),
-                                            self._readonly))
+                                            self._readonly, opened))
         self.proc.daemon = True
         self.proc.start()
+        # Returned only once the link is open, so a log refuses even the first send and a link
+        # that cannot be opened raises here (sfwa-dronecan).
+        await_io_open(self, 'mavcan', opened, self.OPEN_TIMEOUT)
 
         # allow signing pass phrase in environment
         pass_phrase = os.environ.get("DRONECAN_SIGNING_KEY",None)

@@ -30,6 +30,11 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Thirty-seventh review:
+- the multicast and MAVCAN constructors wait for the I/O process to open its link, so a link that
+  cannot open raises there and a MAVCAN log refuses the first send; MAVCAN takes only its
+  vehicle's frames on its bus; an SLCAN CLI command's enqueue is bounded by its timeout.
+
 Thirty-sixth review:
 - a log file open for playback refuses sends, and a node on it sends no NodeStatus; multicast and
   MAVCAN close() terminate an I/O process that does not stop in time; a refused transfer leaves
@@ -4002,6 +4007,7 @@ import os, queue, sys, threading, time, types
 EXT, RTR, ERR = 1 << 31, 1 << 30, 1 << 29
 class Msg:
     def __init__(self, i): self.id, self.data, self.len = i, [1, 2, 0xC0], 3
+    bus = 0
     def get_type(self): return 'CAN_FRAME'
     def get_srcSystem(self): return 1
 inbox = [Msg(0x1001550A | EXT | RTR), Msg(0x1001550A | EXT | ERR), Msg(0x1001550A), Msg(0x800),
@@ -4380,6 +4386,7 @@ class Msg:
     def __init__(self, kind, n, size):
         self.kind, self.id, self.len = kind, 0x1001550A | EXT, n
         self.data = [0xC0] * size
+    bus = 0
     def get_type(self): return self.kind
     def get_srcSystem(self): return 1
 inbox = [Msg('CAN_FRAME', 9, 8), Msg('CANFD_FRAME', 65, 64), Msg('CAN_FRAME', 8, 8), Msg('CANFD_FRAME', 64, 64)]
@@ -6322,6 +6329,182 @@ class ThirtySixthReview(unittest.TestCase):
         self.assertEqual(got[0].transfer.source_node_id, 20)
         client.close()
         server.close()
+
+
+class _ThreadProcess:
+    """multiprocessing.Process run as a thread, so a driver's I/O process can use stubbed modules."""
+
+    def __init__(self, target, name=None, args=()):
+        import threading
+        self.daemon, self.exitcode = True, None
+        self._thread = threading.Thread(target=self._run, args=(target, args), daemon=True)
+
+    def _run(self, target, args):
+        try:
+            target(*args)
+            self.exitcode = 0
+        except BaseException:
+            self.exitcode = 1
+
+    def start(self): self._thread.start()
+    def is_alive(self): return self._thread.is_alive()
+    def join(self, timeout=None): self._thread.join(timeout)
+    def terminate(self): pass
+
+
+class ThirtySeventhReview(unittest.TestCase):
+    def _no_signal(self, module):
+        import types
+        from unittest import mock
+        return mock.patch.object(module, 'signal', types.SimpleNamespace(
+            signal=lambda *a: None, SIGINT=None, SIG_IGN=None))
+
+    def test_mcast_constructor_reports_a_link_that_cannot_open(self):
+        import importlib
+        import multiprocessing
+        from unittest import mock
+        from dronecan.driver.common import CANFrame, DriverError
+        mcast = importlib.import_module('dronecan.driver.mcast')
+        with mock.patch.object(multiprocessing, 'Process', _ThreadProcess), self._no_signal(mcast):
+            with self.assertRaises(DriverError):
+                d = mcast.mcast('not-a-bus')                    # the worker cannot parse the bus
+                try:
+                    d.send_frame(CANFrame(0x1001, bytearray(b'\xc0'), True))   # was taken, then lost
+                finally:
+                    d.close()
+
+    def test_a_worker_that_never_reports_is_stopped(self):
+        import queue
+        import types
+        from dronecan.driver.common import await_io_open, DriverError
+        closed = []
+        d = types.SimpleNamespace(proc=types.SimpleNamespace(is_alive=lambda: True, exitcode=None),
+                                  url='x', close=lambda: closed.append(1))
+        with self.assertRaises(DriverError):
+            await_io_open(d, 'mcast', queue.Queue(), 0.1)
+        self.assertEqual(closed, [1])
+        ok = queue.Queue()
+        ok.put((True, None))
+        await_io_open(d, 'mcast', ok, 0.1)
+        self.assertEqual(closed, [1])
+
+    def _mavcan_on(self, opener, url='flight.tlog'):
+        import multiprocessing
+        import time
+        import types
+        from unittest import mock
+        mavcan, mavutil = _fake_pymavlink()
+
+        class Log:
+            fd = None
+            def recv_match(self, **kw):
+                time.sleep(0.001)
+            def packet_loss(self): return 0.0
+            def close(self): pass
+
+        mavutil.mavlogfile = Log
+        mavutil.mavlink_connection = lambda url, **kw: opener(Log)
+        mavutil.mavlink = types.SimpleNamespace(MAV_COMP_ID_MAVCAN=1, MAV_CMD_CAN_FORWARD=32000)
+        with mock.patch.object(multiprocessing, 'Process', _ThreadProcess), self._no_signal(mavcan):
+            return mavcan.MAVCAN(url)
+
+    def test_mavcan_log_refuses_the_first_send(self):
+        import time
+        from dronecan.driver.common import CANFrame, DriverError
+
+        def slow_open(Log):
+            time.sleep(0.2)                     # the worker is still opening the log
+            return Log()
+
+        d = self._mavcan_on(slow_open)
+        try:
+            self.assertTrue(d.readonly)
+            with self.assertRaises(DriverError):
+                d.send_frame(CANFrame(0x1001, bytearray(b'\xc0'), True))
+            self.assertTrue(d.tx_queue.empty())
+        finally:
+            d.close()
+
+        def missing(Log):
+            raise IOError('no such file')
+
+        with self.assertRaises(DriverError):
+            self._mavcan_on(missing).close()
+
+    def test_slcan_cli_command_enqueue_is_bounded(self):
+        import queue
+        import threading
+        import types
+        from dronecan.driver.common import TxQueueFullError
+        from dronecan.driver.slcan import SLCAN
+        d = SLCAN.__new__(SLCAN)
+        d._proc = types.SimpleNamespace(is_alive=lambda: True)
+        d._tx_queue = queue.Queue(maxsize=1)
+        d._tx_queue.put('frame')                        # a stalled worker: the queue stays full
+        d._cli_command_requests = []
+        d._stopping = True                              # nothing for __del__ to stop
+        raised = []
+
+        def run():
+            try:
+                d.execute_cli_command('stat', lambda r: None)      # default timeout (1 s)
+            except TxQueueFullError as ex:
+                raised.append(ex)
+
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        t.join(5)
+        self.assertFalse(t.is_alive())
+        self.assertEqual((len(raised), d._cli_command_requests), (1, []))
+
+    def test_mavcan_takes_only_its_vehicle_and_bus(self):
+        import os
+        import queue
+        import threading
+        import time
+        import types
+        mavcan, mavutil = _fake_pymavlink()
+        EXT = 1 << 31
+
+        class Msg:
+            def __init__(self, system, bus, can_id):
+                self.system, self.bus, self.id, self.data, self.len = system, bus, can_id | EXT, [0xC0], 1
+            def get_type(self): return 'CAN_FRAME'
+            def get_srcSystem(self): return self.system
+
+        inbox = [Msg(1, 0, 0x1001), Msg(2, 0, 0x1002), Msg(1, 1, 0x1003), Msg(1, 0, 0x1004)]
+
+        class Mav:
+            def can_frame_send(self, *a): pass
+            def command_long_send(self, *a): pass
+
+        class Conn:
+            fd = None
+            mav = Mav()
+            def recv_match(self, **kw):
+                time.sleep(0.001)
+                return inbox.pop(0) if inbox else None
+            def packet_loss(self): return 0.0
+            def close(self): pass
+
+        mavutil.mavlogfile = type('mavlogfile', (), {})
+        mavutil.mavlink_connection = lambda url, **kw: Conn()
+        mavutil.mavlink = types.SimpleNamespace(MAV_COMP_ID_MAVCAN=1, MAV_CMD_CAN_FORWARD=32000)
+        tx, rx, stop = queue.Queue(), queue.Queue(), queue.Queue()
+        with self._no_signal(mavcan):
+            w = threading.Thread(target=mavcan.io_process, args=('udp:x', 0, 0, 115200, tx, rx, stop, os.getpid()),
+                                 daemon=True)
+            w.start()
+            deadline = time.monotonic() + 10
+            while inbox and time.monotonic() < deadline:
+                time.sleep(0.01)
+            time.sleep(0.1)
+            stop.put('QUIT')
+            w.join(5)
+        got = []
+        while not rx.empty():
+            got.append(rx.get().id)
+        self.assertEqual(got, [0x1001, 0x1004])           # the first sender, on bus 1 (index 0)
 
 
 if __name__ == '__main__':

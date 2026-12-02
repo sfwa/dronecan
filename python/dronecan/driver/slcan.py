@@ -957,7 +957,9 @@ class SLCAN(AbstractDriver):
         self._check_alive()
         request = IPCCommandLineExecutionRequest(command, timeout)
         try:
-            self._tx_queue.put(request, timeout=timeout)
+            # Bounded by the request's own deadline, the 1 s default included: None here would
+            # block for as long as a stalled worker leaves the queue full (sfwa-dronecan).
+            self._tx_queue.put(request, timeout=max(request.monotonic_deadline - time.monotonic(), 0.0))
         except queue.Full:
             raise TxQueueFullError()
         # The command could be modified by the IPCCommandLineExecutionRequest

@@ -141,6 +141,43 @@ def frame_for_wire(frame, driver):
                     ts_monotonic=frame.ts_monotonic, ts_real=frame.ts_real, canfd=frame.canfd)
 
 
+def report_io_open(status, error=None):
+    """Called in a driver's I/O process once its first connection is made (error None) or has
+    failed (error: the reason): the parent's constructor waits for it (await_io_open)."""
+    if status is not None:
+        try:
+            status.put_nowait((error is None, None if error is None else str(error)))
+        except queue.Full:
+            pass                        # reported already
+
+
+def await_io_open(driver, name, status, timeout):
+    """Waits in the parent for an I/O process's report_io_open(), so that a driver is returned only
+    once its link is open (and, for MAVCAN, known to be a live link or a log): a frame sent before
+    then could be queued and reported sent, then lost when the first connection fails or turns out
+    to be a log (sfwa-dronecan). Raises DriverError, after stopping the process, when it fails,
+    exits without reporting, or does not report within `timeout` seconds."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            ok, reason = status.get(timeout=0.05)
+            break
+        except queue.Empty:
+            pass
+        if not driver.proc.is_alive():
+            try:
+                ok, reason = status.get(timeout=0.2)        # reported just before it exited
+            except queue.Empty:
+                ok, reason = False, 'the I/O process exited (exit code %s)' % driver.proc.exitcode
+            break
+        if time.monotonic() >= deadline:
+            ok, reason = False, 'not open after %g s' % timeout
+            break
+    if not ok:
+        driver.close()
+        raise DriverError('%s: cannot open %s: %s' % (name, driver.url, reason))
+
+
 class AbstractDriver(object):
     FRAME_DIRECTION_INCOMING = 'rx'
     FRAME_DIRECTION_OUTGOING = 'tx'

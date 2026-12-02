@@ -353,6 +353,13 @@ What changes against pydronecan:
   transfer ID counter where it was (32 refusals wrapped it round onto the last ID sent, which a
   receiver drops as a repeat); one cut short after its first frame has used its ID. A request is
   registered before the outgoing hooks run, so a hook that spins the node gets the response.
+- The multicast and MAVCAN constructors return once the I/O process has opened its link (at most
+  `OPEN_TIMEOUT`, 10 s): a link that cannot be opened (a bad bus number or interface, a missing
+  log) raises DriverError there instead of taking frames that are then lost, and a MAVCAN log
+  refuses even the first send. MAVCAN delivers only `CAN_FRAME`s from its vehicle (the
+  `mavlink_target_system`, or the first sender seen) on its bus, not every vehicle and bus on the
+  link. An SLCAN CLI command waits at most its own timeout (1 s by default) for room in the
+  transmit queue, then raises TxQueueFullError.
 
 Checks:
 

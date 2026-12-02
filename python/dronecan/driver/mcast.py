@@ -42,7 +42,8 @@ import errno
 import select
 import dronecan.dsdl.common as common
 from logging import getLogger
-from .common import DriverError, CANFrame, AbstractDriver, RxOverflow, TxQueueFullError, frame_for_wire
+from .common import DriverError, CANFrame, AbstractDriver, RxOverflow, TxQueueFullError, frame_for_wire, \
+    report_io_open, await_io_open
 
 try:
     import queue
@@ -82,7 +83,7 @@ def parent_process_alive(parent_pid):
     return True
 
 
-def io_process(url, tx_queue, rx_queue, exit_queue, parent_pid):
+def io_process(url, tx_queue, rx_queue, exit_queue, parent_pid, opened=None):
     # leave Ctrl-C (SIGINT) handling to the parent process; this daemon
     # child is torn down when the parent exits
     signal.signal(signal.SIGINT, signal.SIG_IGN)
@@ -165,12 +166,14 @@ def io_process(url, tx_queue, rx_queue, exit_queue, parent_pid):
                 port_out.close()
             return
         if need_connect:
-            time.sleep(0.1)
+            if connected_once:
+                time.sleep(0.1)     # paces reconnects; the first connection is made at once
             need_connect = False
             try:
                 connect()
             except Exception as ex:
                 if not connected_once:
+                    report_io_open(opened, ex)
                     raise           # the first connection: a bad URL or interface is reported
                 # A reconnect while the interface is down: keep trying, and keep the pending
                 # frame, rather than end the I/O process for good (sfwa-dronecan).
@@ -179,6 +182,8 @@ def io_process(url, tx_queue, rx_queue, exit_queue, parent_pid):
                 reconnect_failing = True
                 need_connect = True
                 continue
+            if not connected_once:
+                report_io_open(opened)          # the constructor returns now
             connected_once = True
             reconnect_failing = False
             continue
@@ -267,16 +272,22 @@ class mcast(AbstractDriver):
     def __init__(self, url, **kwargs):
         super(mcast, self).__init__()
 
+        self.url = url
         self.rx_queue = multiprocessing.Queue(maxsize=RX_QUEUE_SIZE)
         self.tx_queue = multiprocessing.Queue(maxsize=TX_QUEUE_SIZE)
         self.exit_queue = multiprocessing.Queue(maxsize=1)
+        opened = multiprocessing.Queue(maxsize=1)
 
         self.proc = multiprocessing.Process(target=io_process, name='mcast_io_process',
                                             args=(url, self.tx_queue, self.rx_queue,
-                                                  self.exit_queue, os.getpid()))
+                                                  self.exit_queue, os.getpid(), opened))
         self.proc.daemon = True
         self.proc.start()
+        # Returned only once the sockets are open: a bad URL or interface raises here, instead of
+        # taking frames that are lost when the worker exits (sfwa-dronecan).
+        await_io_open(self, 'mcast', opened, self.OPEN_TIMEOUT)
 
+    OPEN_TIMEOUT = 10.0     # s the constructor waits for the I/O process to open the sockets
     CLOSE_TIMEOUT = 2.0     # s close() waits for the I/O process
 
     def close(self):
