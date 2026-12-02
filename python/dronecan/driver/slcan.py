@@ -792,15 +792,33 @@ class SLCAN(AbstractDriver):
                 if sig == IPC_SIGNAL_INIT_OK:
                     break
                 if isinstance(sig, Exception):
-                    self._tx_queue.put(IPC_COMMAND_STOP, timeout=IO_PROCESS_INIT_TIMEOUT)
+                    self._stop_failed_init()
                     raise sig
             except queue.Empty:
                 pass
             if time.monotonic() > deadline:
-                self._tx_queue.put(IPC_COMMAND_STOP, timeout=IO_PROCESS_INIT_TIMEOUT)
+                self._stop_failed_init()
                 raise DriverError('IO process did not confirm initialization')
 
         self._check_alive()
+
+    def _stop_failed_init(self):
+        # The worker may still be in _init_adapter (RetrySerial retrying a port that went away),
+        # where IPC_COMMAND_STOP is never read: it is terminated, and the logging thread stopped,
+        # rather than left running behind the exception (sfwa-dronecan).
+        try:
+            self._tx_queue.put_nowait(IPC_COMMAND_STOP)
+        except queue.Full:
+            pass
+        self._proc.join(IO_PROCESS_STOP_TIMEOUT)
+        if self._proc.is_alive():
+            self._proc.terminate()
+            self._proc.join(IO_PROCESS_STOP_TIMEOUT)
+        cancel = getattr(self._tx_queue, 'cancel_join_thread', None)
+        if cancel is not None:
+            cancel()
+        self._stopping = True
+        self._logging_thread.join()
 
     # noinspection PyBroadException
     def _logging_proxy_loop(self):

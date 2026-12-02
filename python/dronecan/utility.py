@@ -7,6 +7,7 @@ import time
 
 class DroneCANSerial(object):
     '''emulation of a serial port over DroneCAN'''
+    PROTOCOL = 2            # uavcan.tunnel.Protocol GPS_GENERIC, as ArduPilot's serial tunnel uses
     def __init__(self, uri, target_node, target_serial_dev, lock_port=False, node=None, baudrate=230400, node_id=100, timeout=2.0):
         """Constructor.
 
@@ -64,6 +65,8 @@ class DroneCANSerial(object):
             return
         if self.target_serial_dev >= 0 and msg.message.serial_id != self.target_serial_dev:
             return          # another serial device on the same node (-1, automatic, takes any)
+        if msg.message.protocol.protocol != self.PROTOCOL:
+            return          # another tunnel client's protocol, not this serial stream (sfwa-dronecan)
         self.buf.extend(msg.message.buffer)
 
     def send_bytes(self, b):
@@ -72,7 +75,7 @@ class DroneCANSerial(object):
         if n > 120:
             n = 120
         message = dronecan.uavcan.tunnel.Targetted()
-        message.protocol.protocol = 2
+        message.protocol.protocol = self.PROTOCOL
         message.target_node = self.target_node
         message.serial_id = self.target_serial_dev
         message.options = message.OPTION_LOCK_PORT if self.lock_port else 0

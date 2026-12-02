@@ -30,6 +30,12 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Thirty-fourth review:
+- SLCAN terminates its I/O process and stops its logging thread when adapter initialisation
+  fails or times out; the firmware updater removes its hook, handler and timer when its first
+  request raises; the multicast worker keeps retrying a reconnect that fails (the first
+  connection's failure is still reported); the serial tunnel takes only its own protocol.
+
 Thirty-third review:
 - an SLCAN CLI command with a zero timeout expires at once; python-can and SocketCAN refuse sends
   once closed; make_node() closes the driver when the node cannot be built; the bootloader
@@ -3231,7 +3237,8 @@ int main(void) {
         node = ns(add_handler=lambda *a: ns(remove=lambda: None), node_id=100)
 
         def packet(serial_id, data):
-            return ns(transfer=ns(source_node_id=7), message=ns(target_node=100, serial_id=serial_id, buffer=data))
+            return ns(transfer=ns(source_node_id=7), message=ns(target_node=100, serial_id=serial_id, buffer=data,
+                                                                protocol=ns(protocol=2)))
 
         for dev, want in ((1, b'one'), (-1, b'onetwo')):
             s = DroneCANSerial(None, 7, dev, node=node)
@@ -5885,6 +5892,129 @@ int main(void) {
             generate(tmp, {'uavcan.protocol.GetNodeInfo': 'both'}, profile='bootloader', frame=frame)
             got[frame] = run_c(tmp, program.replace('FLAGS', '0')).split()
         self.assertEqual(got, {'classic': ['0', '1', '0'], 'fd': ['0', '1', '1']})
+
+
+class ThirtyFourthReview(unittest.TestCase):
+    def test_slcan_stops_its_worker_when_initialisation_fails(self):
+        import threading
+        from unittest import mock
+        from dronecan.driver import slcan
+        from dronecan.driver.common import DriverError
+        events = []
+
+        class Proc:                                     # a worker stuck in _init_adapter
+            def __init__(self, *a, **kw):
+                self.alive, self.exitcode, self.daemon = True, None, False
+            def start(self): events.append('start')
+            def is_alive(self): return self.alive
+            def join(self, timeout=None): pass
+            def terminate(self):
+                events.append('terminate')
+                self.alive, self.exitcode = False, -15
+
+        with mock.patch.object(slcan.multiprocessing, 'Process', Proc), \
+                mock.patch.object(slcan, 'IO_PROCESS_INIT_TIMEOUT', 0.2):
+            before = set(threading.enumerate())
+            with self.assertRaises(DriverError):
+                slcan.SLCAN('/dev/ttyACM9')
+        self.assertEqual(events, ['start', 'terminate'])
+        left = [t for t in threading.enumerate() if t not in before and t.name == 'slcan_log_proxy']
+        self.assertEqual(left, [])
+
+    def test_firmware_updater_unregisters_when_its_request_fails(self):
+        import dronecan
+        from dronecan.node import Node
+        from sfwa_dronecan.vbus import VirtualBus, VirtualClock
+        clock = VirtualClock()
+        node = Node(VirtualBus(clock).attach(), clock=clock)                 # anonymous: no requests
+        image = os.path.join(tempfile.mkdtemp(), 'fw.bin')
+        with open(image, 'wb') as f:
+            f.write(bytes(100))
+
+        def registrations():
+            return (len(node._transfer_hook_dispatcher._hooks), len(node._handler_dispatcher._handlers),
+                    len(node._scheduler.queue))
+
+        before = registrations()
+        with self.assertRaises(Exception):
+            dronecan.app.firmware_update.FirmwareUpdater(node, 42, image)
+        self.assertEqual(registrations(), before)
+
+    def test_mcast_keeps_retrying_a_failed_reconnect(self):
+        import errno
+        import queue
+        import socket as real
+        import threading
+        import types
+        import importlib
+        from unittest import mock
+        from dronecan.driver.common import CANFrame
+        mcast = importlib.import_module('dronecan.driver.mcast')
+        state = {'fail_sends': 1, 'fail_joins': 0, 'connects': 0}
+        sent = []
+        tx, rx, exit_queue = queue.Queue(), queue.Queue(), queue.Queue()
+
+        class Sock:
+            def __init__(self, *a):
+                state['connects'] += 1
+            def setsockopt(self, level, opt, value):
+                if opt == real.IP_ADD_MEMBERSHIP and state['fail_joins']:
+                    state['fail_joins'] -= 1
+                    raise OSError(errno.ENODEV, 'No such device')          # the interface is down
+            def bind(self, addr): pass
+            def setblocking(self, flag): pass
+            def connect(self, addr): pass
+            def getsockname(self): return ('10.0.0.1', 5555)
+            def fileno(self): return -1
+            def send(self, pkt):
+                if state['fail_sends']:
+                    state['fail_sends'] -= 1
+                    state['fail_joins'] = 2                                 # and stays down a while
+                    raise OSError(errno.ENETDOWN, 'Network is down')
+                sent.append(pkt)
+                exit_queue.put('QUIT')
+            def recvfrom(self, n): raise OSError(errno.EAGAIN, 'again')
+            def close(self): pass
+
+        fake = types.SimpleNamespace(**{k: getattr(real, k) for k in dir(real) if k.isupper()})
+        fake.socket, fake.error, fake.inet_aton = Sock, OSError, real.inet_aton
+        tx.put(CANFrame(0x1001, bytearray(b'\xc0'), True))
+        failures = []
+
+        def run():
+            try:
+                mcast.io_process('mcast:0', tx, rx, exit_queue, os.getpid())
+            except Exception as ex:
+                failures.append(ex)
+
+        with mock.patch.object(mcast, 'socket', fake), mock.patch.object(mcast.signal, 'signal'), \
+                mock.patch.object(mcast, 'select', types.SimpleNamespace(select=lambda *a: ([], [], []))), \
+                self.assertLogs('dronecan.driver.mcast', 'WARNING'):
+            t = threading.Thread(target=run, daemon=True)
+            t.start()
+            t.join(10)
+        self.assertFalse(t.is_alive())
+        self.assertEqual((failures, len(sent)), ([], 1))                    # the frame went out after all
+
+    def test_serial_tunnel_takes_only_its_own_protocol(self):
+        import types
+        import dronecan
+        from dronecan.node import Node
+        from dronecan.utility import DroneCANSerial
+        from sfwa_dronecan.vbus import VirtualBus, VirtualClock
+        clock = VirtualClock()
+        node = Node(VirtualBus(clock).attach(), node_id=100, clock=clock)
+        port = DroneCANSerial(None, 10, -1, node=node)
+        try:
+            for protocol, data in ((0, b'mavlink'), (2, b'serial')):
+                m = dronecan.uavcan.tunnel.Targetted()
+                m.protocol.protocol = protocol
+                m.target_node, m.serial_id, m.buffer = 100, 0, bytearray(data)
+                port.handle_Targetted(types.SimpleNamespace(transfer=types.SimpleNamespace(source_node_id=10),
+                                                            message=m))
+            self.assertEqual(bytes(port.buf), b'serial')
+        finally:
+            port.close()
 
 
 if __name__ == '__main__':

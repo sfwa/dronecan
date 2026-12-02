@@ -333,6 +333,12 @@ What changes against pydronecan:
   DriverError on a send instead of queueing a frame no writer will take.
 - `make_node()` closes the driver it opened when the node cannot be built (a bad `node_id`, say).
   An SLCAN CLI command with `timeout=0` expires at once; only None takes the 1 s default.
+- SLCAN terminates its I/O process and stops its logging thread when adapter initialisation fails
+  or times out (the worker may be stuck retrying a port that went away). The multicast driver
+  keeps retrying a reconnect that fails (an interface briefly down) and then sends the frame it
+  was holding; only a failure of the first connection ends its I/O process. The firmware updater
+  removes its hook, handler and timer when its first request raises. The serial tunnel
+  (`DroneCANSerial`) takes only `Targetted` packets of its own protocol (2).
 
 Checks:
 

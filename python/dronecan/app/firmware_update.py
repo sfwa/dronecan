@@ -42,17 +42,27 @@ class FirmwareUpdater(object):
             self.image_size = os.path.getsize(image_path)
         except OSError:
             pass
-        self._begin(self.REQUEST_RETRIES)
+        try:
+            self._begin(self.REQUEST_RETRIES)
+        except BaseException:
+            # The caller gets no updater to close (an anonymous node, a refused frame): the hook,
+            # handler and timer must not keep this one running (sfwa-dronecan).
+            self.state = 'failed'
+            self._unregister()
+            raise
 
-    def _finish(self, ok, why):
-        if self.state in ('done', 'failed'):
-            return
-        self.state = 'done' if ok else 'failed'
+    def _unregister(self):
         for h in (self._hook, self._status, self._timer):
             try:
                 h.remove()
             except Exception:
                 pass
+
+    def _finish(self, ok, why):
+        if self.state in ('done', 'failed'):
+            return
+        self.state = 'done' if ok else 'failed'
+        self._unregister()
         if self.on_done:
             self.on_done(ok, why)
 

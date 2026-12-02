@@ -98,6 +98,8 @@ def io_process(url, tx_queue, rx_queue, exit_queue, parent_pid):
     myself = None          # (address, port) our packets come from: loopback copies are dropped
     need_connect = True
     pending = None         # (packet, attempts): a frame whose send failed, sent again after reconnecting
+    connected_once = False # later connection failures are retried; the first is reported
+    reconnect_failing = False
     overflow = RxOverflow('mcast')
 
     def connect():
@@ -165,7 +167,20 @@ def io_process(url, tx_queue, rx_queue, exit_queue, parent_pid):
         if need_connect:
             time.sleep(0.1)
             need_connect = False
-            connect()
+            try:
+                connect()
+            except Exception as ex:
+                if not connected_once:
+                    raise           # the first connection: a bad URL or interface is reported
+                # A reconnect while the interface is down: keep trying, and keep the pending
+                # frame, rather than end the I/O process for good (sfwa-dronecan).
+                if not reconnect_failing:
+                    logger.warning('mcast: reconnect failed (%s); retrying', ex)
+                reconnect_failing = True
+                need_connect = True
+                continue
+            connected_once = True
+            reconnect_failing = False
             continue
 
         while pending is not None or not tx_queue.empty():
