@@ -1,0 +1,7 @@
+# Spec chapter 3, union example
+@union
+uint16 FOO = 42
+uint16 a
+uint8 b
+float64 c
+uint32 BAR = 42

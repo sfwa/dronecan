@@ -1,0 +1,47 @@
+# bench dsdlc + libcanard core_hz=48000000 timer_read_overhead=4 runs=8
+msg NodeStatus bytes=7 frames=1 ok=8 failed=0
+  encode min=2011 med=2011 max=2011
+  tx_enqueue min=1263 med=1263 max=1263
+  tx_dequeue min=221 med=221 max=221
+  tx_driver min=47 med=47 max=47
+  rx_driver min=83 med=83 max=83
+  rx_transport min=894 med=894 max=1799
+  decode min=2239 med=2239 max=2239
+  tx_total min=3542 med=3542 max=3542
+  rx_total min=3216 med=3216 max=4121
+  rx_latency min=3157 med=3157 max=4062
+msg esc.RawCommand x8 bytes=14 frames=3 ok=8 failed=0
+  encode min=4495 med=4495 max=4495
+  tx_enqueue min=5674 med=5679 max=5684
+  tx_dequeue min=663 med=663 max=663
+  tx_driver min=141 med=141 max=141
+  rx_driver min=249 med=249 max=249
+  rx_transport min=5705 med=5710 max=6638
+  decode min=5472 med=5472 max=5472
+  tx_total min=10973 med=10978 max=10983
+  rx_total min=11426 med=11431 max=12359
+  rx_latency min=6517 med=6520 max=6521
+msg gnss.Fix2 bytes=62 frames=10 ok=8 failed=0
+  encode min=15336 med=15336 max=15336
+  tx_enqueue min=18232 med=18244 max=18268
+  tx_dequeue min=2210 med=2210 max=2210
+  tx_driver min=470 med=470 max=470
+  rx_driver min=830 med=830 max=830
+  rx_transport min=18410 med=18417 max=19343
+  decode min=18141 med=18141 max=18141
+  tx_total min=36248 med=36260 max=36284
+  rx_total min=37381 med=37388 max=38314
+  rx_latency min=18990 med=18992 max=18994
+msg LogMessage 90ch bytes=91 frames=14 ok=8 failed=0
+  encode min=30127 med=30127 max=30127
+  tx_enqueue min=26786 med=26808 max=26825
+  tx_dequeue min=3094 med=3094 max=3094
+  tx_driver min=658 med=658 max=658
+  rx_driver min=1162 med=1162 max=1162
+  rx_transport min=26161 med=26184 max=27128
+  decode min=48718 med=48718 max=48718
+  tx_total min=60665 med=60687 max=60704
+  rx_total min=76041 med=76064 max=77008
+  rx_latency min=49713 med=49715 max=49717
+# stack_peak_bytes=552 lib_stack_bytes=344 pool_peak_bytes=672 pool_capacity_bytes=896
+# end

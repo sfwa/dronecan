@@ -1,0 +1,6 @@
+# Spec chapter 3, byte and bit order figure
+truncated uint12 a
+int3 b
+int4 c
+int2 d
+truncated uint4 e

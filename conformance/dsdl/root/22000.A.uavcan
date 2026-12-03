@@ -1,0 +1,3 @@
+# Spec chapter 3, type root.A
+uint8 foo
+uint8[<9] array

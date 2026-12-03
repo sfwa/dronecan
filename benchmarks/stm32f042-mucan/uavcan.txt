@@ -1,0 +1,47 @@
+# bench libuavcan (UAVCAN_TINY) core_hz=48000000 timer_read_overhead=4 runs=8
+msg NodeStatus bytes=7 frames=1 ok=8 failed=0
+  encode min=2034 med=2034 max=2034
+  tx_enqueue min=3902 med=3902 max=4383
+  tx_dequeue min=200 med=200 max=200
+  tx_driver min=47 med=47 max=47
+  rx_driver min=83 med=83 max=83
+  rx_transport min=5297 med=5358 max=5358
+  decode min=1956 med=1956 max=1956
+  tx_total min=6183 med=6183 max=6664
+  rx_total min=7336 med=7397 max=7397
+  rx_latency min=6239 med=6300 max=6300
+msg esc.RawCommand x8 bytes=14 frames=3 ok=8 failed=0
+  encode min=4216 med=4216 max=4216
+  tx_enqueue min=11416 med=11421 max=11911
+  tx_dequeue min=600 med=600 max=600
+  tx_driver min=141 med=141 max=141
+  rx_driver min=249 med=249 max=249
+  rx_transport min=18394 med=18456 max=18461
+  decode min=6623 med=6623 max=6623
+  tx_total min=16373 med=16378 max=16868
+  rx_total min=25266 med=25328 max=25333
+  rx_latency min=13030 med=13744 max=13749
+msg gnss.Fix2 bytes=62 frames=10 ok=8 failed=0
+  encode min=16027 med=16027 max=16027
+  tx_enqueue min=37501 med=37510 max=38142
+  tx_dequeue min=2000 med=2000 max=2000
+  tx_driver min=470 med=470 max=470
+  rx_driver min=830 med=830 max=830
+  rx_transport min=67502 med=67571 max=67595
+  decode min=39050 med=39050 max=39050
+  tx_total min=55998 med=56007 max=56639
+  rx_total min=107382 med=107451 max=107475
+  rx_latency min=56562 med=57283 max=57307
+msg LogMessage 90ch bytes=91 frames=14 ok=8 failed=0
+  encode min=28945 med=28945 max=28945
+  tx_enqueue min=52699 med=52720 max=53280
+  tx_dequeue min=2800 med=2800 max=2800
+  tx_driver min=658 med=658 max=658
+  rx_driver min=1162 med=1162 max=1162
+  rx_transport min=101033 med=101102 max=101119
+  decode min=139156 med=139156 max=139156
+  tx_total min=85102 med=85123 max=85683
+  rx_total min=241351 med=241420 max=241437
+  rx_latency min=165394 med=166115 max=166132
+# stack_peak_bytes=860 lib_stack_bytes=872 pool_peak_bytes=504 pool_capacity_bytes=1120
+# end

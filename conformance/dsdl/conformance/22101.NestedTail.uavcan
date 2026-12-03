@@ -1,0 +1,3 @@
+# Last field is a structure ending in a TAO-eligible array
+uint8 head
+root.A inner

@@ -1,0 +1,47 @@
+# bench sfwa-dronecan (interpreter) core_hz=48000000 timer_read_overhead=4 runs=8
+msg NodeStatus bytes=7 frames=1 ok=8 failed=0
+  encode min=5914 med=5914 max=5914
+  tx_enqueue min=1080 med=1080 max=1219
+  tx_dequeue min=470 med=470 max=470
+  tx_driver min=47 med=47 max=47
+  rx_driver min=83 med=83 max=83
+  rx_transport min=798 med=798 max=1258
+  decode min=5498 med=5498 max=5498
+  tx_total min=7511 med=7511 max=7650
+  rx_total min=6379 med=6379 max=6839
+  rx_latency min=6319 med=6319 max=6779
+msg esc.RawCommand x8 bytes=14 frames=3 ok=8 failed=0
+  encode min=7053 med=7053 max=7053
+  tx_enqueue min=2097 med=2097 max=2206
+  tx_dequeue min=1410 med=1410 max=1410
+  tx_driver min=141 med=141 max=141
+  rx_driver min=249 med=249 max=249
+  rx_transport min=3015 med=3015 max=3475
+  decode min=6648 med=6648 max=6648
+  tx_total min=10701 med=10701 max=10810
+  rx_total min=9912 med=9912 max=10372
+  rx_latency min=7708 med=7728 max=7728
+msg gnss.Fix2 bytes=62 frames=10 ok=8 failed=0
+  encode min=17391 med=17391 max=17391
+  tx_enqueue min=5753 med=5753 max=5826
+  tx_dequeue min=4700 med=4700 max=4700
+  tx_driver min=470 med=470 max=470
+  rx_driver min=830 med=830 max=830
+  rx_transport min=10189 med=10189 max=10649
+  decode min=16733 med=16733 max=16733
+  tx_total min=28314 med=28314 max=28387
+  rx_total min=27752 med=27752 max=28212
+  rx_latency min=17776 med=17796 max=17796
+msg LogMessage 90ch bytes=91 frames=14 ok=8 failed=0
+  encode min=34874 med=34874 max=34874
+  tx_enqueue min=7935 med=7935 max=7972
+  tx_dequeue min=6580 med=6580 max=6580
+  tx_driver min=658 med=658 max=658
+  rx_driver min=1162 med=1162 max=1162
+  rx_transport min=14717 med=14717 max=15177
+  decode min=28610 med=28610 max=28610
+  tx_total min=50047 med=50047 max=50084
+  rx_total min=44489 med=44489 max=44949
+  rx_latency min=29728 med=29748 max=29748
+# stack_peak_bytes=940 lib_stack_bytes=716 pool_peak_bytes=1112 pool_capacity_bytes=1144
+# end

@@ -1,0 +1,2 @@
+# Last field is a static array of structures; the last element ends in a TAO-eligible array
+root.A[2] items

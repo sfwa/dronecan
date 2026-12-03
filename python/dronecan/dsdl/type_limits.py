@@ -1,0 +1,24 @@
+#
+# pydronecan-compatible value ranges (kept identical, including its signed 64-bit rounding,
+# because dronecan_dsdlc output depends on them).  MIT licence.
+#
+from .common import DsdlException
+
+
+def get_unsigned_integer_range(bitlen):
+    if not 1 <= bitlen <= 64:
+        raise DsdlException('Invalid bit length for integer type: %d' % bitlen)
+    return 0, (1 << bitlen) - 1
+
+
+def get_signed_integer_range(bitlen):
+    _, uint_max = get_unsigned_integer_range(bitlen)
+    return -int(uint_max / 2) - 1, int(uint_max / 2)
+
+
+def get_float_range(bitlen):
+    try:
+        maxvalue = {16: 65504.0, 32: 3.40282346638528859812e+38, 64: 1.79769313486231570815e+308}[bitlen]
+    except KeyError:
+        raise DsdlException('Invalid bit length for float type: %d' % bitlen)
+    return -maxvalue, maxvalue

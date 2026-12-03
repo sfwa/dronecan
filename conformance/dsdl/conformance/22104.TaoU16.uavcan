@@ -1,0 +1,2 @@
+# TAO array of 16-bit items, for partial-item decoding
+uint16[<=4] items

@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sfwa-dronecan"
+version = "2.0.0"
+description = "DroneCAN for firmware and Python: one C core, a DSDL compiler, and a pydronecan-compatible Python package"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.9"
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: C",
+    "Topic :: System :: Networking",
+]
+
+[project.optional-dependencies]
+serial = ["pyserial>=3.0"]            # SLCAN on Windows (POSIX uses termios)
+python-can = ["python-can>=3.0"]      # other adapters
+mavlink = ["pymavlink>=2.4"]          # MAVCAN
+
+[project.scripts]
+sfwa-dronecan = "sfwa_dronecan.__main__:main"
+
+[tool.setuptools]
+package-dir = {"" = "python"}
+packages = ["sfwa_dronecan", "sfwa_dronecan.runtime", "dronecan", "dronecan.dsdl", "dronecan.driver", "dronecan.app"]
+
+[tool.setuptools.package-data]
+"sfwa_dronecan.runtime" = ["binding.c"]

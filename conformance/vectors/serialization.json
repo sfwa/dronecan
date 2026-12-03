@@ -1,0 +1,2034 @@
+{
+ "cases": [
+  {
+   "id": "spec.bit_order",
+   "kind": "codec",
+   "type": "root.BitOrder",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "a": 48858,
+    "b": -1,
+    "c": -5,
+    "d": -1,
+    "e": 136
+   },
+   "bytes": "DAEF7C00",
+   "rule": "Scalar bit layout (chapter 3 figure)",
+   "decoded": {
+    "a": 3802,
+    "b": -1,
+    "c": -5,
+    "d": -1,
+    "e": 8
+   }
+  },
+  {
+   "id": "spec.union",
+   "kind": "codec",
+   "type": "root.U",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "b": 7
+   },
+   "bytes": "41C0",
+   "rule": "Union encoding (chapter 3 example: 01000001 11000000)"
+  },
+  {
+   "id": "spec.union.a",
+   "kind": "codec",
+   "type": "root.U",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "a": 4660
+   },
+   "bytes": "0D0480",
+   "rule": "Union encoding"
+  },
+  {
+   "id": "spec.union.c",
+   "kind": "codec",
+   "type": "root.U",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "c": 1.5
+   },
+   "bytes": "8000000000003E0FC0",
+   "rule": "Union encoding"
+  },
+  {
+   "id": "spec.A.classic",
+   "kind": "codec",
+   "type": "root.A",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "foo": 1,
+    "array": [
+     2,
+     3,
+     4
+    ]
+   },
+   "bytes": "01020304",
+   "rule": "TAO rule 3 (example A); CAN FD disables TAO"
+  },
+  {
+   "id": "spec.A.fd",
+   "kind": "codec",
+   "type": "root.A",
+   "part": "message",
+   "mode": "fd",
+   "value": {
+    "foo": 1,
+    "array": [
+     2,
+     3,
+     4
+    ]
+   },
+   "bytes": "0130203040",
+   "rule": "TAO rule 3 (example A); CAN FD disables TAO"
+  },
+  {
+   "id": "spec.A.empty.classic",
+   "kind": "codec",
+   "type": "root.A",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "foo": 1,
+    "array": []
+   },
+   "bytes": "01",
+   "rule": "TAO rule 3 with zero items"
+  },
+  {
+   "id": "spec.A.empty.fd",
+   "kind": "codec",
+   "type": "root.A",
+   "part": "message",
+   "mode": "fd",
+   "value": {
+    "foo": 1,
+    "array": []
+   },
+   "bytes": "0100",
+   "rule": "TAO rule 3 with zero items"
+  },
+  {
+   "id": "spec.B.classic",
+   "kind": "codec",
+   "type": "root.B",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "foo": 1.0,
+    "array": [
+     1,
+     2
+    ]
+   },
+   "bytes": "003C202080",
+   "rule": "Example B: items under 8 bits keep the length field"
+  },
+  {
+   "id": "spec.B.fd",
+   "kind": "codec",
+   "type": "root.B",
+   "part": "message",
+   "mode": "fd",
+   "value": {
+    "foo": 1.0,
+    "array": [
+     1,
+     2
+    ]
+   },
+   "bytes": "003C202080",
+   "rule": "Example B: items under 8 bits keep the length field"
+  },
+  {
+   "id": "spec.C.classic",
+   "kind": "codec",
+   "type": "root.C",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "array": [
+     5,
+     6
+    ],
+    "bar": -2.0
+   },
+   "bytes": "2050600C00",
+   "rule": "Example C: array not last keeps the length field"
+  },
+  {
+   "id": "spec.C.fd",
+   "kind": "codec",
+   "type": "root.C",
+   "part": "message",
+   "mode": "fd",
+   "value": {
+    "array": [
+     5,
+     6
+    ],
+    "bar": -2.0
+   },
+   "bytes": "2050600C00",
+   "rule": "Example C: array not last keeps the length field"
+  },
+  {
+   "id": "spec.D.classic",
+   "kind": "codec",
+   "type": "root.D",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "array": [
+     true,
+     false,
+     true
+    ]
+   },
+   "bytes": "0E80",
+   "rule": "Example D: bool items keep the length field"
+  },
+  {
+   "id": "spec.D.fd",
+   "kind": "codec",
+   "type": "root.D",
+   "part": "message",
+   "mode": "fd",
+   "value": {
+    "array": [
+     true,
+     false,
+     true
+    ]
+   },
+   "bytes": "0E80",
+   "rule": "Example D: bool items keep the length field"
+  },
+  {
+   "id": "spec.E.classic",
+   "kind": "codec",
+   "type": "root.E",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "array": [
+     {
+      "array": [
+       true
+      ]
+     },
+     {
+      "array": []
+     }
+    ]
+   },
+   "bytes": "081800",
+   "rule": "Example E: root.D counts as zero bits, so no TAO"
+  },
+  {
+   "id": "spec.E.fd",
+   "kind": "codec",
+   "type": "root.E",
+   "part": "message",
+   "mode": "fd",
+   "value": {
+    "array": [
+     {
+      "array": [
+       true
+      ]
+     },
+     {
+      "array": []
+     }
+    ]
+   },
+   "bytes": "081800",
+   "rule": "Example E: root.D counts as zero bits, so no TAO"
+  },
+  {
+   "id": "spec.Z.classic",
+   "kind": "codec",
+   "type": "root.Z",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "array": [
+     {
+      "foo": 1,
+      "array": [
+       2
+      ]
+     },
+     {
+      "foo": 3,
+      "array": [
+       4,
+       5
+      ]
+     }
+    ]
+   },
+   "bytes": "011020320405",
+   "rule": "Example Z: outer array TAO, inner arrays keep length fields"
+  },
+  {
+   "id": "spec.Z.fd",
+   "kind": "codec",
+   "type": "root.Z",
+   "part": "message",
+   "mode": "fd",
+   "value": {
+    "array": [
+     {
+      "foo": 1,
+      "array": [
+       2
+      ]
+     },
+     {
+      "foo": 3,
+      "array": [
+       4,
+       5
+      ]
+     }
+    ]
+   },
+   "bytes": "8044080C810140",
+   "rule": "Example Z: outer array TAO, inner arrays keep length fields"
+  },
+  {
+   "id": "spec.Z.empty.classic",
+   "kind": "codec",
+   "type": "root.Z",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "array": []
+   },
+   "bytes": "",
+   "rule": "Example Z with zero items (empty payload under TAO)"
+  },
+  {
+   "id": "spec.Z.empty.fd",
+   "kind": "codec",
+   "type": "root.Z",
+   "part": "message",
+   "mode": "fd",
+   "value": {
+    "array": []
+   },
+   "bytes": "00",
+   "rule": "Example Z with zero items (empty payload under TAO)"
+  },
+  {
+   "id": "spec.Y.classic",
+   "kind": "codec",
+   "type": "root.Y",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "array": [
+     {
+      "foo": 1,
+      "array": [
+       2
+      ]
+     }
+    ],
+    "baz": 1.0
+   },
+   "bytes": "40440800F0",
+   "rule": "Example Y: no TAO anywhere"
+  },
+  {
+   "id": "spec.Y.fd",
+   "kind": "codec",
+   "type": "root.Y",
+   "part": "message",
+   "mode": "fd",
+   "value": {
+    "array": [
+     {
+      "foo": 1,
+      "array": [
+       2
+      ]
+     }
+    ],
+    "baz": 1.0
+   },
+   "bytes": "40440800F0",
+   "rule": "Example Y: no TAO anywhere"
+  },
+  {
+   "id": "spec.Q.classic",
+   "kind": "codec",
+   "type": "root.Q",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "fooz": -3,
+    "array": [
+     1.5
+    ]
+   },
+   "bytes": "D000000000000F83F0",
+   "rule": "Example Q: float64 tail array"
+  },
+  {
+   "id": "spec.Q.fd",
+   "kind": "codec",
+   "type": "root.Q",
+   "part": "message",
+   "mode": "fd",
+   "value": {
+    "fooz": -3,
+    "array": [
+     1.5
+    ]
+   },
+   "bytes": "D02000000000001F07E0",
+   "rule": "Example Q: float64 tail array"
+  },
+  {
+   "id": "spec.X.classic",
+   "kind": "codec",
+   "type": "root.X",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "array": [
+     {
+      "fooz": 1,
+      "array": [
+       0.5
+      ]
+     },
+     {
+      "fooz": -1,
+      "array": [
+       2.0,
+       3.0
+      ]
+     }
+    ]
+   },
+   "bytes": "2102000000000001C07FE000000000000008000000000000010800",
+   "rule": "Example X / TAO rule 4: last item of a length-prefixed array gets TAO"
+  },
+  {
+   "id": "spec.X.fd",
+   "kind": "codec",
+   "type": "root.X",
+   "part": "message",
+   "mode": "fd",
+   "value": {
+    "array": [
+     {
+      "fooz": 1,
+      "array": [
+       0.5
+      ]
+     },
+     {
+      "fooz": -1,
+      "array": [
+       2.0,
+       3.0
+      ]
+     }
+    ]
+   },
+   "bytes": "2102000000000001C07FE08000000000000010000000000000021000",
+   "rule": "Example X / TAO rule 4: last item of a length-prefixed array gets TAO"
+  },
+  {
+   "id": "tao.static_tail.classic",
+   "kind": "codec",
+   "type": "conformance.StaticTail",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "items": [
+     {
+      "foo": 1,
+      "array": [
+       2
+      ]
+     },
+     {
+      "foo": 3,
+      "array": [
+       4,
+       5
+      ]
+     }
+    ]
+   },
+   "bytes": "011020304050",
+   "rule": "TAO rule 2: last element of a static array gets TAO"
+  },
+  {
+   "id": "tao.static_tail.fd",
+   "kind": "codec",
+   "type": "conformance.StaticTail",
+   "part": "message",
+   "mode": "fd",
+   "value": {
+    "items": [
+     {
+      "foo": 1,
+      "array": [
+       2
+      ]
+     },
+     {
+      "foo": 3,
+      "array": [
+       4,
+       5
+      ]
+     }
+    ]
+   },
+   "bytes": "011020320405",
+   "rule": "TAO rule 2: last element of a static array gets TAO"
+  },
+  {
+   "id": "tao.nested_tail.classic",
+   "kind": "codec",
+   "type": "conformance.NestedTail",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "head": 9,
+    "inner": {
+     "foo": 1,
+     "array": [
+      2,
+      3
+     ]
+    }
+   },
+   "bytes": "09010203",
+   "rule": "TAO rule 1: last field that is a structure passes TAO in"
+  },
+  {
+   "id": "tao.nested_tail.fd",
+   "kind": "codec",
+   "type": "conformance.NestedTail",
+   "part": "message",
+   "mode": "fd",
+   "value": {
+    "head": 9,
+    "inner": {
+     "foo": 1,
+     "array": [
+      2,
+      3
+     ]
+    }
+   },
+   "bytes": "0901202030",
+   "rule": "TAO rule 1: last field that is a structure passes TAO in"
+  },
+  {
+   "id": "tao.union_tail.classic",
+   "kind": "codec",
+   "type": "conformance.UnionTail",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "bytes": [
+     170,
+     187,
+     204
+    ]
+   },
+   "bytes": "D55DE600",
+   "rule": "TAO rule 1: union passes TAO to its selected field (spec issue 4)"
+  },
+  {
+   "id": "tao.union_tail.fd",
+   "kind": "codec",
+   "type": "conformance.UnionTail",
+   "part": "message",
+   "mode": "fd",
+   "value": {
+    "bytes": [
+     170,
+     187,
+     204
+    ]
+   },
+   "bytes": "BAABBCC0",
+   "rule": "TAO rule 1: union passes TAO to its selected field (spec issue 4)"
+  },
+  {
+   "id": "tao.union_scalar.classic",
+   "kind": "codec",
+   "type": "conformance.UnionTail",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "x": 7
+   },
+   "bytes": "0380",
+   "rule": "Union scalar member"
+  },
+  {
+   "id": "tao.union_scalar.fd",
+   "kind": "codec",
+   "type": "conformance.UnionTail",
+   "part": "message",
+   "mode": "fd",
+   "value": {
+    "x": 7
+   },
+   "bytes": "0380",
+   "rule": "Union scalar member"
+  },
+  {
+   "id": "tao.u16.classic",
+   "kind": "codec",
+   "type": "conformance.TaoU16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "items": [
+     4660,
+     43981
+    ]
+   },
+   "bytes": "3412CDAB",
+   "rule": "TAO rule 3 with 16-bit items"
+  },
+  {
+   "id": "tao.u16.fd",
+   "kind": "codec",
+   "type": "conformance.TaoU16",
+   "part": "message",
+   "mode": "fd",
+   "value": {
+    "items": [
+     4660,
+     43981
+    ]
+   },
+   "bytes": "468259B560",
+   "rule": "TAO rule 3 with 16-bit items"
+  },
+  {
+   "id": "tao.u16.empty.classic",
+   "kind": "codec",
+   "type": "conformance.TaoU16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "items": []
+   },
+   "bytes": "",
+   "rule": "TAO rule 3 with zero items and nothing before the array: an empty payload"
+  },
+  {
+   "id": "tao.u16.empty.fd",
+   "kind": "codec",
+   "type": "conformance.TaoU16",
+   "part": "message",
+   "mode": "fd",
+   "value": {
+    "items": []
+   },
+   "bytes": "00",
+   "rule": "TAO rule 3 with zero items and nothing before the array: an empty payload"
+  },
+  {
+   "id": "tao.service_request.classic",
+   "kind": "codec",
+   "type": "conformance.Echo",
+   "part": "request",
+   "mode": "classic",
+   "value": {
+    "a": 1,
+    "req": [
+     2,
+     3
+    ]
+   },
+   "bytes": "010203",
+   "rule": "TAO in a service request"
+  },
+  {
+   "id": "tao.service_request.fd",
+   "kind": "codec",
+   "type": "conformance.Echo",
+   "part": "request",
+   "mode": "fd",
+   "value": {
+    "a": 1,
+    "req": [
+     2,
+     3
+    ]
+   },
+   "bytes": "01202030",
+   "rule": "TAO in a service request"
+  },
+  {
+   "id": "tao.service_response.classic",
+   "kind": "codec",
+   "type": "conformance.Echo",
+   "part": "response",
+   "mode": "classic",
+   "value": {
+    "resp": [
+     4,
+     5
+    ]
+   },
+   "bytes": "820280",
+   "rule": "TAO in a union service response"
+  },
+  {
+   "id": "tao.service_response.fd",
+   "kind": "codec",
+   "type": "conformance.Echo",
+   "part": "response",
+   "mode": "fd",
+   "value": {
+    "resp": [
+     4,
+     5
+    ]
+   },
+   "bytes": "902028",
+   "rule": "TAO in a union service response"
+  },
+  {
+   "id": "cast.sat_u7.max",
+   "kind": "codec",
+   "type": "conformance.SatU7",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 127
+   },
+   "bytes": "FE",
+   "rule": "Cast mode",
+   "decoded": {
+    "v": 127
+   }
+  },
+  {
+   "id": "cast.sat_u7.max_plus_1",
+   "kind": "codec",
+   "type": "conformance.SatU7",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 128
+   },
+   "bytes": "FE",
+   "rule": "Cast mode",
+   "decoded": {
+    "v": 127
+   }
+  },
+  {
+   "id": "cast.sat_u7.200",
+   "kind": "codec",
+   "type": "conformance.SatU7",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 200
+   },
+   "bytes": "FE",
+   "rule": "Cast mode",
+   "decoded": {
+    "v": 127
+   }
+  },
+  {
+   "id": "cast.sat_u7.255",
+   "kind": "codec",
+   "type": "conformance.SatU7",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 255
+   },
+   "bytes": "FE",
+   "rule": "Cast mode",
+   "decoded": {
+    "v": 127
+   }
+  },
+  {
+   "id": "cast.sat_u7.neg",
+   "kind": "codec",
+   "type": "conformance.SatU7",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": -1
+   },
+   "bytes": "00",
+   "rule": "Cast mode",
+   "decoded": {
+    "v": 0
+   }
+  },
+  {
+   "id": "cast.sat_u7.zero",
+   "kind": "codec",
+   "type": "conformance.SatU7",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 0
+   },
+   "bytes": "00",
+   "rule": "Cast mode",
+   "decoded": {
+    "v": 0
+   }
+  },
+  {
+   "id": "cast.trunc_u7.max",
+   "kind": "codec",
+   "type": "conformance.TruncU7",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 127
+   },
+   "bytes": "FE",
+   "rule": "Cast mode",
+   "decoded": {
+    "v": 127
+   }
+  },
+  {
+   "id": "cast.trunc_u7.max_plus_1",
+   "kind": "codec",
+   "type": "conformance.TruncU7",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 128
+   },
+   "bytes": "00",
+   "rule": "Cast mode",
+   "decoded": {
+    "v": 0
+   }
+  },
+  {
+   "id": "cast.trunc_u7.200",
+   "kind": "codec",
+   "type": "conformance.TruncU7",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 200
+   },
+   "bytes": "90",
+   "rule": "Cast mode",
+   "decoded": {
+    "v": 72
+   }
+  },
+  {
+   "id": "cast.trunc_u7.255",
+   "kind": "codec",
+   "type": "conformance.TruncU7",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 255
+   },
+   "bytes": "FE",
+   "rule": "Cast mode",
+   "decoded": {
+    "v": 127
+   }
+  },
+  {
+   "id": "cast.sat_i5.max",
+   "kind": "codec",
+   "type": "conformance.SatI5",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 15
+   },
+   "bytes": "78",
+   "rule": "Cast mode",
+   "decoded": {
+    "v": 15
+   }
+  },
+  {
+   "id": "cast.sat_i5.max_plus_1",
+   "kind": "codec",
+   "type": "conformance.SatI5",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 16
+   },
+   "bytes": "78",
+   "rule": "Cast mode",
+   "decoded": {
+    "v": 15
+   }
+  },
+  {
+   "id": "cast.sat_i5.100",
+   "kind": "codec",
+   "type": "conformance.SatI5",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 100
+   },
+   "bytes": "78",
+   "rule": "Cast mode",
+   "decoded": {
+    "v": 15
+   }
+  },
+  {
+   "id": "cast.sat_i5.min",
+   "kind": "codec",
+   "type": "conformance.SatI5",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": -16
+   },
+   "bytes": "80",
+   "rule": "Cast mode",
+   "decoded": {
+    "v": -16
+   }
+  },
+  {
+   "id": "cast.sat_i5.min_minus_1",
+   "kind": "codec",
+   "type": "conformance.SatI5",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": -17
+   },
+   "bytes": "80",
+   "rule": "Cast mode",
+   "decoded": {
+    "v": -16
+   }
+  },
+  {
+   "id": "cast.sat_i5.-128",
+   "kind": "codec",
+   "type": "conformance.SatI5",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": -128
+   },
+   "bytes": "80",
+   "rule": "Cast mode",
+   "decoded": {
+    "v": -16
+   }
+  },
+  {
+   "id": "cast.trunc_i5.max_plus_1",
+   "kind": "codec",
+   "type": "conformance.TruncI5",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 16
+   },
+   "bytes": "80",
+   "rule": "Cast mode",
+   "decoded": {
+    "v": -16
+   }
+  },
+  {
+   "id": "cast.trunc_i5.100",
+   "kind": "codec",
+   "type": "conformance.TruncI5",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 100
+   },
+   "bytes": "20",
+   "rule": "Cast mode",
+   "decoded": {
+    "v": 4
+   }
+  },
+  {
+   "id": "cast.trunc_i5.min_minus_1",
+   "kind": "codec",
+   "type": "conformance.TruncI5",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": -17
+   },
+   "bytes": "78",
+   "rule": "Cast mode",
+   "decoded": {
+    "v": 15
+   }
+  },
+  {
+   "id": "cast.sat_u12.max",
+   "kind": "codec",
+   "type": "conformance.SatU12",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 4095
+   },
+   "bytes": "FFF0",
+   "rule": "Cast mode",
+   "decoded": {
+    "v": 4095
+   }
+  },
+  {
+   "id": "cast.sat_u12.max_plus_1",
+   "kind": "codec",
+   "type": "conformance.SatU12",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 4096
+   },
+   "bytes": "FFF0",
+   "rule": "Cast mode",
+   "decoded": {
+    "v": 4095
+   }
+  },
+  {
+   "id": "cast.sat_u12.65535",
+   "kind": "codec",
+   "type": "conformance.SatU12",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 65535
+   },
+   "bytes": "FFF0",
+   "rule": "Cast mode",
+   "decoded": {
+    "v": 4095
+   }
+  },
+  {
+   "id": "cast.sat_i13.max",
+   "kind": "codec",
+   "type": "conformance.SatI13",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 4095
+   },
+   "bytes": "FF78",
+   "rule": "Cast mode",
+   "decoded": {
+    "v": 4095
+   }
+  },
+  {
+   "id": "cast.sat_i13.max_plus_1",
+   "kind": "codec",
+   "type": "conformance.SatI13",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 4096
+   },
+   "bytes": "FF78",
+   "rule": "Cast mode",
+   "decoded": {
+    "v": 4095
+   }
+  },
+  {
+   "id": "cast.sat_i13.32767",
+   "kind": "codec",
+   "type": "conformance.SatI13",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 32767
+   },
+   "bytes": "FF78",
+   "rule": "Cast mode",
+   "decoded": {
+    "v": 4095
+   }
+  },
+  {
+   "id": "cast.sat_i13.min",
+   "kind": "codec",
+   "type": "conformance.SatI13",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": -4096
+   },
+   "bytes": "0080",
+   "rule": "Cast mode",
+   "decoded": {
+    "v": -4096
+   }
+  },
+  {
+   "id": "cast.sat_i13.min_minus_1",
+   "kind": "codec",
+   "type": "conformance.SatI13",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": -4097
+   },
+   "bytes": "0080",
+   "rule": "Cast mode",
+   "decoded": {
+    "v": -4096
+   }
+  },
+  {
+   "id": "cast.sat_i13.-32768",
+   "kind": "codec",
+   "type": "conformance.SatI13",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": -32768
+   },
+   "bytes": "0080",
+   "rule": "Cast mode",
+   "decoded": {
+    "v": -4096
+   }
+  },
+  {
+   "id": "cast.sat_u32.max",
+   "kind": "codec",
+   "type": "conformance.SatU32",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 4294967295
+   },
+   "bytes": "FFFFFFFF",
+   "rule": "Cast mode",
+   "decoded": {
+    "v": 4294967295
+   }
+  },
+  {
+   "id": "cast.sat_u32.max_plus_1",
+   "kind": "codec",
+   "type": "conformance.SatU32",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 4294967296
+   },
+   "bytes": "FFFFFFFF",
+   "rule": "Cast mode",
+   "decoded": {
+    "v": 4294967295
+   }
+  },
+  {
+   "id": "cast.bool.true",
+   "kind": "codec",
+   "type": "conformance.SatBool",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": true
+   },
+   "bytes": "80",
+   "rule": "Cast mode"
+  },
+  {
+   "id": "cast.bool.two",
+   "kind": "codec",
+   "type": "conformance.SatBool",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 2
+   },
+   "bytes": "80",
+   "rule": "Cast mode: bool (issue 5)",
+   "decoded": {
+    "v": true
+   }
+  },
+  {
+   "id": "cast.u64_i64",
+   "kind": "codec",
+   "type": "conformance.U64",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "u": 18446744073709551615,
+    "i": -9223372036854775808
+   },
+   "bytes": "FFFFFFFFFFFFFFFF0000000000000080",
+   "rule": "Full-width 64-bit scalars"
+  },
+  {
+   "id": "cast.f64",
+   "kind": "codec",
+   "type": "conformance.F64",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 1.5
+   },
+   "bytes": "000000000000F83F",
+   "rule": "float64"
+  },
+  {
+   "id": "cast.sat_f16.one",
+   "kind": "codec",
+   "type": "conformance.SatF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 1.0
+   },
+   "bytes": "003C",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
+   "decoded": {
+    "v": 1.0
+   }
+  },
+  {
+   "id": "cast.trunc_f16.one",
+   "kind": "codec",
+   "type": "conformance.TruncF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 1.0
+   },
+   "bytes": "003C",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
+   "decoded": {
+    "v": 1.0
+   }
+  },
+  {
+   "id": "cast.sat_f16.max",
+   "kind": "codec",
+   "type": "conformance.SatF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 65504.0
+   },
+   "bytes": "FF7B",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
+   "decoded": {
+    "v": 65504.0
+   }
+  },
+  {
+   "id": "cast.trunc_f16.max",
+   "kind": "codec",
+   "type": "conformance.TruncF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 65504.0
+   },
+   "bytes": "FF7B",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
+   "decoded": {
+    "v": 65504.0
+   }
+  },
+  {
+   "id": "cast.sat_f16.65519",
+   "kind": "codec",
+   "type": "conformance.SatF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 65519.0
+   },
+   "bytes": "FF7B",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
+   "decoded": {
+    "v": 65504.0
+   }
+  },
+  {
+   "id": "cast.trunc_f16.65519",
+   "kind": "codec",
+   "type": "conformance.TruncF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 65519.0
+   },
+   "bytes": "FF7B",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
+   "decoded": {
+    "v": 65504.0
+   }
+  },
+  {
+   "id": "cast.sat_f16.65520",
+   "kind": "codec",
+   "type": "conformance.SatF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 65520.0
+   },
+   "bytes": "FF7B",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
+   "decoded": {
+    "v": 65504.0
+   }
+  },
+  {
+   "id": "cast.trunc_f16.65520",
+   "kind": "codec",
+   "type": "conformance.TruncF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 65520.0
+   },
+   "bytes": "007C",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
+   "decoded": {
+    "v": "inf"
+   }
+  },
+  {
+   "id": "cast.sat_f16.70000",
+   "kind": "codec",
+   "type": "conformance.SatF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 70000.0
+   },
+   "bytes": "FF7B",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
+   "decoded": {
+    "v": 65504.0
+   }
+  },
+  {
+   "id": "cast.trunc_f16.70000",
+   "kind": "codec",
+   "type": "conformance.TruncF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 70000.0
+   },
+   "bytes": "007C",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
+   "decoded": {
+    "v": "inf"
+   }
+  },
+  {
+   "id": "cast.sat_f16.neg70000",
+   "kind": "codec",
+   "type": "conformance.SatF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": -70000.0
+   },
+   "bytes": "FFFB",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
+   "decoded": {
+    "v": -65504.0
+   }
+  },
+  {
+   "id": "cast.trunc_f16.neg70000",
+   "kind": "codec",
+   "type": "conformance.TruncF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": -70000.0
+   },
+   "bytes": "00FC",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
+   "decoded": {
+    "v": "-inf"
+   }
+  },
+  {
+   "id": "cast.sat_f16.inf",
+   "kind": "codec",
+   "type": "conformance.SatF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": "inf"
+   },
+   "bytes": "007C",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
+   "decoded": {
+    "v": "inf"
+   }
+  },
+  {
+   "id": "cast.trunc_f16.inf",
+   "kind": "codec",
+   "type": "conformance.TruncF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": "inf"
+   },
+   "bytes": "007C",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
+   "decoded": {
+    "v": "inf"
+   }
+  },
+  {
+   "id": "cast.sat_f16.neg_inf",
+   "kind": "codec",
+   "type": "conformance.SatF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": "-inf"
+   },
+   "bytes": "00FC",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
+   "decoded": {
+    "v": "-inf"
+   }
+  },
+  {
+   "id": "cast.trunc_f16.neg_inf",
+   "kind": "codec",
+   "type": "conformance.TruncF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": "-inf"
+   },
+   "bytes": "00FC",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
+   "decoded": {
+    "v": "-inf"
+   }
+  },
+  {
+   "id": "cast.sat_f16.neg_zero",
+   "kind": "codec",
+   "type": "conformance.SatF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": -0.0
+   },
+   "bytes": "0080",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
+   "decoded": {
+    "v": -0.0
+   }
+  },
+  {
+   "id": "cast.trunc_f16.neg_zero",
+   "kind": "codec",
+   "type": "conformance.TruncF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": -0.0
+   },
+   "bytes": "0080",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
+   "decoded": {
+    "v": -0.0
+   }
+  },
+  {
+   "id": "cast.sat_f16.tenth",
+   "kind": "codec",
+   "type": "conformance.SatF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 0.1
+   },
+   "bytes": "662E",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
+   "decoded": {
+    "v": 0.0999755859375
+   }
+  },
+  {
+   "id": "cast.trunc_f16.tenth",
+   "kind": "codec",
+   "type": "conformance.TruncF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 0.1
+   },
+   "bytes": "662E",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
+   "decoded": {
+    "v": 0.0999755859375
+   }
+  },
+  {
+   "id": "cast.sat_f16.tie_1",
+   "kind": "codec",
+   "type": "conformance.SatF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 1.00048828125
+   },
+   "bytes": "013C",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
+   "decoded": {
+    "v": 1.0009765625
+   }
+  },
+  {
+   "id": "cast.trunc_f16.tie_1",
+   "kind": "codec",
+   "type": "conformance.TruncF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 1.00048828125
+   },
+   "bytes": "013C",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
+   "decoded": {
+    "v": 1.0009765625
+   }
+  },
+  {
+   "id": "cast.sat_f16.tie_2",
+   "kind": "codec",
+   "type": "conformance.SatF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 1.00146484375
+   },
+   "bytes": "023C",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
+   "decoded": {
+    "v": 1.001953125
+   }
+  },
+  {
+   "id": "cast.trunc_f16.tie_2",
+   "kind": "codec",
+   "type": "conformance.TruncF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 1.00146484375
+   },
+   "bytes": "023C",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
+   "decoded": {
+    "v": 1.001953125
+   }
+  },
+  {
+   "id": "cast.sat_f16.subnormal_min",
+   "kind": "codec",
+   "type": "conformance.SatF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 5.960464477539063e-08
+   },
+   "bytes": "0100",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
+   "decoded": {
+    "v": 5.960464477539063e-08
+   }
+  },
+  {
+   "id": "cast.trunc_f16.subnormal_min",
+   "kind": "codec",
+   "type": "conformance.TruncF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 5.960464477539063e-08
+   },
+   "bytes": "0100",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
+   "decoded": {
+    "v": 5.960464477539063e-08
+   }
+  },
+  {
+   "id": "cast.sat_f16.subnormal_tie_1",
+   "kind": "codec",
+   "type": "conformance.SatF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 2.9802322387695312e-08
+   },
+   "bytes": "0100",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
+   "decoded": {
+    "v": 5.960464477539063e-08
+   }
+  },
+  {
+   "id": "cast.trunc_f16.subnormal_tie_1",
+   "kind": "codec",
+   "type": "conformance.TruncF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 2.9802322387695312e-08
+   },
+   "bytes": "0100",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
+   "decoded": {
+    "v": 5.960464477539063e-08
+   }
+  },
+  {
+   "id": "cast.sat_f16.subnormal_tie_2",
+   "kind": "codec",
+   "type": "conformance.SatF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 8.940696716308594e-08
+   },
+   "bytes": "0200",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
+   "decoded": {
+    "v": 1.1920928955078125e-07
+   }
+  },
+  {
+   "id": "cast.trunc_f16.subnormal_tie_2",
+   "kind": "codec",
+   "type": "conformance.TruncF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 8.940696716308594e-08
+   },
+   "bytes": "0200",
+   "rule": "Cast mode / float16 rounding: ties away from zero (settled)",
+   "decoded": {
+    "v": 1.1920928955078125e-07
+   }
+  },
+  {
+   "id": "cast.sat_f16.nan",
+   "kind": "codec",
+   "type": "conformance.SatF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": "nan"
+   },
+   "bytes": null,
+   "rule": "NaN passes through (issue 5)",
+   "decoded": {
+    "v": "nan"
+   },
+   "nan_width": 16
+  },
+  {
+   "id": "cast.trunc_f16.nan",
+   "kind": "codec",
+   "type": "conformance.TruncF16",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": "nan"
+   },
+   "bytes": null,
+   "rule": "NaN passes through",
+   "decoded": {
+    "v": "nan"
+   },
+   "nan_width": 16
+  },
+  {
+   "id": "cast.sat_f32.one",
+   "kind": "codec",
+   "type": "conformance.SatF32",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 1.0
+   },
+   "bytes": "0000803F",
+   "rule": "Cast mode: float32 (issue 5)",
+   "decoded": {
+    "v": 1.0
+   }
+  },
+  {
+   "id": "cast.trunc_f32.one",
+   "kind": "codec",
+   "type": "conformance.TruncF32",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 1.0
+   },
+   "bytes": "0000803F",
+   "rule": "Cast mode: float32",
+   "decoded": {
+    "v": 1.0
+   }
+  },
+  {
+   "id": "cast.sat_f32.tenth",
+   "kind": "codec",
+   "type": "conformance.SatF32",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 0.1
+   },
+   "bytes": "CDCCCC3D",
+   "rule": "Cast mode: float32 (issue 5)",
+   "decoded": {
+    "v": 0.10000000149011612
+   }
+  },
+  {
+   "id": "cast.trunc_f32.tenth",
+   "kind": "codec",
+   "type": "conformance.TruncF32",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 0.1
+   },
+   "bytes": "CDCCCC3D",
+   "rule": "Cast mode: float32",
+   "decoded": {
+    "v": 0.10000000149011612
+   }
+  },
+  {
+   "id": "cast.sat_f32.1e39",
+   "kind": "codec",
+   "type": "conformance.SatF32",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 1e+39
+   },
+   "bytes": "FFFF7F7F",
+   "rule": "Cast mode: float32 (issue 5)",
+   "decoded": {
+    "v": 3.4028234663852886e+38
+   }
+  },
+  {
+   "id": "cast.trunc_f32.1e39",
+   "kind": "codec",
+   "type": "conformance.TruncF32",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": 1e+39
+   },
+   "bytes": "0000807F",
+   "rule": "Cast mode: float32",
+   "decoded": {
+    "v": "inf"
+   }
+  },
+  {
+   "id": "cast.sat_f32.neg1e39",
+   "kind": "codec",
+   "type": "conformance.SatF32",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": -1e+39
+   },
+   "bytes": "FFFF7FFF",
+   "rule": "Cast mode: float32 (issue 5)",
+   "decoded": {
+    "v": -3.4028234663852886e+38
+   }
+  },
+  {
+   "id": "cast.trunc_f32.neg1e39",
+   "kind": "codec",
+   "type": "conformance.TruncF32",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": -1e+39
+   },
+   "bytes": "000080FF",
+   "rule": "Cast mode: float32",
+   "decoded": {
+    "v": "-inf"
+   }
+  },
+  {
+   "id": "cast.sat_f32.inf",
+   "kind": "codec",
+   "type": "conformance.SatF32",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": "inf"
+   },
+   "bytes": "0000807F",
+   "rule": "Cast mode: float32 (issue 5)",
+   "decoded": {
+    "v": "inf"
+   }
+  },
+  {
+   "id": "cast.trunc_f32.inf",
+   "kind": "codec",
+   "type": "conformance.TruncF32",
+   "part": "message",
+   "mode": "classic",
+   "value": {
+    "v": "inf"
+   },
+   "bytes": "0000807F",
+   "rule": "Cast mode: float32",
+   "decoded": {
+    "v": "inf"
+   }
+  },
+  {
+   "id": "dec.short.bit_order",
+   "kind": "decode",
+   "type": "root.BitOrder",
+   "part": "message",
+   "mode": "classic",
+   "bytes": "DAEF",
+   "expect": "error",
+   "rule": "Short payload is an error"
+  },
+  {
+   "id": "dec.short.f64",
+   "kind": "decode",
+   "type": "conformance.F64",
+   "part": "message",
+   "mode": "classic",
+   "bytes": "000000000000F8",
+   "expect": "error",
+   "rule": "Short payload is an error"
+  },
+  {
+   "id": "dec.union_tag",
+   "kind": "decode",
+   "type": "root.U",
+   "part": "message",
+   "mode": "classic",
+   "bytes": "C00000",
+   "expect": "error",
+   "rule": "Union tag >= N is an error"
+  },
+  {
+   "id": "dec.array_len",
+   "kind": "decode",
+   "type": "root.B",
+   "part": "message",
+   "mode": "classic",
+   "bytes": "003C900000000000000000",
+   "expect": "error",
+   "rule": "Array length above maximum is an error"
+  },
+  {
+   "id": "dec.tao_over_max",
+   "kind": "decode",
+   "type": "root.A",
+   "part": "message",
+   "mode": "classic",
+   "bytes": "01020202020202020202",
+   "expect": "error",
+   "rule": "TAO array with more items than its maximum is an error"
+  },
+  {
+   "id": "dec.tao_partial",
+   "kind": "decode",
+   "type": "conformance.TaoU16",
+   "part": "message",
+   "mode": "classic",
+   "bytes": "341256",
+   "expect": "ok",
+   "rule": "TAO array ending in a partial item: accepted, partial item dropped (receive policy)",
+   "decoded": {
+    "items": [
+     4660
+    ]
+   }
+  },
+  {
+   "id": "dec.trailing.bit_order",
+   "kind": "decode",
+   "type": "root.BitOrder",
+   "part": "message",
+   "mode": "classic",
+   "bytes": "DAEF7C0000",
+   "expect": "ok",
+   "rule": "Trailing bytes on classic CAN are accepted (receive policy)",
+   "decoded": {
+    "a": 3802,
+    "b": -1,
+    "c": -5,
+    "d": -1,
+    "e": 8
+   }
+  },
+  {
+   "id": "dec.trailing.padded",
+   "kind": "decode",
+   "type": "conformance.Padded",
+   "part": "message",
+   "mode": "classic",
+   "bytes": "A000",
+   "expect": "ok",
+   "rule": "Trailing bytes on classic CAN are accepted (receive policy)",
+   "decoded": {
+    "a": 10
+   }
+  },
+  {
+   "id": "dec.void_bits",
+   "kind": "decode",
+   "type": "conformance.Voids",
+   "part": "message",
+   "mode": "classic",
+   "bytes": "12F5",
+   "expect": "ok",
+   "rule": "Void bits are ignored on decode",
+   "decoded": {
+    "a": 18,
+    "b": 5
+   }
+  },
+  {
+   "id": "dec.pad_bits",
+   "kind": "decode",
+   "type": "conformance.Padded",
+   "part": "message",
+   "mode": "classic",
+   "bytes": "AF",
+   "expect": "ok",
+   "rule": "Final padding bits are ignored on decode",
+   "decoded": {
+    "a": 10
+   }
+  },
+  {
+   "id": "dec.fd_padding",
+   "kind": "decode",
+   "type": "root.BitOrder",
+   "part": "message",
+   "mode": "fd",
+   "bytes": "DAEF7C00000000",
+   "expect": "ok",
+   "rule": "CAN FD: trailing DLC padding is ignored",
+   "decoded": {
+    "a": 3802,
+    "b": -1,
+    "c": -5,
+    "d": -1,
+    "e": 8
+   }
+  },
+  {
+   "id": "dec.fd_tail_array",
+   "kind": "decode",
+   "type": "root.A",
+   "part": "message",
+   "mode": "fd",
+   "bytes": "012070800000",
+   "expect": "ok",
+   "rule": "CAN FD: length field used, padding ignored",
+   "decoded": {
+    "foo": 1,
+    "array": [
+     7,
+     8
+    ]
+   }
+  },
+  {
+   "id": "dec.tao_exact",
+   "kind": "decode",
+   "type": "root.A",
+   "part": "message",
+   "mode": "classic",
+   "bytes": "010203040506070809",
+   "expect": "ok",
+   "rule": "TAO array filled to its maximum",
+   "decoded": {
+    "foo": 1,
+    "array": [
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     8,
+     9
+    ]
+   }
+  }
+ ]
+}
