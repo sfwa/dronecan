@@ -373,6 +373,8 @@ void dc_services_on_node_status(dc_node_t* node, const dc_transfer_t* t, void* u
     }
 }
 
+/* Only through the allocator's own request (see dc_services.h): the response matched to it, or its
+ * timeout. */
 void dc_services_on_get_node_info_response(dc_node_t* node, const dc_transfer_t* t, void* user)
 {
     (void)node;

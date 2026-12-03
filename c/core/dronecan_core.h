@@ -311,6 +311,7 @@ typedef struct {
     uint32_t key, started;
     uint32_t last_key, last_time;    /* last completed transfer, to drop repeats */
     uint8_t last_tid, last_valid;
+    uint8_t fd_seen;                 /* a frame of the active transfer was CAN FD (CAN FD builds) */
 } dc_tiny_t;
 
 typedef struct {

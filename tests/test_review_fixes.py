@@ -30,6 +30,11 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Forty-second review:
+- a CAN FD bootloader build refuses a wholly classic transfer (its codecs follow the CAN FD TAO
+  rule; a transfer mixing frame types is still taken); the
+  allocator takes a GetNodeInfo response only when it matches its pending discovery request.
+
 Forty-first review:
 - SLCAN close() detaches the transmit queue's feeder however the worker stopped, including a
   worker that exited on its own before close().
@@ -5845,14 +5850,14 @@ int main(void) {
     f.flags = DC_FRAME_FLAG_FD;
     f.data[11] = 0xC2;
     printf("%d ", dc_tiny_receive(&t, &f, 1010U, &out));
-    f.flags = 0;                                              /* a short classic frame still counts */
+    f.flags = 0;                                              /* a short classic frame: refused too */
     f.len = 8;
     f.data[7] = 0xC3;
     printf("%d\n", dc_tiny_receive(&t, &f, 1020U, &out));
     return 0;
 }
 """)
-        self.assertEqual(out.split(), ['0', '1', '1'])
+        self.assertEqual(out.split(), ['0', '1', '0'])
 
 
 class ThirtyThirdReview(unittest.TestCase):
@@ -5935,7 +5940,8 @@ int main(void) {
             tmp = tempfile.mkdtemp()
             generate(tmp, {'uavcan.protocol.GetNodeInfo': 'both'}, profile='bootloader', frame=frame)
             got[frame] = run_c(tmp, program.replace('FLAGS', '0')).split()
-        self.assertEqual(got, {'classic': ['0', '1', '0'], 'fd': ['0', '1', '1']})
+        # CAN FD build: a wholly classic transfer is refused (forty-second review).
+        self.assertEqual(got, {'classic': ['0', '1', '0'], 'fd': ['0', '0', '1']})
 
 
 class ThirtyFourthReview(unittest.TestCase):
@@ -6883,6 +6889,138 @@ class FortyFirstReview(unittest.TestCase):
             with self.subTest(alive=alive):
                 self.assertIn('cancel', calls)
                 self.assertNotIn('terminate', calls)
+
+
+class FortySecondReview(unittest.TestCase):
+    def test_fd_bootloader_refuses_classic_transfers(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, {'uavcan.protocol.file.BeginFirmwareUpdate': 'both'}, profile='bootloader', frame='fd')
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+void dc_frame_send(const dc_frame_t* f) { (void)f; }
+int main(void) {
+    static uint8_t buf[DC_TINY_BUFFER_SIZE];
+    dc_tiny_t t;
+    dc_transfer_t out;
+    dc_tiny_init(&t, 20, buf, sizeof buf);
+    dc_frame_t f;
+    memset(&f, 0, sizeof f);
+    /* BeginFirmwareUpdate request from 30: source node 0, path "ab" (classic: TAO, no length). */
+    f.id = (16UL << 24) | ((uint32_t)UAVCAN_PROTOCOL_FILE_BEGINFIRMWAREUPDATE_REQUEST_ID << 16) | 0x8000UL |
+           (20UL << 8) | 0x80UL | 30UL;
+    f.data[0] = 0; f.data[1] = 'a'; f.data[2] = 'b'; f.data[3] = 0xC0;
+    f.len = 4;
+    printf("%d ", dc_tiny_receive(&t, &f, 1000U, &out));      /* classic single frame */
+    f.flags = DC_FRAME_FLAG_FD;                                /* CAN FD: TAO off, length first */
+    f.data[1] = 2; f.data[2] = 'a'; f.data[3] = 'b'; f.data[4] = 0xC1;
+    f.len = 5;
+    int got = dc_tiny_receive(&t, &f, 1010U, &out);
+    struct uavcan_protocol_file_BeginFirmwareUpdateRequest r;
+    const int32_t d = got ? dc_decode_uavcan_protocol_file_BeginFirmwareUpdateRequest(out.payload, out.length, &r, false) : -1;
+    printf("%d %d %u %c%c ", got, d >= 0, (unsigned)r.image_file_remote_path.path.len,
+           r.image_file_remote_path.path.data[0], r.image_file_remote_path.path.data[1]);
+    /* A wholly classic two-frame transfer: refused too; with its first frame CAN FD (a transfer
+     * mixing frame types), taken. */
+    const uint8_t payload[11] = {0, 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'};
+    const uint16_t crc = dc_crc16(UAVCAN_PROTOCOL_FILE_BEGINFIRMWAREUPDATE_REQUEST_CRC_SEED, payload, sizeof payload);
+    for (int mixed = 0; mixed < 2; mixed++) {
+        const uint8_t tid = (uint8_t)(2 + mixed);
+        dc_frame_t a = f, b = f;
+        a.flags = mixed ? DC_FRAME_FLAG_FD : 0U;
+        a.len = 8; a.data[0] = (uint8_t)crc; a.data[1] = (uint8_t)(crc >> 8);
+        memcpy(&a.data[2], payload, 5); a.data[7] = (uint8_t)(0x80U | tid);
+        b.flags = 0U;
+        b.len = 7; memcpy(b.data, &payload[5], 6); b.data[6] = (uint8_t)(0x40U | 0x20U | tid);
+        (void)dc_tiny_receive(&t, &a, 1100U + 10U * (uint32_t)mixed, &out);
+        printf("%d ", dc_tiny_receive(&t, &b, 1105U + 10U * (uint32_t)mixed, &out));
+    }
+    printf("\n");
+    return 0;
+}
+""")
+        self.assertEqual(out.split(), ['0', '1', '1', '2', 'ab', '0', '1'])
+
+    def test_allocator_ignores_a_late_answer_to_an_earlier_discovery(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, ALLOCATOR_TYPES, services=('node', 'allocation', 'allocator'))
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+#define S 1000000ULL
+static _Alignas(8) uint8_t arena[1 << 15], arena2[1 << 14];
+static dc_services_t s;
+static dc_node_t n, m;
+static void uid(uint8_t out[16], uint8_t tag) { for (int i = 0; i < 16; i++) out[i] = (uint8_t)(tag + i); }
+static int last_tid = -1;
+static void drain(uint64_t now) {                  /* the allocator's frames: note a request's TID */
+    const dc_frame_t* f;
+    while ((f = dc_tx_peek(&n, 0, now)) != NULL) {
+        if (f->id & 0x80U) last_tid = f->data[f->len - 1U] & 0x1F;
+        dc_tx_pop(&n, 0);
+    }
+}
+static void status(uint8_t src, uint32_t uptime, uint64_t now) {
+    struct uavcan_protocol_NodeStatus st; memset(&st, 0, sizeof st);
+    st.uptime_sec = uptime;
+    uint8_t buf[UAVCAN_PROTOCOL_NODESTATUS_MAX_SIZE];
+    const int32_t len = dc_encode_uavcan_protocol_NodeStatus(&st, buf, true);
+    dc_transfer_t t; memset(&t, 0, sizeof t);
+    t.payload = buf; t.length = (uint16_t)len; t.transfer = DC_TRANSFER_MESSAGE; t.source = src;
+    t.data_type_id = UAVCAN_PROTOCOL_NODESTATUS_ID; t.timestamp_us = now;
+    dc_services_on_node_status(&n, &t, &s);
+}
+/* Node 42 answers the request with transfer ID tid, giving unique ID `tag`. */
+static void answer(uint8_t tid, uint8_t tag, uint64_t now) {
+    static struct uavcan_protocol_GetNodeInfoResponse r; memset(&r, 0, sizeof r);
+    uid(r.hardware_version.unique_id, tag);
+    static uint8_t buf[UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_MAX_SIZE];
+    const int32_t len = dc_encode_uavcan_protocol_GetNodeInfoResponse(&r, buf, false);
+    dc_transfer_t req; memset(&req, 0, sizeof req);
+    req.transfer = DC_TRANSFER_REQUEST; req.source = 127; req.destination = 42; req.transfer_id = tid;
+    req.priority = 30; req.data_type_id = UAVCAN_PROTOCOL_GETNODEINFO_REQUEST_ID;
+    if (dc_respond(&m, &req, UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_CRC_SEED, buf, (uint16_t)len, now) < 0) printf("respond failed\n");
+    const dc_frame_t* f;
+    while ((f = dc_tx_peek(&m, 0, now)) != NULL) {
+        dc_frame_t g = *f; g.iface = 0;
+        (void)dc_rx_frame(&n, &g, now);
+        dc_tx_pop(&m, 0);
+    }
+}
+int main(void) {
+    uid(s.info.hardware_version.unique_id, 200);
+    s.allocator_enabled = true;
+    const dc_subscription_t subs[] = { DC_SERVICES_SUBSCRIPTIONS(&s) };
+    dc_node_config_t c; memset(&c, 0, sizeof c);
+    c.subscriptions = subs; c.subscription_count = (uint8_t)(sizeof subs / sizeof subs[0]);
+    c.node_id = 127; c.tx_capacity = 64; c.tid_slots = 4; c.pending_requests = 2;
+    if (dc_node_init(&n, &c, arena, sizeof arena) != DC_OK) return 2;
+    dc_node_config_t c2; memset(&c2, 0, sizeof c2);
+    c2.node_id = 42; c2.tx_capacity = 64; c2.tid_slots = 4;
+    if (dc_node_init(&m, &c2, arena2, sizeof arena2) != DC_OK) return 3;
+    dc_services_init(&s, &n, 1 * S);
+    uint64_t now = 2 * S;
+    drain(now);
+    status(42, 100, now);
+    dc_services_tick(&s, now += S / 10);
+    drain(now);
+    const int first = last_tid;                      /* the first discovery request */
+    now += 2 * S;                                     /* no answer in time */
+    dc_node_tick(&n, now);
+    dc_services_tick(&s, now);
+    drain(now);
+    const int second = last_tid;                     /* the retry */
+    answer((uint8_t)first, 1, now += S / 10);         /* late: from whoever held 42 before */
+    uint8_t one[16], two[16]; uid(one, 1); uid(two, 2);
+    printf("late %d %u %u\n", second != first, dc_allocator_find_uid(&s, one), s.alloc_discover_node);
+    answer((uint8_t)second, 2, now += S / 10);        /* the answer to the retry */
+    printf("current %u %u\n", dc_allocator_find_uid(&s, two), s.alloc_discover_node);
+    return 0;
+}
+""")
+        self.assertEqual(out.splitlines(), ['late 1 0 42', 'current 42 0'])
 
 
 if __name__ == '__main__':

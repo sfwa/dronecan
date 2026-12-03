@@ -9,10 +9,10 @@
  *   - frames go straight to dc_frame_send, with no queue, deadlines or redundant interfaces;
  *   - only the generated accept list is received, and each type's CRC starts from its
  *     16-bit seed;
- *   - one frame format, fixed at build time (DC_FRAME_FD). A CAN FD build accepts a
- *     transfer that mixes frame types (receive policy), but a frame over 8 bytes must be
- *     marked DC_FRAME_FLAG_FD, as in the full transport; a classic build refuses every
- *     frame marked DC_FRAME_FLAG_FD.
+ *   - one frame format, fixed at build time (DC_FRAME_FD), whose TAO rule the codecs follow:
+ *     a CAN FD build refuses a transfer with no frame marked DC_FRAME_FLAG_FD (one that mixes
+ *     frame types is CAN FD: receive policy), and a frame over 8 bytes must be marked, as in
+ *     the full transport; a classic build refuses every frame marked DC_FRAME_FLAG_FD.
  */
 #include "dronecan_core.h"
 
@@ -65,9 +65,10 @@ bool dc_tiny_receive(dc_tiny_t* t, const dc_frame_t* f, uint32_t now, dc_transfe
     if ((id & ~0x1FFFFFFFUL) != 0U) return false;      /* 29 bits: no flag bits or wider IDs */
 #if DC_FRAME_FD
     if (fd_round(f->len) != f->len) return false;      /* no CAN FD DLC gives this length */
+    const uint8_t fd = (f->flags & DC_FRAME_FLAG_FD) != 0U ? 1U : 0U;
     /* No classic frame is longer than 8 bytes: one marked classic is malformed (a tunnel or
      * driver fault), not a CAN FD frame. */
-    if (f->len > 8U && (f->flags & DC_FRAME_FLAG_FD) == 0U) return false;
+    if (f->len > 8U && fd == 0U) return false;
 #else
     /* A classic build's codecs follow the classic TAO rule: a CAN FD frame, however short, may
      * have been encoded under the other one. */
@@ -109,6 +110,12 @@ bool dc_tiny_receive(dc_tiny_t* t, const dc_frame_t* f, uint32_t now, dc_transfe
             return false;                                   /* repeat of the last transfer */
         }
         if (eot) {
+#if DC_FRAME_FD
+            /* A wholly classic transfer was encoded with TAO on, and this build's codecs read
+             * TAO off: a payload ending in a dynamic array would take its first data bits as
+             * the length (sfwa-dronecan). */
+            if (fd == 0U) return false;
+#endif
             if (t->active && t->key == key) t->active = 0;   /* a newer transfer: the old one is abandoned */
             deliver(t, out, f->data, (uint16_t)(f->len - 1U), key, tid, now);
             return true;
@@ -123,6 +130,9 @@ bool dc_tiny_receive(dc_tiny_t* t, const dc_frame_t* f, uint32_t now, dc_transfe
         t->expected = (uint16_t)(f->data[0] | (f->data[1] << 8));
         t->crc = acc->crc_seed;
         t->length = 0;
+#if DC_FRAME_FD
+        t->fd_seen = fd;
+#endif
         const uint16_t n = (uint16_t)(f->len - 3U);
         if (n > t->capacity) { t->active = 0; return false; }
         dc_copy(t->buffer, &f->data[2], n);
@@ -137,9 +147,15 @@ bool dc_tiny_receive(dc_tiny_t* t, const dc_frame_t* f, uint32_t now, dc_transfe
     t->crc = dc_crc16(t->crc, f->data, n);
     t->length = (uint16_t)(t->length + n);
     t->toggle ^= 1U;
+#if DC_FRAME_FD
+    t->fd_seen = (uint8_t)(t->fd_seen | fd);
+#endif
     if (!eot) return false;
     t->active = 0;
     if (t->crc != t->expected) return false;
+#if DC_FRAME_FD
+    if (t->fd_seen == 0U) return false;                     /* wholly classic: as for one frame */
+#endif
     deliver(t, out, t->buffer, t->length, key, tid, now);
     return true;
 }

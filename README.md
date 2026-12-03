@@ -383,6 +383,12 @@ What changes against pydronecan:
   python-can driver compares python-can versions as numbers (as strings, 10.0 sorted before 4.0).
 - SLCAN `close()` detaches its transmit queue's feeder too, however the worker stopped: one that
   exited on its own (after an adapter failure) left it blocked, holding up interpreter exit.
+- A CAN FD bootloader build refuses a wholly classic transfer, single- or multi-frame: its codecs
+  follow the CAN FD TAO rule, so a classic payload ending in a dynamic array was read with its
+  first bytes as the length (a transfer mixing frame types is still taken, as CAN FD). The C allocator takes a GetNodeInfo
+  response only through its pending discovery request (the response subscription has no
+  handler): a late answer to an earlier, timed-out request, perhaps from the ID's previous
+  holder, is dropped instead of being bound to the ID.
 
 Checks:
 

@@ -125,12 +125,17 @@ void dc_services_on_allocation(dc_node_t* node, const dc_transfer_t* transfer, v
 #endif
 #if DC_FEATURE_ALLOCATOR
 void dc_services_on_node_status(dc_node_t* node, const dc_transfer_t* transfer, void* services);
+/* The handler of the allocator's own GetNodeInfo requests: the node calls it with the response
+ * matched to the request (server, transfer ID), or with its timeout. */
 void dc_services_on_get_node_info_response(dc_node_t* node, const dc_transfer_t* transfer, void* services);
+/* The GetNodeInfo response subscription only reassembles responses, with no handler: one that
+ * matches no pending request (a late answer to an earlier, timed-out request, perhaps from the
+ * ID's previous holder) is dropped, not taken as the current holder's unique ID. */
 #define DC_SERVICES_ALLOCATOR_SUBSCRIPTIONS(svc) , \
     {DC_TRANSFER_MESSAGE, UAVCAN_PROTOCOL_NODESTATUS_ID, UAVCAN_PROTOCOL_NODESTATUS_CRC_SEED, \
      UAVCAN_PROTOCOL_NODESTATUS_MAX_SIZE, DC_ALLOCATOR_STATUS_SENDERS, dc_services_on_node_status, (svc)}, \
     {DC_TRANSFER_RESPONSE, UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_ID, UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_CRC_SEED, \
-     UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_MAX_SIZE, 1, dc_services_on_get_node_info_response, (svc)}
+     UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_MAX_SIZE, 1, NULL, (svc)}
 #else
 #define DC_SERVICES_ALLOCATOR_SUBSCRIPTIONS(svc)
 #endif
