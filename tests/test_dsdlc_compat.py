@@ -7,6 +7,7 @@
 3. For every standard type, random in-range values encode to the same bytes through dsdlc's
    generated code and ours, with TAO on and off, and both decode those bytes back to messages
    that re-encode identically.
+4. The libcanard shim's limits, and the dsdlc-compatible code's buffers and service parts.
 """
 
 import os
@@ -26,6 +27,8 @@ from sfwa_dronecan import cgen, config, dsdl  # noqa: E402
 from sfwa_dronecan.cgen import prefix  # noqa: E402
 from test_roundtrip import STANDARD_DIRS, random_part  # noqa: E402
 import gen_native  # noqa: E402
+import support  # noqa: E402
+from support import WARN, run_c  # noqa: E402
 
 UP = os.path.join(ROOT, 'conformance', 'build', 'upstream')
 CANARD = os.path.join(UP, 'libcanard')
@@ -259,6 +262,209 @@ class Shim(unittest.TestCase):
                 print('\n' + r.stdout.strip(), file=sys.stderr)
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr[-3000:])
 
+    def test_canard_shim_fd_buffer_limit(self):
+        tmp = tempfile.mkdtemp()
+        with open(os.path.join(tmp, 'c.c'), 'w') as f:
+            f.write('#define DC_FRAME_FD 1\n#define DC_FEATURE_DYNAMIC 1\n#define DC_FEATURE_CANARD_SHIM 1\n'
+                    '#define DC_CANARD_BUFFER_SIZE 65535U\n#include "dc_canard.c"\n')
+        core = cgen.core_dir()
+        r = subprocess.run([CC, '-std=c11', '-fsyntax-only', '-I', core, os.path.join(tmp, 'c.c')],
+                           capture_output=True, text=True)
+        self.assertIn('cannot hold CAN FD padding', r.stderr)
+        # The generator refuses the configuration before that.
+        ns_dir = os.path.join(tmp, 'sfwabig')
+        os.makedirs(ns_dir)
+        with open(os.path.join(ns_dir, '20004.Big.uavcan'), 'w') as f:
+            f.write('uint8[<65500] data\n')
+        with self.assertRaises(ValueError):
+            support.generate(tempfile.mkdtemp(), {'sfwabig.Big': 'both'}, dirs=[ns_dir], frame='both', dsdlc=True,
+                             canard_shim=True)
+        support.generate(tempfile.mkdtemp(), {'sfwabig.Big': 'both'}, dirs=[ns_dir], frame='classic', dsdlc=True,
+                         canard_shim=True)
+
+    def test_canard_shim_interface_ids(self):
+        """A one-interface shim build takes any iface_id; a redundant one refuses ids it lacks."""
+        tmp = tempfile.mkdtemp()
+        support.generate(tmp, {'uavcan.protocol.NodeStatus': 'both'}, dsdlc=True, canard_shim=True)
+        prog = r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+static _Alignas(8) uint8_t pool[8192];
+static int got;
+static bool accept(const CanardInstance* ins, uint64_t* sig, uint16_t dtid, CanardTransferType tt, uint8_t src) {
+    (void)ins; (void)tt; (void)src;
+    *sig = 0x0f0868d0c1a7c6f1ULL;
+    return dtid == 341;
+}
+static void rx(CanardInstance* ins, CanardRxTransfer* t) { (void)ins; (void)t; got++; }
+int main(void) {
+    CanardInstance ins;
+    canardInit(&ins, pool, sizeof pool, rx, accept, NULL);
+    canardSetLocalNodeID(&ins, 10);
+    for (uint8_t iface = 0; iface < 4; iface++) {
+        CanardCANFrame f; memset(&f, 0, sizeof f);
+        /* one source per interface, so the redundant build does not take them for copies */
+        f.id = (16UL << 24) | (341UL << 8) | (20U + iface) | CANARD_CAN_FRAME_EFF;
+        f.data_len = 8;
+        f.data[7] = 0xC0U;                                /* single frame */
+        f.iface_id = iface;
+        const int r = canardHandleRxFrame(&ins, &f, 1000U + iface);
+        printf("%u %d %d\n", iface, r, got);
+    }
+    return 0;
+}
+"""
+        results = {}
+        for multi in (0, 1):
+            out = run_c(tmp, prog, extra=['-DCANARD_MULTI_IFACE=%d' % multi])
+            results[multi] = out.splitlines()
+        self.assertEqual(results[0], ['0 0 1', '1 0 2', '2 0 3', '3 0 4'])
+        # DC_MAX_IFACES (3) interfaces: id 3 names none of them.
+        self.assertEqual(results[1][:3], ['0 0 1', '1 0 2', '2 0 3'])
+        self.assertNotEqual(results[1][3].split()[1], '0')
+        self.assertEqual(results[1][3].split()[2], '3')
+
+    def test_canard_shim_null_arena(self):
+        import shutil
+        clang = shutil.which('clang')
+        if clang is None:
+            self.skipTest('needs clang (its pointer-overflow check traps without a runtime)')
+        tmp = tempfile.mkdtemp()
+        support.generate(tmp, {'uavcan.protocol.NodeStatus': 'both'}, dsdlc=True, canard_shim=True)
+        src = os.path.join(tmp, 't.c')
+        with open(src, 'w') as f:
+            f.write(r"""
+#include <stdio.h>
+#include "dronecan.h"
+static bool accept(const CanardInstance* i, uint64_t* s, uint16_t d, CanardTransferType t, uint8_t n) {
+    (void)i; (void)s; (void)d; (void)t; (void)n; return false;
+}
+static void rx(CanardInstance* i, CanardRxTransfer* t) { (void)i; (void)t; }
+int main(void) {
+    static CanardInstance ins;
+    canardInit(&ins, NULL, 0, rx, accept, NULL);
+    printf("ok\n");
+    return 0;
+}
+""")
+        exe = os.path.join(tmp, 't')
+        subprocess.check_call([clang] + WARN + ['-O1', '-fsanitize=pointer-overflow', '-fsanitize-trap=pointer-overflow',
+                                                '-I' + tmp, src, os.path.join(tmp, 'dronecan.c'), '-o', exe])
+        r = subprocess.run([exe], capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, 'ok'))
+
+    def _shim_deadlines(self, extra):
+        tmp = tempfile.mkdtemp()
+        support.generate(tmp, {'uavcan.protocol.NodeStatus': 'both'}, dsdlc=True, canard_shim=True)
+        return run_c(tmp, r"""
+#include <stdio.h>
+#include "dronecan.h"
+static bool accept(const CanardInstance* i, uint64_t* s, uint16_t d, CanardTransferType t, uint8_t n) {
+    (void)i; (void)s; (void)d; (void)t; (void)n; return false;
+}
+static void rx(CanardInstance* i, CanardRxTransfer* t) { (void)i; (void)t; }
+static _Alignas(8) uint8_t arena[1 << 14];
+static int send(CanardInstance* ins, uint64_t deadline) {
+    static uint8_t tid;
+    const uint8_t p[7] = {0};
+    CanardTxTransfer t;
+    canardInitTxTransfer(&t);
+    t.transfer_type = CanardTransferTypeBroadcast; t.data_type_signature = 0x0F0868D0C1A7C6F1ULL;
+    t.data_type_id = 341; t.inout_transfer_id = &tid; t.priority = 16; t.payload = p; t.payload_len = 7;
+#if CANARD_ENABLE_DEADLINE
+    t.deadline_usec = deadline;
+#else
+    (void)deadline;
+#endif
+    return canardBroadcastObj(ins, &t);
+}
+int main(void) {
+    static CanardInstance ins;
+    canardInit(&ins, arena, sizeof arena, rx, accept, NULL);
+    canardSetLocalNodeID(&ins, 10);
+    if (send(&ins, 0) != 1) return 2;                       /* no deadline */
+    canardCleanupStaleTransfers(&ins, 5000000);             /* 5 s of uptime */
+    const CanardCANFrame* f = canardPeekTxQueue(&ins);
+    printf("kept %d", f != NULL);
+#if CANARD_ENABLE_DEADLINE
+    printf(" deadline %llu", f != NULL ? (unsigned long long)f->deadline_usec : 1ULL);
+    canardPopTxQueue(&ins);
+    if (send(&ins, 4000000) != 1) return 3;                 /* one that has passed */
+    canardCleanupStaleTransfers(&ins, 5000000);
+    printf(" expired %d", canardPeekTxQueue(&ins) == NULL);
+#endif
+    printf("\n");
+    return 0;
+}
+""", extra=extra).strip()
+
+    def test_canard_shim_sends_without_deadline_do_not_expire(self):
+        self.assertEqual(self._shim_deadlines([]), 'kept 1')
+        self.assertEqual(self._shim_deadlines(['-DCANARD_ENABLE_DEADLINE=1']), 'kept 1 deadline 0 expired 1')
+
+    def test_classic_shim_refuses_frames_longer_than_its_buffer(self):
+        tmp = tempfile.mkdtemp()
+        support.generate(tmp, {'uavcan.protocol.NodeStatus': 'both'}, frame='both', dsdlc=True, canard_shim=True)
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+static _Alignas(8) uint8_t pool[8192];
+static bool accept(const CanardInstance* ins, uint64_t* sig, uint16_t dtid, CanardTransferType tt, uint8_t src) {
+    (void)ins; (void)tt; (void)src;
+    *sig = 0x0f0868d0c1a7c6f1ULL;
+    return dtid == 341;
+}
+static void rx(CanardInstance* ins, CanardRxTransfer* t) { (void)ins; (void)t; }
+int main(void) {
+    CanardInstance ins;
+    canardInit(&ins, pool, sizeof pool, rx, accept, NULL);
+    canardSetLocalNodeID(&ins, 10);
+    CanardCANFrame f; memset(&f, 0, sizeof f);
+    f.id = (16UL << 24) | (341UL << 8) | 20U | CANARD_CAN_FRAME_EFF;
+    f.data_len = 12;                                    /* a CAN FD length; the buffer holds 8 */
+    printf("%d %d\n", (int)sizeof f.data, canardHandleRxFrame(&ins, &f, 1000U) == -CANARD_ERROR_RX_INCOMPATIBLE_PACKET);
+    return 0;
+}
+""")
+        self.assertEqual(out.split(), ['8', '1'])
+
+    def test_fd_shim_refuses_a_long_frame_marked_classic(self):
+        tmp = tempfile.mkdtemp()
+        support.generate(tmp, {'uavcan.protocol.NodeStatus': 'both'}, frame='both', dsdlc=True, canard_shim=True)
+        out = run_c(tmp, r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+static _Alignas(8) uint8_t pool[8192];
+static int delivered;
+static bool accept(const CanardInstance* ins, uint64_t* sig, uint16_t dtid, CanardTransferType tt, uint8_t src) {
+    (void)ins; (void)tt; (void)src;
+    *sig = 0x0f0868d0c1a7c6f1ULL;
+    return dtid == 341;
+}
+static void rx(CanardInstance* ins, CanardRxTransfer* t) { (void)ins; (void)t; delivered++; }
+int main(void) {
+    CanardInstance ins;
+    canardInit(&ins, pool, sizeof pool, rx, accept, NULL);
+    canardSetLocalNodeID(&ins, 10);
+    CanardCANFrame f; memset(&f, 0, sizeof f);
+    f.id = (16UL << 24) | (341UL << 8) | 20U | CANARD_CAN_FRAME_EFF;
+    f.data_len = 12;
+    f.data[11] = 0xC0;
+    f.canfd = false;                                    /* no classic frame is this long */
+    int r = canardHandleRxFrame(&ins, &f, 1000U) == -CANARD_ERROR_RX_INCOMPATIBLE_PACKET;
+    printf("%d %d\n", r, delivered);
+    f.data[11] = 0xC1;
+    f.canfd = true;
+    r = canardHandleRxFrame(&ins, &f, 2000U);
+    printf("%d %d\n", r, delivered);
+    return 0;
+}
+""", extra=['-DCANARD_ENABLE_CANFD=1'])
+        self.assertEqual(out.splitlines(), ['1 0', '0 1'])
+
 
 def compare_source(cases, headers):
     out = ['#include <stdio.h>', '#include <string.h>', '#include <stdbool.h>', '#include <canard.h>']
@@ -330,6 +536,99 @@ class ByteCompatibility(unittest.TestCase):
         print('\n%s: %d lines compared, %d differ' % (codec, len(outputs[0]), len(diff)), file=sys.stderr)
         self.assertEqual(len(outputs[0]), len(outputs[1]))
         self.assertEqual(diff, [], diff[:5])
+
+
+class GeneratedCode(unittest.TestCase):
+    """The dsdlc-compatible code itself."""
+
+    def test_dsdlc_gather_capacity_near_16_bits(self):
+        canard = os.path.join(ROOT, 'conformance', 'build', 'upstream', 'libcanard')
+        if not os.path.isfile(os.path.join(canard, 'canard.c')):
+            self.skipTest('libcanard not fetched')
+        tmp = tempfile.mkdtemp()
+        ns_dir = os.path.join(tmp, 'sfwabig')
+        os.makedirs(ns_dir)
+        with open(os.path.join(ns_dir, '20040.Big.uavcan'), 'w') as f:
+            f.write('uint8[65535] data\n')
+        out = tempfile.mkdtemp()
+        support.generate(out, {'sfwabig.Big': 'both'}, dirs=[ns_dir], dsdlc=True)
+        src = os.path.join(out, 't.c')
+        with open(src, 'w') as f:
+            f.write(r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+static uint8_t wire[65535];
+static struct sfwabig_Big msg;
+int main(void) {
+    for (unsigned i = 0; i < sizeof wire; i++) wire[i] = (uint8_t)(i * 7U);
+    CanardRxTransfer t; memset(&t, 0, sizeof t);
+    t.payload_head = wire; t.payload_len = 65535;       /* contiguous, as a single-frame transfer */
+    const bool failed = sfwabig_Big_decode(&t, &msg);
+    printf("%d %d %d\n", (int)failed, msg.data[100], msg.data[65534]);
+    return 0;
+}
+""")
+        exe = os.path.join(out, 't')
+        subprocess.check_call([CC, '-std=c11', '-w', '-DDC_CANARD_DECODE_STACK=65535U', '-I' + out, '-I' + canard, src,
+                               os.path.join(out, 'dronecan.c'), os.path.join(canard, 'canard.c'), '-o', exe])
+        r = subprocess.run([exe], capture_output=True, text=True, check=True)
+        self.assertEqual(r.stdout.split(), ['0', str(100 * 7 & 0xFF), str(65534 * 7 & 0xFF)])
+
+    def test_dsdlc_one_service_part_generates_both_halves(self):
+        import re
+        tmp = tempfile.mkdtemp()
+        header = support.generate(tmp, {'uavcan.protocol.GetNodeInfo': 'request:decode'}, dsdlc=True)
+        names = sorted(set(re.findall(r'\buavcan_protocol_GetNodeInfo(?:Request|Response)_(?:en|de)code\b', header)))
+        self.assertEqual(names, ['uavcan_protocol_GetNodeInfoRequest_decode', 'uavcan_protocol_GetNodeInfoRequest_encode',
+                                 'uavcan_protocol_GetNodeInfoResponse_decode', 'uavcan_protocol_GetNodeInfoResponse_encode'])
+        with self.assertRaises(config.ConfigError):
+            support.generate(tmp, {'uavcan.protocol.GetNodeInfo': 'reply:decode'}, dsdlc=True)
+
+    def test_dsdlc_decoder_stack_is_bounded(self):
+        canard = os.path.join(ROOT, 'conformance', 'build', 'upstream', 'libcanard')
+        if not os.path.isfile(os.path.join(canard, 'canard.c')):
+            self.skipTest('libcanard not fetched')
+        tmp = tempfile.mkdtemp()
+        ns_dir = os.path.join(tmp, 'sfwabig')
+        os.makedirs(ns_dir)
+        with open(os.path.join(ns_dir, '20041.Big.uavcan'), 'w') as f:
+            f.write('uint8[<60000] data\n')
+        out = tempfile.mkdtemp()
+        support.generate(out, {'sfwabig.Big': 'both'}, dirs=[ns_dir], dsdlc=True)
+        src = os.path.join(out, 't.c')
+        with open(src, 'w') as f:
+            f.write(r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+static uint8_t wire[1500], scratch[SFWABIG_BIG_MAX_SIZE + 64U];
+static struct sfwabig_Big msg;
+static int decode(uint16_t len, int with_scratch) {
+    CanardRxTransfer t; memset(&t, 0, sizeof t);
+    t.payload_head = wire; t.payload_len = len;
+    memset(&msg, 0, sizeof msg);
+    return with_scratch ? sfwabig_Big_decode_scratch(&t, &msg, scratch, (uint16_t)sizeof scratch)
+                        : sfwabig_Big_decode(&t, &msg);
+}
+int main(void) {
+    for (unsigned i = 0; i < sizeof wire; i++) wire[i] = (uint8_t)i;   /* the last array: no length (TAO) */
+    const int a = decode(100, 0);
+    const unsigned na = msg.data.len;
+    const int b = decode(1500, 0);                     /* longer than the stack buffer: refused, not cut */
+    const int c = decode(1500, 1);
+    printf("%d %u %d %d %u %u\n", a, na, b, c, (unsigned)msg.data.len, (unsigned)msg.data.data[1499]);
+    return 0;
+}
+""")
+        exe = os.path.join(out, 't')
+        r = subprocess.run([CC, '-std=c11', '-O0', '-Werror=frame-larger-than=4096', '-I' + out, '-I' + canard, src,
+                            os.path.join(out, 'dronecan.c'), os.path.join(canard, 'canard.c'), '-o', exe],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr[-3000:])       # no 60 KB array on the stack
+        self.assertIn('sfwabig_Big_decode_scratch() takes longer ones', r.stderr)
+        r = subprocess.run([exe], capture_output=True, text=True, check=True)
+        self.assertEqual(r.stdout.split(), ['0', '100', '1', '0', '1500', str(1499 & 0xFF)])
 
 
 if __name__ == '__main__':

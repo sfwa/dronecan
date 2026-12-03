@@ -1,4 +1,4 @@
-"""Size-based codec selection (python3 -m sfwa_dronecan select).  Needs arm-none-eabi-gcc."""
+"""Size-based codec selection (python3 -m sfwa_dronecan select).  Selection needs arm-none-eabi-gcc."""
 
 import json
 import os
@@ -15,6 +15,7 @@ sys.path.insert(0, HERE)
 
 from sfwa_dronecan import config, dsdl, sizing  # noqa: E402
 from test_roundtrip import STANDARD_DIRS  # noqa: E402
+from support import UAVCAN  # noqa: E402
 
 TOOLCHAIN = os.path.join(ROOT, '..', 'toolchains', 'arm-gnu-toolchain-14.3.rel1-darwin-arm64-arm-none-eabi', 'bin')
 GCC = shutil.which('arm-none-eabi-gcc', path=TOOLCHAIN) or shutil.which('arm-none-eabi-gcc')
@@ -67,6 +68,44 @@ class Selection(unittest.TestCase):
         cfg = config.Config('bootloader', 'classic', False, {'uavcan.protocol.NodeStatus': {'*': {'encode'}}})
         with self.assertRaises(sizing.SizingError):
             sizing.select(self.ns, cfg, GCC)
+
+
+class Measurement(unittest.TestCase):
+    """What size selection measures (no cross compiler needed)."""
+
+    def test_size_selection_counts_the_service_types(self):
+        from unittest import mock
+        from sfwa_dronecan import sizing
+        ns = dsdl.load([UAVCAN])
+        cfg = config.Config('full', 'both', False, {}, services=('node',))
+        measured = []
+
+        def cost(self, codecs):
+            measured.append(dict(codecs))
+            return 100 if not codecs else 50           # the interpreter build is the smaller
+
+        with mock.patch.object(sizing.Measurer, 'cost', cost), \
+                mock.patch.object(sizing.Measurer, '_guess_size', staticmethod(lambda cc: 'size')):
+            codecs, _ = sizing.select(ns, cfg, 'cc')
+        self.assertEqual(sorted(codecs), ['uavcan.protocol.GetNodeInfo', 'uavcan.protocol.NodeStatus'])
+        self.assertEqual(set(codecs.values()), {'interpreter'})
+
+    def test_size_selection_measures_what_dsdlc_generates(self):
+        import shutil
+        from unittest import mock
+        from sfwa_dronecan import sizing
+        ns = dsdl.load([UAVCAN])
+        cfg = config.Config('full', 'classic', False,
+                            {'uavcan.protocol.GetNodeInfo': config.parse_spec('request:decode')}, dsdlc=True)
+        final = config.Plan(ns, cfg).modes['uavcan.protocol.GetNodeInfo']
+        with mock.patch.object(sizing.Measurer, '_guess_size', staticmethod(lambda cc: 'size')):
+            m = sizing.Measurer(ns, cfg, 'cc')
+        try:
+            measured = config.Plan(ns, m._config({})).modes['uavcan.protocol.GetNodeInfo']
+        finally:
+            shutil.rmtree(m.tmp, ignore_errors=True)
+        self.assertEqual(final, {'request': {'encode', 'decode'}, 'response': {'encode', 'decode'}})
+        self.assertEqual(measured, final)
 
 
 if __name__ == '__main__':

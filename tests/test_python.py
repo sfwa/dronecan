@@ -4,7 +4,10 @@
 - the conformance vectors (serialization and transport) run through it;
 - nodes on the virtual bus: requests, faults, CAN FD, a C node (generated code and the C node
   services, built as a shared library) getting its ID from the Python allocator, the parameter
-  and firmware update clients, strict encoding and the asyncio adapter.
+  and firmware update clients, strict encoding and the asyncio adapter;
+- message objects: arrays, compounds, unions, hashing and JSON.
+
+The other test_python_*, test_apps and test_drivers_* modules cover the package part by part.
 """
 import asyncio
 import collections
@@ -406,6 +409,116 @@ def rand_scalar(pt, rng):
     if pt.kind == pt.KIND_SIGNED_INT:
         lo, hi = -(1 << (pt.bitlen - 1)), (1 << (pt.bitlen - 1)) - 1
     return rng.randint(lo, hi)
+
+
+class Messages(unittest.TestCase):
+    """Message objects: arrays, compounds, unions, hashing and JSON."""
+
+    def setUp(self):
+        self.dronecan = dronecan
+
+    def test_slice_assignment_capacity(self):
+        dc = self.dronecan
+        m = dc.uavcan.equipment.esc.RawCommand(cmd=[1, 2])
+        limit = dc.get_dronecan_data_type(m.cmd).max_size
+        with self.assertRaises(IndexError):
+            m.cmd[:] = list(range(limit + 1))
+        self.assertEqual(list(m.cmd), [1, 2])
+        m.cmd[:] = list(range(limit))
+        self.assertEqual(len(m.cmd), limit)
+
+    def test_json_string_like_arrays(self):
+        from dronecan.introspect import to_json_compatible_object
+        dc = self.dronecan
+        r = dc.uavcan.protocol.GetNodeInfo.Response(name='org.sfwa.test')
+        self.assertEqual(to_json_compatible_object(r)['name'], 'org.sfwa.test')
+        r.name = [0x6f, 0x6b, 0x01]                       # not printable: stays a list
+        self.assertEqual(to_json_compatible_object(r)['name'], [0x6f, 0x6b, 0x01])
+
+    def test_messages_unhashable(self):
+        dc = self.dronecan
+        a = dc.uavcan.protocol.debug.KeyValue(key='k', value=1)
+        self.assertEqual(a, dc.uavcan.protocol.debug.KeyValue(key='k', value=1))
+        with self.assertRaises(TypeError):
+            hash(a)
+
+    def test_static_arrays_keep_their_size(self):
+        dc = self.dronecan
+        m = dc.uavcan.equipment.ahrs.Solution()
+        q = m.orientation_xyzw                          # float16[4]
+        del q[0]
+        with self.assertRaises(ValueError):             # sent with 4 items: not silently padded
+            m._payload(True)
+        q.append(0.0)                                   # rebuilt in place (pydronecan's idiom): fine
+        m._payload(True)
+        q.clear()
+        with self.assertRaises(ValueError):
+            m._payload(True)
+        m.orientation_xyzw = [1.0, 2.0]                 # field assignment pads, visibly
+        self.assertEqual(list(m.orientation_xyzw), [1.0, 2.0, 0.0, 0.0])
+        m._payload(True)
+        with self.assertRaises(AttributeError):
+            m.orientation_xyzw = [0.0] * 5
+        q = m.orientation_xyzw
+        q.from_bytes(b'')                               # from_bytes() pads as well
+        self.assertEqual(len(q), 4)
+
+    def test_compound_elements_are_copied(self):
+        dc = self.dronecan
+        m = dc.uavcan.protocol.param.GetSet.Response()
+        cmd = dc.uavcan.equipment.actuator.ArrayCommand()
+        item = dc.uavcan.equipment.actuator.Command(actuator_id=1, command_value=0.5)
+        cmd.commands.append(item)
+        item.actuator_id = 2
+        cmd.commands.append(item)
+        item.actuator_id = 3
+        self.assertEqual([c.actuator_id for c in cmd.commands], [1, 2])
+        with self.assertRaises(ValueError):
+            cmd.commands.append(m)                      # not an actuator.Command
+
+    def test_strict_union_checks_active_field(self):
+        import dronecan
+        from dronecan import transport
+        v = dronecan.uavcan.protocol.param.Value()
+        v.real_value = 1e40                              # not representable in float32
+        with self.assertRaises(transport.StrictEncodeError):
+            v._payload(True, strict=True)
+        transport.switch_union_field(v, 'integer_value')
+        v.integer_value = 5
+        self.assertEqual(v._payload(True, strict=True), v._payload(True))     # the stale field is not sent
+        req = dronecan.uavcan.protocol.param.GetSet.Request(name='x')
+        req.value.real_value = 1e40
+        transport.switch_union_field(req.value, 'integer_value')
+        req.value.integer_value = 7
+        req._payload(True, strict=True)
+        req.value.integer_value = 1 << 70                # the active field is still checked
+        with self.assertRaises(transport.StrictEncodeError):
+            req._payload(True, strict=True)
+
+    def test_compound_field_assignment_is_a_copy(self):
+        import dronecan as dc
+        status = dc.uavcan.protocol.NodeStatus(uptime_sec=5)
+        info = dc.uavcan.protocol.GetNodeInfo.Response()
+        info.status = status
+        status.uptime_sec = 9
+        self.assertEqual(info.status.uptime_sec, 5)
+        version = dc.uavcan.protocol.SoftwareVersion(major=1)
+        hw = dc.uavcan.protocol.HardwareVersion(major=2)
+        info.software_version = version
+        info.hardware_version = hw
+        hw.unique_id[0] = 7                      # a nested array of the assigned value
+        self.assertEqual(info.hardware_version.unique_id[0], 0)
+        # The copy keeps the type itself (handlers and introspection compare types).
+        self.assertIs(dc.get_dronecan_data_type(info.status), dc.get_dronecan_data_type(status))
+
+    def test_a_fresh_union_shows_its_first_field(self):
+        import dronecan
+        v = dronecan.uavcan.protocol.param.Value()
+        from dronecan.introspect import to_json_compatible_object
+        self.assertEqual(to_json_compatible_object(v), {'empty': {}})
+        self.assertIn('empty', dronecan.to_yaml(v))
+        v.integer_value = 7
+        self.assertEqual(to_json_compatible_object(v), {'integer_value': 7})
 
 
 if __name__ == '__main__':

@@ -410,7 +410,7 @@ Checks:
 | `c/core/` | The hand-written core: public API, schema access, float16, interpreter, transport, node services, libcanard shim, bootloader transport |
 | `python/sfwa_dronecan/` | DSDL frontend, schema blob and amalgamation emitters, value-list conversion, CLI; `runtime/` the ctypes binding (codec, transport), `vbus.py`, `aio.py` |
 | `python/dronecan/` | The pydronecan-compatible package: `dsdl`, `transport`, `node`, `driver`, `app`, `introspect` |
-| `tests/` | Python package (pydronecan's suite, conformance vectors, virtual-bus nodes with a C node, apps, asyncio), compiler and configuration tests, round trips, fast path vs interpreter, bootloader transport, sanitizer robustness, dsdlc compatibility (libcanard examples and C++ wrapper loopback, on libcanard and on the shim; byte-for-byte against dsdlc), size selection, transport vectors and virtual-bus scenarios, node services |
+| `tests/` | One module per component (see [Testing](#testing)); `support.py` holds the helpers they share |
 | `tools/measure_size.py` | Cortex-M0/M4 flash: interpreter, fast path, and dsdlc + libcanard |
 | `tools/measure_speed.py` | Host encode/decode time: interpreter, fast path, views, and dsdlc + libcanard |
 | `tools/measure_node.py` | Cortex-M0/M4 flash of the transport (against libcanard) and of a node with the services |
@@ -429,4 +429,27 @@ python3 -m unittest discover -s tests
 ```
 
 The conformance run comes first: it fetches the pinned DSDL repository and upstream libraries
-the tests use. The selection test needs `arm-none-eabi-gcc` and skips without it.
+the tests use. The `Selection` tests need `arm-none-eabi-gcc` and skip without it.
+
+| Module | Covers |
+| --- | --- |
+| `test_compiler` | DSDL frontend, configuration, feature switches, service parts, C names, the compat check |
+| `test_roundtrip`, `test_schema_format` | Random round trips through the C value-list tier; schema format 4 |
+| `test_fastpath` | Fast path configuration and pruning, against the interpreter; partial TAO items |
+| `test_selection` | Size-based codec selection |
+| `test_robustness` | Random payloads and blobs under sanitizers |
+| `test_node` | The full-profile transport: vectors, scenarios, sessions, build limits, node services |
+| `test_allocation` | Dynamic node ID allocation: the C client and server, and the Python server |
+| `test_transport` | The bootloader profile: vectors, and what it accepts and refuses |
+| `test_dsdlc_compat` | dsdlc compatibility: libcanard examples, the C++ loopback, byte compatibility, the shim |
+| `test_runtime` | The ctypes runtime: transport, codec, native build |
+| `test_python` | pydronecan's suite, conformance vectors, virtual-bus nodes, values and message objects |
+| `test_python_node` | `dronecan.node` and `dronecan.transport` |
+| `test_python_dsdl` | Loading DSDL into the Python package, and its parser |
+| `test_apps` | `dronecan.app` and the serial tunnel |
+| `test_drivers_slcan` | SLCAN and the POSIX serial port |
+| `test_drivers_network` | UDP multicast and MAVLink CAN, which run an I/O process |
+| `test_drivers_can` | SocketCAN and python-can |
+| `test_drivers_file` | Log file playback and recording |
+| `test_drivers_vbus` | The virtual bus as a driver |
+| `test_drivers_common` | Frames and hooks every driver shares, `make_driver`, the timestamp estimator |
