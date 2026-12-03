@@ -1,12 +1,10 @@
 # sfwa-dronecan
 
-One C11 core and one Python package implementing DroneCAN, with the wire format written
-down once and tested against the specification. MIT licence.
-
-Status: DSDL compiler, schema blob, interpreter, generated fast path with views, size-based codec
-selection, dronecan_dsdlc compatibility mode, the transport (chapter 4.1, CAN FD, redundant
-interfaces), built-in node services, a libcanard compatibility shim, a bootloader transport
-profile, and the Python package (a pydronecan-compatible `dronecan` API on the C core).
+SFWA DroneCAN is C11 core and a Python package implementing DroneCAN, including DSDL compilation, 
+a standard C profile, a lightweight C profile, and compatibility layers for both PyDroneCAN 
+and libcanard. Compared with PyDroneCAN, SFWA DroneCAN offers greater robustness and spec compliance,
+and easier installation. Compared with libcanard, SFWA DroneCAN offers improved spec compliance,
+lower flash utilisation, and much better performance.
 
 ## Generating the library
 
@@ -14,14 +12,10 @@ profile, and the Python package (a pydronecan-compatible `dronecan` API on the C
 PYTHONPATH=python python3 -m sfwa_dronecan generate -o out path/to/DSDL/uavcan path/to/DSDL/dronecan
 ```
 
-This writes `out/dronecan.h` and `out/dronecan.c`: the core, copied verbatim, plus structs,
+This writes `out/dronecan.h` and `out/dronecan.c`: the core plus structs,
 macros (including each type's 16-bit `_CRC_SEED`), generated encoders and decoders, and in the
 full profile the schema blob and interpreter. With no `-t` options every type is included in
-every direction.
-
-Name the types an application uses and the directions it needs, and everything else follows:
-nested types inherit those directions, unused types are left out, and the generated header
-switches off core features no remaining type needs.
+both encode and decode directions.
 
 ```bash
 PYTHONPATH=python python3 -m sfwa_dronecan generate -o out --frame classic \
@@ -32,16 +26,12 @@ PYTHONPATH=python python3 -m sfwa_dronecan generate -o out --frame classic \
 
 Directions are `encode`, `decode` and `view` (decode with byte arrays pointing into the payload
 instead of copied), joined with `+`, or `both`/`all`. `--config file.json` takes the same
-settings as JSON (see `python/sfwa_dronecan/config.py`). `--profile bootloader` drops the
-interpreter and schema, adds the minimal transport (`dc_tiny_*`), and uses no C library. An
-anonymous bootloader node takes no service frames, and a newer single-frame transfer from the
-stream it is reassembling ends that reassembly. A CAN FD bootloader takes classic frames too, but
-a frame over 8 bytes must be marked `DC_FRAME_FLAG_FD`, as in the full transport; a classic
-bootloader refuses every frame marked `DC_FRAME_FLAG_FD`, and both refuse IDs wider than 29 bits.
-`--no-reflective` leaves out the value-list API (`dc_encode_values`, `dc_decode_values`) and the
-schema's data type ID index (`dc_type_find`), which firmware calling the generated per-type
-functions does not need: 448 B less for 20 types on the interpreter (Cortex-M0). It is the default
-with `--dsdlc`, whose API never uses them.
+settings in JSON format (see `python/sfwa_dronecan/config.py`). `--profile bootloader` drops the
+interpreter and schema, adds the minimal version of the transport (`dc_tiny_*`), avoids relying 
+on a C library. `--no-reflective` leaves out the value-list API (`dc_encode_values`, `dc_decode_values`) 
+and the schema's data type ID index (`dc_type_find`), which firmware calling the generated per-type
+functions does not need: this uses 448 B less for 20 types on the interpreter (Cortex-M0). It is 
+the default with `--dsdlc`, whose API never uses them.
 
 ```c
 #include "dronecan.h"
@@ -55,7 +45,7 @@ int32_t len = dc_encode_uavcan_protocol_NodeStatus(&msg, buf, true /* TAO: class
 
 Each configured type is implemented by generated code (the default) or by the table-driven
 interpreter (`--codec NAME=interpreter`); the API is the same either way. `select` builds both
-for your target and keeps the smaller:
+for your target and keeps whichever is smallest:
 
 ```bash
 PYTHONPATH=python python3 -m sfwa_dronecan select --cc arm-none-eabi-gcc \
@@ -63,9 +53,8 @@ PYTHONPATH=python python3 -m sfwa_dronecan select --cc arm-none-eabi-gcc \
 ```
 
 It writes the resolved configuration (`-w`, for `generate -c`) and/or the library (`-o`), and the
-generated banner records the measurement. Once the interpreter is linked, its schema and offset
-tables cover every configured type and each function is an inline call, so the answer is all or
-nothing. On Cortex-M0 (`tools/measure_size.py`: encode and decode every part):
+measurements are recorded in the generated banner. Once the interpreter is linked, its schema and offset
+tables cover every configured type. On Cortex-M0 (`tools/measure_size.py`: encode and decode every part):
 
 | Types | Generated code | Interpreter | Interpreter, `--no-reflective` |
 | --- | --- | --- | --- |
