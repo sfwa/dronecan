@@ -230,6 +230,11 @@ class CompoundType(Type):
         return self.full_name
 
     def get_data_type_signature(self):
+        if self.override_signature is not None:
+            # OVERRIDE_SIGNATURE is the whole wire signature, as the generator and the C library
+            # take it: it is not extended with nested types' signatures (sfwa-dronecan; pydronecan
+            # extended it, which no published type with the directive has a nested type to notice).
+            return self.override_signature
         if self._data_type_signature is None:
             sig = Signature(self.get_dsdl_signature())
             fields = self.request_fields + self.response_fields if self.kind == CompoundType.KIND_SERVICE \

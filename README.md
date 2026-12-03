@@ -365,6 +365,16 @@ What changes against pydronecan:
   allocators never grant 126 or 127 from a restored binding (a seed, a stored table, a node seen
   there), since allocation clients refuse them: the ID stays occupied and the unique ID is given
   an allocatable one.
+- MAVCAN applies `set_bus()` and filter changes while it plays a MAVLink log (they were dropped
+  with the refused sends), and refuses a `mavlink_target_system` outside 0..255 before starting
+  the worker. `OVERRIDE_SIGNATURE` is the whole wire signature in the pydronecan-compatible
+  parser too, as in the generator and the C library (pydronecan extended it with nested types'
+  signatures; no published type with the directive has a nested type). The SocketCAN ctypes
+  fallback closes its descriptor once. Without the libcanard shim, a dsdlc `X_decode()` gathers
+  the transfer on the stack in at most `DC_CANARD_DECODE_STACK` bytes (1024 by default, enough
+  for every type in the DroneCAN DSDL set); `X_decode_scratch(transfer, msg, buffer, size)`
+  takes the caller's buffer for longer ones, and a transfer longer than the buffer is refused
+  rather than cut short. The compiler names each type whose transfers can exceed the bound.
 
 Checks:
 

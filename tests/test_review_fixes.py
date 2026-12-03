@@ -30,6 +30,13 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Thirty-ninth review:
+- MAVCAN applies bus and filter changes while it plays a log, and refuses a target system outside
+  0..255 before starting the worker; OVERRIDE_SIGNATURE is the whole wire signature in the
+  pydronecan-compatible parser too; the SocketCAN fallback closes its descriptor once; the dsdlc
+  decoders gather on the stack in at most DC_CANARD_DECODE_STACK bytes (X_decode_scratch takes
+  the caller's buffer).
+
 Thirty-eighth review:
 - MAVCAN refuses a bus number outside 1..256 in its constructor, before the worker starts (as
   set_bus() does); the C and Python allocators never grant 126 or 127 from a restored binding:
@@ -2256,8 +2263,8 @@ int main(void) {
 }
 """)
         exe = os.path.join(out, 't')
-        subprocess.check_call([CC, '-std=c11', '-w', '-I' + out, '-I' + canard, src, os.path.join(out, 'dronecan.c'),
-                               os.path.join(canard, 'canard.c'), '-o', exe])
+        subprocess.check_call([CC, '-std=c11', '-w', '-DDC_CANARD_DECODE_STACK=65535U', '-I' + out, '-I' + canard, src,
+                               os.path.join(out, 'dronecan.c'), os.path.join(canard, 'canard.c'), '-o', exe])
         r = subprocess.run([exe], capture_output=True, text=True, check=True)
         self.assertEqual(r.stdout.split(), ['0', str(100 * 7 & 0xFF), str(65534 * 7 & 0xFF)])
 
@@ -6572,6 +6579,147 @@ int main(void)
             self.assertIsNone(srv._allocation_table.get_unique_id(126))
         finally:
             srv.close()
+
+
+class ThirtyNinthReview(unittest.TestCase):
+    def test_mavcan_log_playback_takes_bus_changes(self):
+        import queue
+        import threading
+        import time
+        import types
+        from unittest import mock
+        mavcan, mavutil = _fake_pymavlink()
+        EXT = 1 << 31
+
+        class Msg:
+            def __init__(self, bus, can_id):
+                self.bus, self.id, self.data, self.len = bus, can_id | EXT, [0xC0], 1
+            def get_type(self): return 'CAN_FRAME'
+            def get_srcSystem(self): return 1
+
+        inbox = [Msg(1, 0x1001), Msg(0, 0x1002)]
+
+        class Log:
+            fd = None
+            def recv_match(self, **kw):
+                time.sleep(0.001)
+                return inbox.pop(0) if inbox else None
+            def packet_loss(self): return 0.0
+            def close(self): pass
+
+        mavutil.mavlogfile = Log
+        mavutil.mavlink_connection = lambda url, **kw: Log()
+        mavutil.mavlink = types.SimpleNamespace(MAV_COMP_ID_MAVCAN=1, MAV_CMD_CAN_FORWARD=32000)
+        tx, rx, stop = queue.Queue(), queue.Queue(), queue.Queue()
+        tx.put(mavcan.ControlMessage('BusNum', 1))         # set_bus(2) during playback
+        with mock.patch.object(mavcan, 'signal', types.SimpleNamespace(signal=lambda *a: None, SIGINT=None,
+                                                                       SIG_IGN=None)):
+            w = threading.Thread(target=mavcan.io_process, args=('flight.tlog', 0, 1, 115200, tx, rx, stop, os.getpid()),
+                                 daemon=True)
+            w.start()
+            deadline = time.monotonic() + 10
+            while inbox and time.monotonic() < deadline:
+                time.sleep(0.01)
+            time.sleep(0.1)
+            stop.put('QUIT')
+            w.join(5)
+        got = []
+        while not rx.empty():
+            got.append(rx.get().id)
+        self.assertEqual(got, [0x1001])
+
+    def test_mavcan_refuses_a_target_system_mavlink_cannot_carry(self):
+        import multiprocessing
+        from unittest import mock
+        from dronecan.driver.common import DriverError
+        mavcan, _ = _fake_pymavlink()
+        started = []
+        with mock.patch.object(multiprocessing, 'Process', lambda *a, **kw: started.append(1)):
+            for bad in (256, -1, True, 1.5, '1'):
+                with self.assertRaises(DriverError, msg=repr(bad)):
+                    mavcan.MAVCAN('udp:x', mavlink_target_system=bad)
+        self.assertEqual(started, [])
+
+    def test_override_signature_is_the_whole_wire_signature(self):
+        from dronecan.dsdl import parser
+        tmp = tempfile.mkdtemp()
+        ns_dir = os.path.join(tmp, 'sfwaover')
+        os.makedirs(ns_dir)
+        with open(os.path.join(ns_dir, '20050.Wrapped.uavcan'), 'w') as f:
+            f.write('OVERRIDE_SIGNATURE 0x0123456789abcdef\n\nuavcan.protocol.NodeStatus status\nuint8 x\n')
+        t = [t for t in parser.parse_namespaces([ns_dir], [UAVCAN]) if t.full_name == 'sfwaover.Wrapped'][0]
+        front = dsdl.load([ns_dir, UAVCAN]).types['sfwaover.Wrapped']
+        self.assertEqual((t.get_data_type_signature(), front.data_type_signature()),
+                         (0x0123456789ABCDEF, 0x0123456789ABCDEF))
+
+    def test_socketcan_fallback_closes_its_descriptor_once(self):
+        if not sys.platform.startswith('linux'):
+            self.skipTest('SocketCAN is Linux only')
+        script = """
+import importlib, socket
+if hasattr(socket, 'CAN_RAW'):
+    del socket.CAN_RAW
+sc = importlib.import_module('dronecan.driver.socketcan')
+assert not sc.NATIVE_SOCKETCAN
+closed = []
+class FakeLibc:
+    def close(self, fd):
+        closed.append(fd)
+        return 0
+sc.libc = FakeLibc()
+s = sc.CANSocket(5)
+s.close()
+s.close()                       # 5 may be another socket's by now
+print(closed, s.fileno())
+"""
+        env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, 'python'))
+        out = subprocess.run([sys.executable, '-c', script], env=env, capture_output=True, text=True)
+        self.assertEqual(out.stdout.strip(), '[5] -1', out.stderr[-2000:])
+
+    def test_dsdlc_decoder_stack_is_bounded(self):
+        canard = os.path.join(ROOT, 'conformance', 'build', 'upstream', 'libcanard')
+        if not os.path.isfile(os.path.join(canard, 'canard.c')):
+            self.skipTest('libcanard not fetched')
+        tmp = tempfile.mkdtemp()
+        ns_dir = os.path.join(tmp, 'sfwabig')
+        os.makedirs(ns_dir)
+        with open(os.path.join(ns_dir, '20041.Big.uavcan'), 'w') as f:
+            f.write('uint8[<60000] data\n')
+        out = tempfile.mkdtemp()
+        generate(out, {'sfwabig.Big': 'both'}, dirs=[ns_dir], dsdlc=True)
+        src = os.path.join(out, 't.c')
+        with open(src, 'w') as f:
+            f.write(r"""
+#include <stdio.h>
+#include <string.h>
+#include "dronecan.h"
+static uint8_t wire[1500], scratch[SFWABIG_BIG_MAX_SIZE + 64U];
+static struct sfwabig_Big msg;
+static int decode(uint16_t len, int with_scratch) {
+    CanardRxTransfer t; memset(&t, 0, sizeof t);
+    t.payload_head = wire; t.payload_len = len;
+    memset(&msg, 0, sizeof msg);
+    return with_scratch ? sfwabig_Big_decode_scratch(&t, &msg, scratch, (uint16_t)sizeof scratch)
+                        : sfwabig_Big_decode(&t, &msg);
+}
+int main(void) {
+    for (unsigned i = 0; i < sizeof wire; i++) wire[i] = (uint8_t)i;   /* the last array: no length (TAO) */
+    const int a = decode(100, 0);
+    const unsigned na = msg.data.len;
+    const int b = decode(1500, 0);                     /* longer than the stack buffer: refused, not cut */
+    const int c = decode(1500, 1);
+    printf("%d %u %d %d %u %u\n", a, na, b, c, (unsigned)msg.data.len, (unsigned)msg.data.data[1499]);
+    return 0;
+}
+""")
+        exe = os.path.join(out, 't')
+        r = subprocess.run([CC, '-std=c11', '-O0', '-Werror=frame-larger-than=4096', '-I' + out, '-I' + canard, src,
+                            os.path.join(out, 'dronecan.c'), os.path.join(canard, 'canard.c'), '-o', exe],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr[-3000:])       # no 60 KB array on the stack
+        self.assertIn('sfwabig_Big_decode_scratch() takes longer ones', r.stderr)
+        r = subprocess.run([exe], capture_output=True, text=True, check=True)
+        self.assertEqual(r.stdout.split(), ['0', '100', '1', '0', '1500', str(1499 & 0xFF)])
 
 
 if __name__ == '__main__':

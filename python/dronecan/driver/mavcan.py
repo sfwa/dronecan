@@ -225,13 +225,14 @@ def io_process(url, bus, target_system, baudrate, tx_queue, rx_queue, exit_queue
                 close_quietly(conn)
                 return
             frame = tx_queue.get()
+            if isinstance(frame, ControlMessage):
+                # Settings apply to a log too: its records are filtered by the bus (sfwa-dronecan).
+                handle_control_message(frame)
+                continue
             if readonly:
                 if not dropped_readonly:
                     logger.warning('mavcan: %s is a read-only log; queued frames are dropped', url)
                     dropped_readonly = True
-                continue
-            if isinstance(frame, ControlMessage):
-                handle_control_message(frame)
                 continue
             message_id = frame.id
             if frame.extended:
@@ -329,6 +330,11 @@ class MAVCAN(AbstractDriver):
         # no CAN_FRAME carries, so nothing was sent or received (sfwa-dronecan).
         self.bus = self._bus_index(kwargs.get('bus_number', 1))
         self.target_system = kwargs.get('mavlink_target_system', 0)
+        if isinstance(self.target_system, bool) or not isinstance(self.target_system, int) or \
+                not 0 <= self.target_system <= 255:
+            # A MAVLink system ID is a uint8 (0: the first vehicle heard); the worker could not
+            # send to any other (sfwa-dronecan).
+            raise DriverError('invalid mavlink_target_system %r (0 to 255)' % (self.target_system,))
         self.filter_list = None
         baudrate = kwargs.get('baudrate', 115200)
 

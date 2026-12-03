@@ -164,7 +164,11 @@ except Exception:
             return self.fd
 
         def close(self):
-            libc.close(self.fd)
+            # Once: after the first close the number is free, and may already be another socket's
+            # or file's (sfwa-dronecan). Later reads and writes fail with EBADF, as on a closed socket.
+            fd, self.fd = self.fd, -1
+            if fd >= 0:
+                libc.close(fd)
 
     def get_socket(ifname):
         socket_fd = libc.socket(AF_CAN, socket.SOCK_RAW, CAN_RAW)      # the protocol is CAN_RAW

@@ -516,7 +516,16 @@ def dsdlc_declarations(plan, fp):
            '#define DC_CANARD_TAO(t) true', '#endif']
     if not shim:
         out += ['/* Copy a libcanard transfer (possibly scattered over buffer blocks) into contiguous memory. */',
-                'uint16_t dc_canard_gather(const CanardRxTransfer* t, uint8_t* buf, uint16_t cap);']
+                'uint16_t dc_canard_gather(const CanardRxTransfer* t, uint8_t* buf, uint16_t cap);',
+                '/* X_decode() gathers a transfer on the stack, in at most DC_CANARD_DECODE_STACK bytes (the part plus',
+                ' * CAN FD padding when that is less); X_decode_scratch() gathers it in the caller\'s buffer instead.',
+                ' * A transfer longer than the buffer, where the part allows it, is refused rather than cut short. */',
+                '#ifndef DC_CANARD_DECODE_STACK',
+                '#define DC_CANARD_DECODE_STACK 1024U',
+                '#endif',
+                '#if DC_CANARD_DECODE_STACK > 0xFFFF',
+                '#error "DC_CANARD_DECODE_STACK is at most 65535: a libcanard transfer\'s length is 16 bits"',
+                '#endif']
     for t, pname, p in dsdlc_parts(plan, fp):
         d = define(t, pname)
         out += ['static inline uint32_t %s_encode(struct %s* msg, uint8_t* buffer' % (p, p),
@@ -529,11 +538,22 @@ def dsdlc_declarations(plan, fp):
             out += ['    return dc_decode_%s(transfer->payload_head, transfer->payload_len, msg, DC_CANARD_TAO(transfer)) < 0;'
                     % p, '}']
         else:
-            # The part plus CAN FD padding, but no more than a libcanard transfer can hold (its
-            # payload_len is 16 bits): a 65599-byte buffer would make the capacity wrap to 63.
-            out += ['    uint8_t buf[%s_MAX_SIZE + 64U > 0xFFFFU ? 0xFFFFU : %s_MAX_SIZE + 64U];' % (d, d),
-                    '    const uint16_t n = dc_canard_gather(transfer, buf, (uint16_t)sizeof buf);',
-                    '    return dc_decode_%s(buf, n, msg, DC_CANARD_TAO(transfer)) < 0;' % p, '}']
+            # Gathered into bounded storage (sfwa-dronecan): the stack buffer is the part plus CAN FD
+            # padding, but no more than DC_CANARD_DECODE_STACK (at most 65535, so the capacity cannot
+            # wrap); a type with a larger MAX_SIZE would otherwise put it all on a task's stack.
+            out[-1:] = ['static inline bool %s_decode_scratch(const CanardRxTransfer* transfer, struct %s* msg,' % (p, p),
+                        '                                     uint8_t* scratch, uint16_t cap) {',
+                        '    if (transfer->payload_len > cap && cap < %s_MAX_SIZE + 64U) return true;   /* would be cut short */' % d,
+                        '    const uint16_t n = dc_canard_gather(transfer, scratch, cap);',
+                        '    return dc_decode_%s(scratch, n, msg, DC_CANARD_TAO(transfer)) < 0;' % p, '}',
+                        '#if %s_MAX_SIZE + 64U > DC_CANARD_DECODE_STACK' % d,
+                        '#pragma message("%s_decode() takes transfers up to DC_CANARD_DECODE_STACK bytes; '
+                        '%s_decode_scratch() takes longer ones")' % (p, p),
+                        '#endif',
+                        'static inline bool %s_decode(const CanardRxTransfer* transfer, struct %s* msg) {' % (p, p),
+                        '    uint8_t buf[%s_MAX_SIZE + 64U < DC_CANARD_DECODE_STACK ? %s_MAX_SIZE + 64U : DC_CANARD_DECODE_STACK];'
+                        % (d, d),
+                        '    return %s_decode_scratch(transfer, msg, buf, (uint16_t)sizeof buf);' % p, '}']
     services = {}
     for t, pname, p in dsdlc_parts(plan, fp):
         if t.kind == 'service':
