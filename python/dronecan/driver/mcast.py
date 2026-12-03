@@ -292,7 +292,9 @@ class mcast(AbstractDriver):
     CLOSE_TIMEOUT = 2.0     # s close() waits for the I/O process
 
     def close(self):
-        if self.proc is not None and self.proc.is_alive():
+        if self.proc is None:
+            return
+        if self.proc.is_alive():
             try:
                 self.exit_queue.put_nowait("QUIT")
             except queue.Full:
@@ -303,9 +305,12 @@ class mcast(AbstractDriver):
                 logger.warning('mcast: the I/O process did not stop; terminating it')
                 self.proc.terminate()
                 self.proc.join(self.CLOSE_TIMEOUT)
-                cancel = getattr(self.tx_queue, 'cancel_join_thread', None)
-                if cancel is not None:
-                    cancel()                       # its frames have no reader now
+        # The worker is gone, however it stopped (it takes QUIT before draining the queue): frames
+        # still queued have no reader, and the queue's feeder thread, blocked on a full pipe, would
+        # hold up the interpreter's exit (sfwa-dronecan).
+        cancel = getattr(self.tx_queue, 'cancel_join_thread', None)
+        if cancel is not None:
+            cancel()
 
     def __del__(self):
         self.close()

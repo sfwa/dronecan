@@ -375,6 +375,12 @@ What changes against pydronecan:
   for every type in the DroneCAN DSDL set); `X_decode_scratch(transfer, msg, buffer, size)`
   takes the caller's buffer for longer ones, and a transfer longer than the buffer is refused
   rather than cut short. The compiler names each type whose transfers can exceed the bound.
+- Multicast and MAVCAN `close()` detach the transmit queue's feeder however the worker stopped
+  (it can take QUIT with frames still queued), so a feeder blocked on a full pipe no longer holds
+  up interpreter exit. Decoding sizes its value array from the payload rather than the type's
+  largest instance (one element of a `uint64[<=8000]` took half a million values). SocketCAN
+  configures its socket before starting the writer thread, and closes it if that fails. The
+  python-can driver compares python-can versions as numbers (as strings, 10.0 sorted before 4.0).
 
 Checks:
 

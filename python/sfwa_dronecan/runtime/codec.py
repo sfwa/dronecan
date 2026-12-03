@@ -85,7 +85,11 @@ class Codec:
         lib = self._lib
         data = bytes(data)
         p = t.response if part == PART_RESPONSE else t.request
-        cap = p.max_bitlen(tao=False) + 16
+        # Values for the payload at hand, not for the type's largest instance (a uint64[<=65535]
+        # would take millions of them for one element): one per payload bit covers every
+        # primitive, and a payload that needs more (counts, tags, empty structures) grows it on
+        # "buffer too small" (sfwa-dronecan).
+        cap = min(p.max_bitlen(tao=False), 8 * len(data)) + 16
         while True:
             arr = (native.Value * cap)()
             count, bits = ctypes.c_uint32(), ctypes.c_uint32()

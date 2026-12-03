@@ -30,6 +30,12 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Fortieth review:
+- multicast and MAVCAN close() detach the transmit queue's feeder however the worker stopped;
+  decoding sizes its value array from the payload, not the type's largest instance; SocketCAN
+  configures its socket before starting the writer and closes it when that fails; python-can
+  versions are compared as numbers.
+
 Thirty-ninth review:
 - MAVCAN applies bus and filter changes while it plays a log, and refuses a target system outside
   0..255 before starting the worker; OVERRIDE_SIGNATURE is the whole wire signature in the
@@ -6720,6 +6726,132 @@ int main(void) {
         self.assertIn('sfwabig_Big_decode_scratch() takes longer ones', r.stderr)
         r = subprocess.run([exe], capture_output=True, text=True, check=True)
         self.assertEqual(r.stdout.split(), ['0', '100', '1', '0', '1500', str(1499 & 0xFF)])
+
+
+class FortiethReview(unittest.TestCase):
+    def _close_after_clean_exit(self, driver, alive_at_close):
+        import queue
+        import types
+        calls = []
+
+        class Proc:
+            alive = alive_at_close
+            def is_alive(self): return self.alive
+            def join(self, timeout=None):
+                calls.append(('join', timeout))
+                self.alive = False                      # took QUIT and exited, frames still queued
+            def terminate(self): calls.append(('terminate',))
+
+        driver.proc = Proc()
+        driver.exit_queue = queue.Queue()
+        driver.tx_queue = types.SimpleNamespace(cancel_join_thread=lambda: calls.append(('cancel',)))
+        driver.close()
+        driver.proc = None
+        self.assertIn(('cancel',), calls)
+        self.assertNotIn(('terminate',), calls)
+
+    def test_mcast_and_mavcan_close_detach_queued_frames(self):
+        import importlib
+        from dronecan.driver.common import AbstractDriver
+        mcast = importlib.import_module('dronecan.driver.mcast')
+        mavcan, _ = _fake_pymavlink()
+        for cls in (mcast.mcast, mavcan.MAVCAN):
+            for alive in (True, False):                 # stopping now, or exited before close()
+                d = cls.__new__(cls)
+                AbstractDriver.__init__(d)
+                with self.subTest(cls=cls.__name__, alive=alive):
+                    self._close_after_clean_exit(d, alive)
+
+    def test_decode_values_follow_the_payload(self):
+        from sfwa_dronecan.runtime import codec
+        from sfwa_dronecan.runtime.codec import Codec
+        tmp = tempfile.mkdtemp()
+        ns_dir = os.path.join(tmp, 'sfwawide')
+        os.makedirs(ns_dir)
+        with open(os.path.join(ns_dir, '20060.Wide.uavcan'), 'w') as f:
+            f.write('uint64[<=8000] data\n')                     # 64 KB: half a million values at most
+        t = dsdl.load([ns_dir]).types['sfwawide.Wide']
+        c = Codec([t])
+        caps = []
+        real = c._lib
+
+        class Lib:
+            def __getattr__(self, name):
+                return getattr(real, name)
+
+            def dcpy_decode(self, *a):
+                caps.append(a[7])                       # the value array's capacity
+                return real.dcpy_decode(*a)
+
+        c._lib = Lib()
+        values, _ = c.decode(t, codec.PART_REQUEST, (7).to_bytes(8, 'little'), True)   # one element (TAO)
+        self.assertEqual([v for _, v in values], [1, 7])
+        self.assertLess(max(caps), 1000)                # not half a million
+        # A payload with more values than bits (empty structures) still decodes, by growing.
+        with open(os.path.join(ns_dir, 'Empty.uavcan'), 'w') as f:
+            f.write('')
+        with open(os.path.join(ns_dir, '20061.Many.uavcan'), 'w') as f:
+            f.write('Empty[200] e\nuint8 x\n')
+        m = dsdl.load([ns_dir]).types['sfwawide.Many']
+        values, _ = Codec([m]).decode(m, codec.PART_REQUEST, b'\x05', True)
+        self.assertEqual(values[-1][1], 5)
+
+    def test_socketcan_failed_setup_leaves_no_socket_or_writer(self):
+        import importlib
+        import threading
+        sc = importlib.import_module('dronecan.driver.socketcan')
+        if not sc.NATIVE_SOCKETCAN:
+            self.skipTest('native SocketCAN only')
+        closed = []
+        r_fd, w_fd = os.pipe()
+
+        class Sock:
+            def fileno(self): return r_fd
+            def setsockopt(self, level, *a):
+                if level == sc.socket.SOL_SOCKET:
+                    raise OSError(95, 'timestamping not supported')
+            def close(self): closed.append(1)
+
+        def writers():
+            return [t for t in threading.enumerate() if t.name == 'socketcan_writer' and t.is_alive()]
+
+        before = len(writers())
+        saved = sc.get_socket
+        sc.get_socket = lambda name: Sock()
+        try:
+            with self.assertRaises(OSError):
+                sc.SocketCAN('vcan0')
+        finally:
+            sc.get_socket = saved
+            os.close(r_fd)
+            os.close(w_fd)
+        self.assertEqual((closed, len(writers())), ([1], before))
+
+    def test_python_can_versions_compare_as_numbers(self):
+        import queue
+        import time
+        import types
+        from unittest import mock
+        from dronecan.driver import python_can
+        from dronecan.driver.common import CANFrame
+        if python_can.PythonCAN is None:
+            self.skipTest('python-can not installed')
+
+        class Message:                                  # python-can 4 and later: no extended_id
+            def __init__(self, arbitration_id, is_extended_id, dlc, data):
+                self.arbitration_id, self.is_extended_id, self.data = arbitration_id, is_extended_id, data
+
+        sent = []
+        d = python_can.PythonCAN.__new__(python_can.PythonCAN)
+        d._bus = types.SimpleNamespace(send=sent.append)
+        d._write_queue, d._write_feedback_queue = queue.Queue(), queue.Queue()
+        d._writer_thread_should_stop, d._close_deadline = True, time.monotonic() + 5
+        d._write_queue.put(CANFrame(0x1001, bytearray(b'\xc0'), True))
+        with mock.patch.object(python_can, 'can', types.SimpleNamespace(__version__='10.0.0', Message=Message)):
+            d._writer_thread_loop()
+        self.assertIsInstance(d._write_feedback_queue.get_nowait(), CANFrame)   # sent, not an error
+        self.assertEqual([(m.arbitration_id, m.is_extended_id) for m in sent], [(0x1001, True)])
+        self.assertEqual((python_can._version('4.6.1'), python_can._version('10.0.0rc1')), ((4, 6, 1), (10, 0, 0)))
 
 
 if __name__ == '__main__':

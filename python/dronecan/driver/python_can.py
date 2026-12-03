@@ -11,6 +11,8 @@ import os
 import errno
 import time
 import threading
+import functools
+import re
 from logging import getLogger
 
 from .common import DriverError, TxQueueFullError, CANFrame, AbstractDriver, frame_for_wire
@@ -23,6 +25,16 @@ except ImportError:
     import Queue as queue
 
 logger = getLogger(__name__)
+
+
+@functools.lru_cache(maxsize=8)
+def _version(text):
+    '''(major, minor, patch) of a version string: compared as numbers, so 10.0 is after 4.0'''
+    parts = []
+    for piece in str(text).split('.')[:3]:
+        m = re.match(r'\d+', piece)
+        parts.append(int(m.group()) if m else 0)
+    return tuple(parts + [0] * (3 - len(parts)))
 
 try:
     import can
@@ -99,7 +111,9 @@ else:
                 try:
                     while True:
                         try:
-                            if can.__version__ >= '4.0.0':
+                            # is_extended_id since python-can 3.0; 4.0 removed extended_id. Compared
+                            # as numbers: as strings, '10.0.0' sorted before '4.0.0' (sfwa-dronecan).
+                            if _version(can.__version__) >= (3, 0, 0):
                                 msg = can.Message(
                                     arbitration_id=frame.id,
                                     is_extended_id=frame.extended,

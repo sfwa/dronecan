@@ -225,9 +225,17 @@ class SocketCAN(AbstractDriver):
         self._fd_flags = CANFD_BRS if _extras.get('bitrate_switch') else 0
 
         self.socket = get_socket(interface)
-
-        self._poll_rx = select.poll()
-        self._poll_rx.register(self.socket.fileno(), select.POLLIN | select.POLLPRI | select.POLLERR)
+        try:
+            # Configured before the writer starts: a failure here (timestamping refused, say)
+            # closes the socket and leaves no thread behind (sfwa-dronecan).
+            if NATIVE_SOCKETCAN:
+                self.socket.setsockopt(socket.SOL_SOCKET, SO_TIMESTAMP, 1)
+                self.socket.setsockopt(SOL_CAN_RAW, CAN_RAW_FD_FRAMES, 1)
+            self._poll_rx = select.poll()
+            self._poll_rx.register(self.socket.fileno(), select.POLLIN | select.POLLPRI | select.POLLERR)
+        except BaseException:
+            self.socket.close()
+            raise
 
         self._writer_thread_should_stop = False
         self._close_deadline = None
@@ -238,10 +246,6 @@ class SocketCAN(AbstractDriver):
         self._writer_thread.daemon = True
         self._writer_thread.start()
 
-        # Timestamping
-        if NATIVE_SOCKETCAN:
-            self.socket.setsockopt(socket.SOL_SOCKET, SO_TIMESTAMP, 1)
-            self.socket.setsockopt(SOL_CAN_RAW, CAN_RAW_FD_FRAMES, 1)
         ppm = lambda x: x / 1e6
         milliseconds = lambda x: x * 1e-3
 
