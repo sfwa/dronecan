@@ -30,6 +30,10 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Forty-first review:
+- SLCAN close() detaches the transmit queue's feeder however the worker stopped, including a
+  worker that exited on its own before close().
+
 Fortieth review:
 - multicast and MAVCAN close() detach the transmit queue's feeder however the worker stopped;
   decoding sizes its value array from the payload, not the type's largest instance; SocketCAN
@@ -6852,6 +6856,33 @@ class FortiethReview(unittest.TestCase):
         self.assertIsInstance(d._write_feedback_queue.get_nowait(), CANFrame)   # sent, not an error
         self.assertEqual([(m.arbitration_id, m.is_extended_id) for m in sent], [(0x1001, True)])
         self.assertEqual((python_can._version('4.6.1'), python_can._version('10.0.0rc1')), ((4, 6, 1), (10, 0, 0)))
+
+
+class FortyFirstReview(unittest.TestCase):
+    def test_slcan_close_detaches_queued_frames_however_the_worker_stopped(self):
+        import types
+        from dronecan.driver.slcan import SLCAN
+        for alive in (False, True):                     # exited on its own, or stops on IPC_COMMAND_STOP
+            calls = []
+
+            class Proc:
+                exitcode = None if alive else 1
+                def is_alive(self): return self.exitcode is None
+                def join(self, timeout=None):
+                    calls.append('join')
+                    self.exitcode = 0
+                def terminate(self): calls.append('terminate')
+
+            d = SLCAN.__new__(SLCAN)
+            d._proc = Proc()
+            d._tx_queue = types.SimpleNamespace(put=lambda item, timeout=None: calls.append('stop'),
+                                                cancel_join_thread=lambda: calls.append('cancel'))
+            d._logging_thread = types.SimpleNamespace(join=lambda: None)
+            d._stopping = False
+            d.close()
+            with self.subTest(alive=alive):
+                self.assertIn('cancel', calls)
+                self.assertNotIn('terminate', calls)
 
 
 if __name__ == '__main__':

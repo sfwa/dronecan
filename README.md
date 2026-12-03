@@ -381,6 +381,8 @@ What changes against pydronecan:
   largest instance (one element of a `uint64[<=8000]` took half a million values). SocketCAN
   configures its socket before starting the writer thread, and closes it if that fails. The
   python-can driver compares python-can versions as numbers (as strings, 10.0 sorted before 4.0).
+- SLCAN `close()` detaches its transmit queue's feeder too, however the worker stopped: one that
+  exited on its own (after an adapter failure) left it blocked, holding up interpreter exit.
 
 Checks:
 

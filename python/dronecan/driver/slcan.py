@@ -854,10 +854,6 @@ class SLCAN(AbstractDriver):
                     self._proc.terminate()
                 except Exception as ex:
                     logger.error('Failed to terminate the IO process [%r]', ex, exc_info=True)
-                # Frames still queued have no reader now: do not wait at exit to flush them.
-                cancel = getattr(self._tx_queue, 'cancel_join_thread', None)
-                if cancel is not None:
-                    cancel()
                 try:
                     if self._proc.is_alive():
                         logger.error('IO process refused to terminate, escalating to SIGKILL')
@@ -866,6 +862,12 @@ class SLCAN(AbstractDriver):
                 except Exception as ex:
                     logger.critical('Failed to kill the IO process [%r]', ex, exc_info=True)
 
+        # The worker is gone, however it stopped (on its own after an adapter failure too): frames
+        # still queued have no reader, and the queue's feeder thread, blocked on a full pipe, would
+        # hold up the interpreter's exit (sfwa-dronecan).
+        cancel = getattr(self._tx_queue, 'cancel_join_thread', None)
+        if cancel is not None:
+            cancel()
         self._stopping = True
         self._logging_thread.join()
 
