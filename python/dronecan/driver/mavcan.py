@@ -320,11 +320,14 @@ class MAVCAN(AbstractDriver):
     """
 
     OPEN_TIMEOUT = 10.0     # s the constructor waits for the I/O process to open the link
+    proc = None             # until the worker starts: close() (and __del__) after a refused constructor
     CLOSE_TIMEOUT = 3.0     # s close() waits for the I/O process (its reconnect sleeps 1 s)
 
     def __init__(self, url, **kwargs):
         super(MAVCAN, self).__init__()
-        self.bus = kwargs.get('bus_number', 1) - 1
+        # Checked before the worker starts, as set_bus() checks it: bus 0 became index -1, which
+        # no CAN_FRAME carries, so nothing was sent or received (sfwa-dronecan).
+        self.bus = self._bus_index(kwargs.get('bus_number', 1))
         self.target_system = kwargs.get('mavlink_target_system', 0)
         self.filter_list = None
         baudrate = kwargs.get('baudrate', 115200)
@@ -436,12 +439,18 @@ class MAVCAN(AbstractDriver):
         '''set list of message IDs to accept, sent to the remote capture node with mavcan'''
         return self.filter_list
 
+    @staticmethod
+    def _bus_index(busnum):
+        '''the 0-based index MAVLink carries (a uint8) for a bus number from 1'''
+        if isinstance(busnum, bool) or not isinstance(busnum, int) or not 1 <= busnum <= 256:
+            raise DriverError('invalid bus %r (bus numbers are 1 to 256)' % (busnum,))
+        return busnum - 1
+
     def set_bus(self, busnum):
         '''set the remote bus number to attach to'''
-        if busnum <= 0:
-            raise DriverError('invalid bus %s' % busnum)
-        self._control(ControlMessage('BusNum', busnum - 1))
-        self.bus = busnum - 1
+        index = self._bus_index(busnum)
+        self._control(ControlMessage('BusNum', index))
+        self.bus = index
 
     def get_bus(self):
         '''get the remote bus number we are attached to'''

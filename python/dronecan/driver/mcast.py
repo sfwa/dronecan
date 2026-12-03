@@ -288,6 +288,7 @@ class mcast(AbstractDriver):
         await_io_open(self, 'mcast', opened, self.OPEN_TIMEOUT)
 
     OPEN_TIMEOUT = 10.0     # s the constructor waits for the I/O process to open the sockets
+    proc = None             # until the worker starts: close() (and __del__) after a refused constructor
     CLOSE_TIMEOUT = 2.0     # s close() waits for the I/O process
 
     def close(self):

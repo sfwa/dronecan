@@ -360,6 +360,11 @@ What changes against pydronecan:
   `mavlink_target_system`, or the first sender seen) on its bus, not every vehicle and bus on the
   link. An SLCAN CLI command waits at most its own timeout (1 s by default) for room in the
   transmit queue, then raises TxQueueFullError.
+- MAVCAN refuses a `bus_number` outside 1..256 in its constructor, before the worker starts, as
+  `set_bus()` does (bus 0 became index -1, so nothing was sent or received). The C and Python
+  allocators never grant 126 or 127 from a restored binding (a seed, a stored table, a node seen
+  there), since allocation clients refuse them: the ID stays occupied and the unique ID is given
+  an allocatable one.
 
 Checks:
 

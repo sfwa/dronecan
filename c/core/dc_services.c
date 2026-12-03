@@ -319,6 +319,12 @@ static void allocator_server_rx(dc_node_t* node, const dc_transfer_t* t, dc_serv
 
     /* Complete 16-byte unique ID collected: find existing allocation or assign a free node ID. */
     uint8_t allocated = dc_allocator_find_uid(s, s->alloc_query_uid);
+    if (allocated > 125U) {
+        /* 126 and 127 are never allocated (the allocation client takes 1..125 only): a binding
+         * there (a seed, say) keeps the ID occupied, and the unique ID is given an allocatable
+         * ID, which moves its binding. */
+        allocated = 0U;
+    }
     if (allocated == 0U) {
         allocated = alloc_find_free(s, m.node_id);
         if (allocated != 0U) {

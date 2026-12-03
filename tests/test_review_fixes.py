@@ -30,6 +30,11 @@ Seventh review:
   node ID outside 1..127 sends nothing; C/C++ keywords as field names are escaped;
 - the allocation server answers a complete CAN FD unique ID at once.
 
+Thirty-eighth review:
+- MAVCAN refuses a bus number outside 1..256 in its constructor, before the worker starts (as
+  set_bus() does); the C and Python allocators never grant 126 or 127 from a restored binding:
+  the ID stays occupied and the unique ID gets an allocatable one.
+
 Thirty-seventh review:
 - the multicast and MAVCAN constructors wait for the I/O process to open its link, so a link that
   cannot open raises there and a MAVCAN log refuses the first send; MAVCAN takes only its
@@ -6505,6 +6510,68 @@ class ThirtySeventhReview(unittest.TestCase):
         while not rx.empty():
             got.append(rx.get().id)
         self.assertEqual(got, [0x1001, 0x1004])           # the first sender, on bus 1 (index 0)
+
+
+class ThirtyEighthReview(unittest.TestCase):
+    def test_mavcan_refuses_bus_numbers_it_cannot_carry(self):
+        import multiprocessing
+        from unittest import mock
+        from dronecan.driver.common import DriverError
+        mavcan, _ = _fake_pymavlink()
+        started = []
+        with mock.patch.object(multiprocessing, 'Process', lambda *a, **kw: started.append(1)):
+            for bad in (0, -1, 257, 1.0, True, '2'):
+                with self.assertRaises(DriverError, msg=repr(bad)):
+                    mavcan.MAVCAN('udp:x', bus_number=bad)
+        self.assertEqual(started, [])                   # refused before any worker started
+        d = mavcan.MAVCAN.__new__(mavcan.MAVCAN)
+        self.assertEqual((d._bus_index(1), d._bus_index(256)), (0, 255))
+
+    def test_c_allocator_never_grants_a_restored_maintenance_id(self):
+        tmp = tempfile.mkdtemp()
+        generate(tmp, ALLOCATOR_TYPES, services=('node', 'allocation', 'allocator'))
+        out = run_c(tmp, ALLOCATOR_BUS_RUN + r"""
+int main(void)
+{
+    static const int seeds[][2] = {{126, 2}};     /* from storage: unique ID 2 holds 126 */
+    run(50, seeds, 1);
+    printf("occupied 126 %d\n", dc_allocator_is_occupied(&svcs[0], 126));
+    return 0;
+}
+""").splitlines()
+        words = out[-2].split()
+        self.assertEqual(words[:2] + words[3:5], ['allocated', words[1], '50', 'uid2'], out)
+        self.assertTrue(1 <= int(words[1]) <= 125, out)
+        self.assertEqual(words[5], words[1], out)          # the binding moved to the granted ID
+        self.assertEqual(out[-1], 'occupied 126 1')
+
+    def test_python_allocator_never_grants_a_restored_maintenance_id(self):
+        import types
+        import dronecan as dc
+        ns = types.SimpleNamespace
+        node = ns(is_anonymous=False, node_id=127, _clock=lambda: 0.0,
+                  node_info=ns(hardware_version=ns(unique_id=ns(to_bytes=lambda: bytes([9] * 16)))),
+                  add_handler=lambda *a, **k: ns(remove=lambda: None))
+
+        def get(node_id):
+            raise KeyError(node_id)                     # offline
+
+        monitor = ns(add_update_handler=lambda h: ns(remove=lambda: None), find_all=lambda f: [],
+                     are_all_nodes_discovered=lambda: True, get=get)
+        srv = dc.app.dynamic_node_id.CentralizedServer(node, monitor)
+        try:
+            a = bytes(range(1, 17))
+            srv._allocation_table.set(a, 126)           # a stored table binds it to 126
+            sent = []
+            srv._query = a
+            with self.assertLogs('dronecan.app.dynamic_node_id', 'WARNING'):
+                srv._allocate(ns(message=ns(node_id=0), node=ns(broadcast=sent.append)))
+            self.assertEqual([m.node_id for m in sent], [125])
+            self.assertEqual(srv._allocation_table.get_node_id(a), 125)
+            self.assertTrue(srv._allocation_table.is_known_node_id(126))         # still occupied
+            self.assertIsNone(srv._allocation_table.get_unique_id(126))
+        finally:
+            srv.close()
 
 
 if __name__ == '__main__':

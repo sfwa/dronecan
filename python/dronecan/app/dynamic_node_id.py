@@ -244,6 +244,14 @@ class CentralizedServer(object):
             return
         node_requested_id = e.message.node_id
         node_allocated_id = self._allocation_table.get_node_id(self._query)
+        if node_allocated_id and not 1 <= node_allocated_id <= 125:
+            # sfwa-dronecan: 126 and 127 are reserved for maintenance tools, and allocation clients
+            # refuse them. A binding there (a stored table, or a node seen on that ID) keeps the ID
+            # occupied, bound to no unique ID once this one moves, and the unique ID is given a
+            # free ID instead.
+            logger.warning('[CentralizedServer] Node ID %d, bound to %s, is not allocatable; allocating another',
+                           node_allocated_id, _unique_id_to_string(self._query))
+            node_allocated_id = None
         if node_allocated_id and self._held_by_unidentified_node(node_allocated_id):
             # sfwa-dronecan: the node on that ID never said who it is (the monitor gave up asking),
             # so it may be another device: granting the ID could collide. The ID stays occupied,
