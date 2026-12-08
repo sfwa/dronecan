@@ -8,7 +8,7 @@ static void put8(uint8_t* b, uint32_t bit, uint32_t v, unsigned n)
 {
     const uint32_t i = bit >> 3;
     const unsigned off = (unsigned)(bit & 7U);
-    const uint32_t w = (v & ((1U << n) - 1U)) << (16U - n - off);
+    const uint32_t w = (v & (((uint32_t)1U << n) - 1U)) << (16U - n - off);
     if (off == 0U) {
         b[i] = 0;
     }
@@ -26,7 +26,7 @@ static uint32_t get8(const uint8_t* b, uint32_t bit, unsigned n)
     if ((off + n) > 8U) {
         w |= b[i + 1U];
     }
-    return (w >> (16U - off - n)) & ((1U << n) - 1U);
+    return (w >> (16U - off - n)) & (((uint32_t)1U << n) - 1U);
 }
 
 /* Chapter 3 layout: the value's bytes little-endian, the last partial byte holding the
@@ -49,7 +49,7 @@ void dc_wr_u32(uint8_t* b, int32_t bit, uint32_t v, unsigned n)
             rem -= 8U;
         }
         if (rem > 0U) {
-            *p = (uint8_t)((val & ((1U << rem) - 1U)) << (8U - rem));
+            *p = (uint8_t)((val & (((uint32_t)1U << rem) - 1U)) << (8U - rem));
         }
         return;
     }

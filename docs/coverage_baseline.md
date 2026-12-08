@@ -2,7 +2,7 @@
 
 ## Capture Metadata
 
-- **Git commit:** `542b5c0`
+- **Git commit:** `6622b8c`
 - **Test suite:** `unit`
 - **Compiler & tools:** `Apple clang version 21.0.0 (clang-2100.4.1.1)` / `Apple LLVM version 21.0.0`
 - **Instrumentation flags:** `-O0 -g -fprofile-instr-generate -fcoverage-mapping -fcoverage-mcdc`
@@ -23,7 +23,7 @@ sfwa-qa coverage --write-baseline
 | File | Regions | Functions | Lines | Branches | MC/DC Conditions |
 | :--- | ---: | ---: | ---: | ---: | ---: |
 | `c/core/dc_bits.c` | 49 / 49 (100.00%) | 9 / 9 (100.00%) | 102 / 102 (100.00%) | 30 / 30 (100.00%) | — |
-| `c/core/dc_canard.c` | 257 / 257 (100.00%) | 28 / 28 (100.00%) | 367 / 367 (100.00%) | 178 / 178 (100.00%) | 34 / 34 (100.00%) |
+| `c/core/dc_canard.c` | 259 / 259 (100.00%) | 28 / 28 (100.00%) | 370 / 370 (100.00%) | 178 / 178 (100.00%) | 34 / 34 (100.00%) |
 | `c/core/dc_canard.h` | 29 / 29 (100.00%) | — | — | — | — |
 | `c/core/dc_float16.c` | 41 / 41 (100.00%) | 2 / 2 (100.00%) | 64 / 64 (100.00%) | 28 / 28 (100.00%) | — |
 | `c/core/dc_internal.h` | 113 / 113 (100.00%) | — | — | — | — |
@@ -33,8 +33,8 @@ sfwa-qa coverage --write-baseline
 | `c/core/dc_services.c` | 420 / 420 (100.00%) | 33 / 33 (100.00%) | 523 / 523 (100.00%) | 278 / 278 (100.00%) | 59 / 59 (100.00%) |
 | `c/core/dc_services.h` | 22 / 22 (100.00%) | — | — | — | — |
 | `c/core/dc_tiny.c` | 233 / 233 (100.00%) | 5 / 5 (100.00%) | 245 / 245 (100.00%) | 154 / 154 (100.00%) | 35 / 35 (100.00%) |
-| `c/core/dronecan_core.h` | 196 / 196 (100.00%) | 8 / 8 (100.00%) | 21 / 21 (100.00%) | — | — |
-| **TOTAL** | **3068 / 3068 (100.00%)** | **190 / 190 (100.00%)** | **3203 / 3203 (100.00%)** | **1766 / 1766 (100.00%)** | **363 / 363 (100.00%)** |
+| `c/core/dronecan_core.h` | 196 / 196 (100.00%) | 8 / 8 (100.00%) | 37 / 37 (100.00%) | — | — |
+| **TOTAL** | **3070 / 3070 (100.00%)** | **190 / 190 (100.00%)** | **3222 / 3222 (100.00%)** | **1766 / 1766 (100.00%)** | **363 / 363 (100.00%)** |
 
 ## MC/DC Decision Breakdown (Per Instantiation)
 

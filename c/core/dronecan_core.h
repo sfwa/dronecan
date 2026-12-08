@@ -108,29 +108,15 @@ uint32_t dc_rd_u32(const uint8_t* buffer, int32_t bit, unsigned n);
 void dc_wr(uint8_t* buffer, int32_t bit, dc_raw_t value, unsigned n);
 dc_raw_t dc_rd(const uint8_t* buffer, int32_t bit, unsigned n);
 #else
-#define dc_wr(buffer, bit, value, n) dc_wr_u32((buffer), (bit), (value), (n))
-#define dc_rd(buffer, bit, n) dc_rd_u32((buffer), (bit), (n))
+static inline void dc_wr(uint8_t* buffer, int32_t bit, dc_raw_t value, unsigned n)
+{
+    dc_wr_u32(buffer, bit, value, n);
+}
+static inline dc_raw_t dc_rd(const uint8_t* buffer, int32_t bit, unsigned n)
+{
+    return dc_rd_u32(buffer, bit, n);
+}
 #endif
-
-/* @implements REQ-CORE-HLR-001, REQ-CORE-LLR-004, CON-CORE-001, CON-CORE-002 */
-static inline int32_t dc_sext32(uint32_t v, unsigned n)
-{
-    const uint32_t m = 1U << (n - 1U);
-    const uint32_t s = (v ^ m) - m;
-    return (int32_t)s;
-}
-static inline int64_t dc_sext64(uint64_t v, unsigned n)
-{
-    const unsigned shift = n - 1U;
-    const uint64_t m = 1ULL << shift;
-    const uint64_t s = (v ^ m) - m;
-    return (int64_t)s;
-}
-/* @implements REQ-CORE-HLR-001, REQ-CORE-LLR-004 */
-static inline uint32_t dc_f32_bits(float f) { union { float f; uint32_t u; } x; x.f = f; return x.u; }
-static inline float dc_f32_from_bits(uint32_t u) { union { float f; uint32_t u; } x; x.u = u; return x.f; }
-static inline uint64_t dc_f64_bits(double d) { union { double d; uint64_t u; } x; x.d = d; return x.u; }
-static inline double dc_f64_from_bits(uint64_t u) { union { double d; uint64_t u; } x; x.u = u; return x.d; }
 
 #if DC_PROFILE_BOOTLOADER
 /* Byte loops instead of the C library; the bootloader links no libc. */
@@ -150,6 +136,46 @@ static inline __attribute__((always_inline)) void dc_zero(void* dst, size_t n)
 static inline void dc_copy(void* dst, const void* src, size_t n) { (void)memcpy(dst, src, n); }
 static inline void dc_zero(void* dst, size_t n) { (void)memset(dst, 0, n); }
 #endif
+
+/* @implements REQ-CORE-HLR-001, REQ-CORE-LLR-004, CON-CORE-001, CON-CORE-002 */
+static inline int32_t dc_sext32(uint32_t v, unsigned n)
+{
+    const uint32_t m = ((uint32_t)1U) << (n - 1U);
+    const uint32_t s = (v ^ m) - m;
+    return (int32_t)s;
+}
+static inline int64_t dc_sext64(uint64_t v, unsigned n)
+{
+    const unsigned shift = n - 1U;
+    const uint64_t m = 1ULL << shift;
+    const uint64_t s = (v ^ m) - m;
+    return (int64_t)s;
+}
+/* @implements REQ-CORE-HLR-001, REQ-CORE-LLR-004 */
+static inline uint32_t dc_f32_bits(float f)
+{
+    uint32_t u = 0U;
+    dc_copy(&u, &f, sizeof(u));
+    return u;
+}
+static inline float dc_f32_from_bits(uint32_t u)
+{
+    float f = 0.0f;
+    dc_copy(&f, &u, sizeof(f));
+    return f;
+}
+static inline uint64_t dc_f64_bits(double d)
+{
+    uint64_t u = 0ULL;
+    dc_copy(&u, &d, sizeof(u));
+    return u;
+}
+static inline double dc_f64_from_bits(uint64_t u)
+{
+    double d = 0.0;
+    dc_copy(&d, &u, sizeof(d));
+    return d;
+}
 
 #if DC_FEATURE_FLOAT16
 /* float16 conversions (round to nearest, ties away from zero; saturate or overflow to inf). */

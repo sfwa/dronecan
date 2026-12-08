@@ -407,7 +407,8 @@ int16_t canardDecodeScalar(const CanardRxTransfer* t, uint32_t bit_offset, uint8
         v |= (~(uint64_t)0U) << n;
     }
     if (bit_length == 1U) {
-        *(bool*)out = v != 0U;
+        const bool b = v != 0U;
+        dc_copy(out, &b, sizeof(b));
     } else if (bit_length <= 8U) {
         const uint8_t x = (uint8_t)v;
         dc_copy(out, &x, 1);
@@ -431,7 +432,9 @@ void canardEncodeScalar(void* destination, uint32_t bit_offset, uint8_t bit_leng
     }
     uint64_t v = 0;
     if (bit_length == 1U) {
-        v = (*(const bool*)value) ? 1U : 0U;
+        bool b = false;
+        dc_copy(&b, value, sizeof(b));
+        v = b ? 1ULL : 0ULL;
     } else if (bit_length <= 8U) {
         uint8_t x; dc_copy(&x, value, 1); v = x;
     } else if (bit_length <= 16U) {

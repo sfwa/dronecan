@@ -9,7 +9,7 @@
   "statement_policy": "per-instantiation",
   "branch_policy": "per-instantiation",
   "mcdc_policy": "per-instantiation",
-  "git_commit": "542b5c0",
+  "git_commit": "6622b8c",
   "compiler": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
   "llvm_cov": "Apple LLVM version 21.0.0",
   "primary_config": "default",
@@ -20,8 +20,8 @@
       "ldflags": [],
       "totals": {
         "regions": {
-          "count": 3068,
-          "covered": 3068,
+          "count": 3070,
+          "covered": 3070,
           "missed": 0,
           "percent": 100.0
         },
@@ -38,8 +38,8 @@
           "percent": 100.0
         },
         "lines": {
-          "count": 3203,
-          "covered": 3203,
+          "count": 3222,
+          "covered": 3222,
           "missed": 0,
           "percent": 100.0
         },
@@ -105,8 +105,8 @@
         {
           "file": "c/core/dc_canard.c",
           "regions": {
-            "count": 257,
-            "covered": 257,
+            "count": 259,
+            "covered": 259,
             "missed": 0,
             "percent": 100.0
           },
@@ -123,8 +123,8 @@
             "percent": 100.0
           },
           "lines": {
-            "count": 367,
-            "covered": 367,
+            "count": 370,
+            "covered": 370,
             "missed": 0,
             "percent": 100.0
           },
@@ -573,8 +573,8 @@
             "percent": 100.0
           },
           "lines": {
-            "count": 21,
-            "covered": 21,
+            "count": 37,
+            "covered": 37,
             "missed": 0,
             "percent": 100.0
           },
@@ -611,8 +611,8 @@
       "ldflags": [],
       "totals": {
         "regions": {
-          "count": 2955,
-          "covered": 2955,
+          "count": 2957,
+          "covered": 2957,
           "missed": 0,
           "percent": 100.0
         },
@@ -629,8 +629,8 @@
           "percent": 100.0
         },
         "lines": {
-          "count": 3060,
-          "covered": 3060,
+          "count": 3079,
+          "covered": 3079,
           "missed": 0,
           "percent": 100.0
         },
@@ -696,8 +696,8 @@
         {
           "file": "c/core/dc_canard.c",
           "regions": {
-            "count": 231,
-            "covered": 231,
+            "count": 233,
+            "covered": 233,
             "missed": 0,
             "percent": 100.0
           },
@@ -714,8 +714,8 @@
             "percent": 100.0
           },
           "lines": {
-            "count": 308,
-            "covered": 308,
+            "count": 311,
+            "covered": 311,
             "missed": 0,
             "percent": 100.0
           },
@@ -1164,8 +1164,8 @@
             "percent": 100.0
           },
           "lines": {
-            "count": 21,
-            "covered": 21,
+            "count": 37,
+            "covered": 37,
             "missed": 0,
             "percent": 100.0
           },
