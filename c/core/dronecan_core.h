@@ -28,7 +28,7 @@ extern "C" {
 #endif
 
 #define DC_VERSION_MAJOR 0
-#define DC_VERSION_MINOR 2
+#define DC_VERSION_MINOR 1
 
 /* ---- Build switches ---------------------------------------------------------------------- */
 

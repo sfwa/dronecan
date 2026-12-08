@@ -1,6 +1,6 @@
 {
   "name": "sfwa-dronecan",
-  "version": "0.2.0",
+  "version": "0.1.0",
   "description": "Zero-heap, zero-static-RAM C11 DroneCAN (UAVCAN v0) codec, DCSB v4 schema interpreter, CAN 2.0B/CAN FD transport, libcanard v0 shim, and bootloader profile.",
   "keywords": [
     "dronecan",
