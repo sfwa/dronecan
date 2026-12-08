@@ -13,7 +13,7 @@ static void put8(uint8_t* b, uint32_t bit, uint32_t v, unsigned n)
         b[i] = 0;
     }
     b[i] = (uint8_t)(b[i] | (uint8_t)(w >> 8));
-    if (off + n > 8U) {
+    if ((off + n) > 8U) {
         b[i + 1U] = (uint8_t)w;
     }
 }
@@ -23,7 +23,7 @@ static uint32_t get8(const uint8_t* b, uint32_t bit, unsigned n)
     const uint32_t i = bit >> 3;
     const unsigned off = (unsigned)(bit & 7U);
     uint32_t w = (uint32_t)b[i] << 8;
-    if (off + n > 8U) {
+    if ((off + n) > 8U) {
         w |= b[i + 1U];
     }
     return (w >> (16U - off - n)) & ((1U << n) - 1U);
@@ -37,26 +37,29 @@ static uint32_t get8(const uint8_t* b, uint32_t bit, unsigned n)
 void dc_wr_u32(uint8_t* b, int32_t bit, uint32_t v, unsigned n)
 {
     uint32_t pos = (uint32_t)bit;
+    uint32_t val = v;
+    unsigned rem = n;
 #if !DC_PROFILE_BOOTLOADER
     if ((pos & 7U) == 0U) {                 /* byte-aligned start: whole bytes, then the rest */
         uint8_t* p = &b[pos >> 3];
-        while (n >= 8U) {
-            *p++ = (uint8_t)v;
-            v >>= 8;
-            n -= 8U;
+        while (rem >= 8U) {
+            *p = (uint8_t)val;
+            p++;
+            val >>= 8;
+            rem -= 8U;
         }
-        if (n > 0U) {
-            *p = (uint8_t)((v & ((1U << n) - 1U)) << (8U - n));
+        if (rem > 0U) {
+            *p = (uint8_t)((val & ((1U << rem) - 1U)) << (8U - rem));
         }
         return;
     }
 #endif
-    while (n > 0U) {
-        const unsigned chunk = n >= 8U ? 8U : n;
-        put8(b, pos, v & 0xFFU, chunk);
-        v >>= 8;
+    while (rem > 0U) {
+        const unsigned chunk = (rem >= 8U) ? 8U : rem;
+        put8(b, pos, val & 0xFFU, chunk);
+        val >>= 8;
         pos += chunk;
-        n -= chunk;
+        rem -= chunk;
     }
 }
 
@@ -64,14 +67,15 @@ void dc_wr_u32(uint8_t* b, int32_t bit, uint32_t v, unsigned n)
 uint32_t dc_rd_u32(const uint8_t* b, int32_t bit, unsigned n)
 {
     uint32_t pos = (uint32_t)bit;
-    uint32_t v = 0;
-    unsigned shift = 0;
-    while (n > 0U) {
-        const unsigned chunk = n >= 8U ? 8U : n;
+    uint32_t v = 0U;
+    unsigned shift = 0U;
+    unsigned rem = n;
+    while (rem > 0U) {
+        const unsigned chunk = (rem >= 8U) ? 8U : rem;
         v |= get8(b, pos, chunk) << shift;
         shift += 8U;
         pos += chunk;
-        n -= chunk;
+        rem -= chunk;
     }
     return v;
 }
@@ -90,7 +94,9 @@ void dc_wr(uint8_t* b, int32_t bit, dc_raw_t v, unsigned n)
 
 dc_raw_t dc_rd(const uint8_t* b, int32_t bit, unsigned n)
 {
-    if (n <= 32U) return dc_rd_u32(b, bit, n);
+    if (n <= 32U) {
+        return dc_rd_u32(b, bit, n);
+    }
     return (dc_raw_t)dc_rd_u32(b, bit, 32U) | ((dc_raw_t)dc_rd_u32(b, bit + 32, n - 32U) << 32);
 }
 #endif
@@ -101,14 +107,15 @@ dc_raw_t dc_rd(const uint8_t* b, int32_t bit, unsigned n)
 /* @implements REQ-CORE-HLR-002, REQ-BOOT-HLR-001, REQ-BOOT-LLR-003 */
 uint16_t dc_crc16(uint16_t crc, const uint8_t* data, size_t n)
 {
-    while (n-- > 0U) {
-        uint32_t c = (uint32_t)crc ^ ((uint32_t)*data++ << 8);
-        for (unsigned k = 0; k < 8U; k++) {
-            c = (c & 0x8000U) ? ((c << 1) ^ 0x1021U) : (c << 1);
+    uint32_t c = crc;
+    for (size_t i = 0U; i < n; i++) {
+        c ^= (uint32_t)data[i] << 8;
+        for (unsigned k = 0U; k < 8U; k++) {
+            c = ((c & 0x8000U) != 0U) ? ((c << 1) ^ 0x1021U) : (c << 1);
         }
-        crc = (uint16_t)c;
+        c &= 0xFFFFU;
     }
-    return crc;
+    return (uint16_t)c;
 }
 #else
 /* @implements REQ-CORE-HLR-002, REQ-CORE-LLR-005 */
@@ -117,8 +124,8 @@ uint16_t dc_crc16(uint16_t crc, const uint8_t* data, size_t n)
     static const uint16_t nibble[16] = {0x0000U, 0x1021U, 0x2042U, 0x3063U, 0x4084U, 0x50A5U, 0x60C6U, 0x70E7U,
                                         0x8108U, 0x9129U, 0xA14AU, 0xB16BU, 0xC18CU, 0xD1ADU, 0xE1CEU, 0xF1EFU};
     uint32_t c = crc;
-    while (n-- > 0U) {
-        const uint32_t d = *data++;
+    for (size_t i = 0U; i < n; i++) {
+        const uint32_t d = data[i];
         c = ((c << 4) ^ nibble[((c >> 12) ^ (d >> 4)) & 0xFU]) & 0xFFFFU;
         c = ((c << 4) ^ nibble[((c >> 12) ^ d) & 0xFU]) & 0xFFFFU;
     }
@@ -139,8 +146,8 @@ void dc_copy(void* dst, const void* src, size_t n)
 {
     uint8_t* d = (uint8_t*)dst;
     const uint8_t* s = (const uint8_t*)src;
-    while (n-- > 0U) {
-        *d++ = *s++;
+    for (size_t i = 0U; i < n; i++) {
+        d[i] = s[i];
         DC_LOOP_BARRIER();
     }
 }
@@ -148,8 +155,8 @@ void dc_copy(void* dst, const void* src, size_t n)
 void dc_zero(void* dst, size_t n)
 {
     uint8_t* d = (uint8_t*)dst;
-    while (n-- > 0U) {
-        *d++ = 0;
+    for (size_t i = 0U; i < n; i++) {
+        d[i] = 0U;
         DC_LOOP_BARRIER();
     }
 }

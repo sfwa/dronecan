@@ -70,11 +70,11 @@ target_compile_definitions(dronecan_core PUBLIC
     CANARD_ENABLE_TAO_OPTION=$<IF:$<BOOL:${DRONECAN_CANARD_TAO_OPTION}>,1,0>
     DC_ENABLE_TEST_HOOKS=$<IF:$<BOOL:${DRONECAN_ENABLE_TEST_HOOKS}>,1,0>
 )
-set_source_files_properties(c/core/dc_services.c PROPERTIES
-    COMPILE_OPTIONS "-I${CMAKE_CURRENT_SOURCE_DIR}/tests/support;-include;${CMAKE_CURRENT_SOURCE_DIR}/tests/support/dc_services_types.h"
+target_include_directories(dronecan_core PRIVATE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/tests/support>
 )
-set_source_files_properties(c/core/dc_canard.c PROPERTIES
-    COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/tests/support/dc_canard_standalone.h"
+target_compile_definitions(dronecan_core PRIVATE
+    DC_STANDALONE_SERVICES=1
 )
 dc_apply_warnings(dronecan_core)
 

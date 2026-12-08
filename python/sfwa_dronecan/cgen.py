@@ -41,7 +41,8 @@ def core_hash():
 
 def verbatim(name, text):
     """Wrap a core file between markers with #line so diagnostics point at the original."""
-    stripped = re.sub(r'^#include "(dronecan_core|dc_internal)\.h"$', r'/* (included above) */', text, flags=re.M)
+    stripped = re.sub(r'^#include "(dronecan_core|dc_internal|dc_canard|dc_services)\.h"$',
+                      r'/* (included above) */', text, flags=re.M)
     return '%s\n#line 1 "%s"\n%s%s\n' % (BEGIN_CORE % name, name, stripped if stripped.endswith('\n') else stripped + '\n',
                                          END_CORE % name)
 

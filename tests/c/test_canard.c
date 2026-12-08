@@ -1,7 +1,8 @@
 /*
  * Unit tests for c/core/dc_canard.c and c/core/dc_canard.h (libcanard 0.2 shim).
  */
-#include "dc_canard_standalone.h"
+#include "dronecan_core.h"
+#include "dc_canard.h"
 #include "dc_test.h"
 
 static uint8_t c_arena_rx[8192];
