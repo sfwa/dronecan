@@ -21,7 +21,7 @@
 #if DC_FRAME_FD
 static uint8_t fd_round(uint8_t n)
 {
-    static const uint8_t lengths[] = {12, 16, 20, 24, 32, 48, 64};
+    static const uint8_t lengths[] = {12, 16, 20, 24, 32, 48};
     if (n <= 8U) return n;
     for (unsigned i = 0; i < sizeof lengths; i++) {
         if (lengths[i] >= n) return lengths[i];
@@ -30,6 +30,7 @@ static uint8_t fd_round(uint8_t n)
 }
 #endif
 
+/* @implements REQ-BOOT-HLR-002, REQ-BOOT-LLR-004, CON-CORE-001, CON-CORE-003 */
 void dc_tiny_init(dc_tiny_t* t, uint8_t node_id, uint8_t* buffer, uint16_t capacity)
 {
     dc_zero(t, sizeof *t);
@@ -55,6 +56,7 @@ static void deliver(dc_tiny_t* t, dc_transfer_t* out, const uint8_t* payload, ui
     }
 }
 
+/* @implements REQ-BOOT-HLR-002, REQ-BOOT-LLR-005, REQ-BOOT-LLR-006, REQ-BOOT-LLR-007, REQ-BOOT-LLR-008 */
 bool dc_tiny_receive(dc_tiny_t* t, const dc_frame_t* f, uint32_t now, dc_transfer_t* out)
 {
     const uint32_t id = f->id;
@@ -160,6 +162,7 @@ bool dc_tiny_receive(dc_tiny_t* t, const dc_frame_t* f, uint32_t now, dc_transfe
     return true;
 }
 
+/* @implements REQ-BOOT-HLR-003, REQ-BOOT-LLR-009, REQ-BOOT-LLR-010, REQ-BOOT-LLR-011 */
 void dc_tiny_send(const dc_tiny_t* t, uint8_t transfer, uint16_t dtid, uint16_t seed, uint8_t dst,
                   uint8_t priority, uint8_t tid, const uint8_t* payload, uint16_t length)
 {
@@ -172,7 +175,11 @@ void dc_tiny_send(const dc_tiny_t* t, uint8_t transfer, uint16_t dtid, uint16_t 
     /* An anonymous node sends only single-frame messages (4.1). */
     if (t->node_id == 0U && (transfer != DC_TRANSFER_MESSAGE || length > cap || dtid > 3U)) return;
     f.iface = 1U;                        /* the one interface */
-    f.flags = (uint8_t)((DC_FRAME_FD ? DC_FRAME_FLAG_FD : 0U) | (t->node_id == 0U ? DC_FRAME_FLAG_ANONYMOUS : 0U));
+#if DC_FRAME_FD
+    f.flags = (uint8_t)(DC_FRAME_FLAG_FD | (t->node_id == 0U ? DC_FRAME_FLAG_ANONYMOUS : 0U));
+#else
+    f.flags = (uint8_t)(t->node_id == 0U ? DC_FRAME_FLAG_ANONYMOUS : 0U);
+#endif
     uint32_t id = ((uint32_t)(priority & 0x1FU) << 24) | t->node_id;
     if (transfer == DC_TRANSFER_MESSAGE) {
         if (t->node_id != 0U) {
@@ -202,27 +209,30 @@ void dc_tiny_send(const dc_tiny_t* t, uint8_t transfer, uint16_t dtid, uint16_t 
     }
     /* Multi-frame: stream = CRC (2 bytes) + payload + padding of the last frame (CAN FD). */
     const uint32_t stream = (uint32_t)length + 2U;
-    uint32_t pad = 0;
-#if DC_FRAME_FD
-    {
-        uint32_t last = stream;          /* bytes in the last frame; no division on Cortex-M0 */
-        while (last > cap) last -= cap;
-        pad = (uint32_t)fd_round((uint8_t)(last + 1U)) - 1U - last;
-    }
-#endif
     uint16_t crc = dc_crc16(seed, payload, length);
+#if DC_FRAME_FD
+    uint32_t last = stream;              /* bytes in the last frame; no division on Cortex-M0 */
+    while (last > cap) last -= cap;
+    const uint32_t pad = (uint32_t)fd_round((uint8_t)(last + 1U)) - 1U - last;
     for (uint32_t k = 0; k < pad; k++) {
         const uint8_t zero = 0;
         crc = dc_crc16(crc, &zero, 1);
     }
     const uint32_t total = stream + pad;
+#else
+    const uint32_t total = stream;
+#endif
     uint8_t toggle = 0;
     for (uint32_t pos = 0; pos < total;) {
         const uint8_t n = (uint8_t)((total - pos) > cap ? cap : (total - pos));
         for (uint8_t i = 0; i < n; i++, pos++) {
             const uint32_t k = pos;
+#if DC_FRAME_FD
             f.data[i] = k == 0U ? (uint8_t)crc : k == 1U ? (uint8_t)(crc >> 8) :
                         k < stream ? payload[k - 2U] : 0U;
+#else
+            f.data[i] = k == 0U ? (uint8_t)crc : k == 1U ? (uint8_t)(crc >> 8) : payload[k - 2U];
+#endif
         }
         f.data[n] = (uint8_t)((pos == n ? 0x80U : 0U) | (pos >= total ? 0x40U : 0U) | ((uint32_t)toggle << 5) | tid);
         f.len = (uint8_t)(n + 1U);

@@ -1,0 +1,228 @@
+# Built-in node services (NodeStatus, GetNodeInfo, dynamic node ID allocation client,
+# centralized dynamic node ID allocator server, and passive peer discovery) requirements
+# for sfwa/dronecan on-device code (c/core/dc_services.h, c/core/dc_services.c).
+schema_version = 1
+
+# ==============================================================================
+# HLR-001: Service Initialization, Monotonic Uptime, and NodeStatus Publication
+# ==============================================================================
+
+[[requirement]]
+id = "REQ-SVC-HLR-001"
+level = "HLR"
+title = "Service initialization, monotonic node uptime tracking, and periodic NodeStatus publication"
+text = "The on-device services module shall bind to a dc_node_t instance without mutable global state, track monotonic node uptime in whole seconds without 64-bit integer division, and periodically broadcast uavcan.protocol.NodeStatus whenever the local node holds a valid non-zero node ID."
+rationale = "Periodic uavcan.protocol.NodeStatus publication is the sole mandatory application-level function for every DroneCAN node (Specification Section 6.1)."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#61-node-initialization-and-nodestatus-reporting"
+
+[[requirement]]
+id = "REQ-SVC-LLR-001"
+level = "LLR"
+parent = "REQ-SVC-HLR-001"
+title = "Service state initialization and subscription template (dc_services_init, DC_SERVICES_SUBSCRIPTIONS)"
+text = "dc_services_init(s, node, now_us) shall bind s->node = node, set uptime_base_us = now_us, reset info.status.uptime_sec = 0, schedule next_status_us = now_us, default status_period_ms == 0 to 1000 ms while preserving any non-zero caller period, reset allocation client followup_pending = false (starting the initial Request Timer when DC_FEATURE_ALLOCATION is enabled and s->random != NULL), and reset allocator transient state (alloc_query_len = 0, alloc_discover_node = 0, alloc_discover_retries = 0, alloc_self_registered = false, zeroed alloc_discover bitmap, and immediate self-registration if s->allocator_enabled is already true). DC_SERVICES_SUBSCRIPTIONS(svc) shall declare static subscriptions for GetNodeInfo requests, Allocation messages (when allocation or allocator is enabled), and NodeStatus + GetNodeInfo responses (when allocator is enabled)."
+rationale = "Guarantees deterministic initial service state and single-macro wiring of all required transport subscriptions into dc_node_config_t."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_services.h"
+
+[[requirement]]
+id = "REQ-SVC-LLR-002"
+level = "LLR"
+parent = "REQ-SVC-HLR-001"
+title = "Division-free monotonic uptime tracking with clock-rollback immunity (update_status)"
+text = "update_status(s, now_us) shall leave info.status.uptime_sec and uptime_base_us unchanged whenever now_us < s->uptime_base_us (preventing unsigned underflow on delayed or pre-init timestamps), and otherwise advance uptime_base_us by 1,000,000 us and increment info.status.uptime_sec by 1 in a loop while now_us - s->uptime_base_us >= 1,000,000 us without invoking 64-bit integer division."
+rationale = "Preserves monotonic uptime across late-drained frames and eliminates 64-bit division helpers (__aeabi_uldivmod) on 32-bit MCUs."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_services.c"
+
+[[requirement]]
+id = "REQ-SVC-LLR-003"
+level = "LLR"
+parent = "REQ-SVC-HLR-001"
+title = "Periodic NodeStatus broadcast cadence, anonymous suppression, and framing match (dc_services_tick, publish_status)"
+text = "dc_services_tick(s, now_us) shall not publish uavcan.protocol.NodeStatus while s->node->node_id == 0 (including when s->random == NULL) or while now_us < s->next_status_us. When s->node->node_id != 0 and now_us >= s->next_status_us, it shall refresh uptime via update_status, encode s->info.status into a stack buffer with tao = !dc_node_sends_fd(s->node), publish DTID 341 (UAVCAN_PROTOCOL_NODESTATUS_ID) with UAVCAN_PROTOCOL_NODESTATUS_CRC_SEED at DC_NODE_STATUS_PRIORITY (default 24), and set next_status_us = now_us + (uint32_t)(s->status_period_ms * 1000U)."
+rationale = "Enforces anonymous message restrictions (DTID 341 cannot be sent anonymously) and matches payload TAO encoding to the transport's active classic/FD send format."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#61-node-initialization-and-nodestatus-reporting"
+
+# ==============================================================================
+# HLR-002: GetNodeInfo Service Responder
+# ==============================================================================
+
+[[requirement]]
+id = "REQ-SVC-HLR-002"
+level = "HLR"
+title = "uavcan.protocol.GetNodeInfo service responder"
+text = "The on-device services module shall answer uavcan.protocol.GetNodeInfo service requests with the node's live NodeStatus, software version, hardware version (including 128-bit unique_id), and node name, matching the requester's classic CAN or CAN FD framing format."
+rationale = "Provides node identification required for network discovery, firmware updates, and dynamic node ID allocation (Specification Section 6.2)."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#62-node-discovery-getnodeinfo-and-getdatatypeinfo"
+
+[[requirement]]
+id = "REQ-SVC-LLR-004"
+level = "LLR"
+parent = "REQ-SVC-HLR-002"
+title = "GetNodeInfo request validation, per-instance encoding, format-matched TAO, and error drop (dc_services_on_get_node_info)"
+text = "dc_services_on_get_node_info(node, t, user) shall return without transmitting if t->transfer != DC_TRANSFER_REQUEST. For valid requests, it shall refresh uptime to t->timestamp_us via update_status, encode s->info into the instance-owned s->response buffer using tao = !t->canfd so the response matches the incoming request's frame format, and call dc_respond with UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_CRC_SEED and t->timestamp_us only if encoding returns a non-negative byte length (silently dropping responses when caller metadata fails encoding, e.g. name.len > 80)."
+rationale = "Ensures thread-isolated response storage (zero static globals), classic/FD TAO interoperability, and protection against transmitting malformed payloads."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_services.c"
+
+# ==============================================================================
+# HLR-003: Dynamic Node ID Allocation Client (Allocatee Rules A-E)
+# ==============================================================================
+
+[[requirement]]
+id = "REQ-SVC-HLR-003"
+level = "HLR"
+title = "Dynamic node ID allocation client (allocatee Rules A through E)"
+text = "When DC_FEATURE_ALLOCATION is enabled and the local node starts anonymous (node_id == 0), the services module shall execute the uavcan.protocol.dynamic_node_id.Allocation allocatee state machine (Rules A through E) using a caller-supplied PRNG across both classic CAN (3-stage 6+6+4 bytes) and CAN FD (1-stage 16 bytes) buses."
+rationale = "Allows plug-and-play nodes to acquire a unique non-persistent node ID on every boot with randomized collision avoidance (Specification Section 6.6)."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#66-dynamic-node-id-allocation"
+
+[[requirement]]
+id = "REQ-SVC-LLR-005"
+level = "LLR"
+parent = "REQ-SVC-HLR-003"
+title = "Allocatee Request Timer initialization (Rule A) and periodic first-stage request transmission (Rule B) (dc_services_init, dc_services_tick, send_request)"
+text = "When DC_FEATURE_ALLOCATION is enabled and s->random != NULL, dc_services_init shall arm request_at_us = now_us + random_ms(600, 1000) (Rule A). While s->node->node_id == 0 and s->random != NULL, dc_services_tick shall transmit at most one allocation stage per tick and return without running allocator_tick or NodeStatus publication; when no follow-up is due and now_us >= request_at_us (Rule B), it shall restart request_at_us in [600, 1000] ms and transmit an anonymous uavcan.protocol.dynamic_node_id.Allocation message (DTID 1, priority DC_NODE_STATUS_PRIORITY, tao = !fd) with node_id = preferred_node_id, first_part_of_unique_id = true, and unique_id carrying the first 6 bytes of hardware_version.unique_id on classic CAN or all 16 bytes when DC_FRAME_FD is active and dc_node_sends_fd(node) is true. If s->random == NULL while node_id == 0, allocation client transmission shall be suppressed cleanly."
+rationale = "Implements Rules A and B while preventing concurrent follow-up and stage-1 emissions from reordering on the bus and preventing NULL function-pointer calls."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#allocatee-protocol-rules-ae"
+
+[[requirement]]
+id = "REQ-SVC-LLR-006"
+level = "LLR"
+parent = "REQ-SVC-HLR-003"
+title = "Allocatee bus-activity backoff (Rule C) and incoming message filtering (dc_services_on_allocation, allocation_client_rx)"
+text = "When node->node_id == 0, dc_services_on_allocation shall route incoming Allocation transfers to allocation_client_rx (returning immediately if s->random == NULL). On every received Allocation transfer (whether anonymous or non-anonymous, matching or non-matching), allocation_client_rx shall restart request_at_us in [600, 1000] ms and clear followup_pending = false (Rule C). It shall then return without further action if t->source == 0 (another allocatee's anonymous request), if decoding with tao = !t->canfd fails, if m.unique_id.len == 0, or if any byte m.unique_id.data[0..len-1] differs from s->info.hardware_version.unique_id[0..len-1]."
+rationale = "Implements Rule C CSMA/CD backoff so competing allocatees do not corrupt an active multi-stage exchange."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#allocatee-protocol-rules-ae"
+
+[[requirement]]
+id = "REQ-SVC-LLR-007"
+level = "LLR"
+parent = "REQ-SVC-HLR-003"
+title = "Allocatee prefix-match follow-up scheduling (Rule D) and final ID adoption (Rule E) (allocation_client_rx, dc_services_tick)"
+text = "When allocation_client_rx receives a non-anonymous Allocation message whose unique_id prefix matches local hardware_version.unique_id: (1) if m.unique_id.len < 16 (Rule D), it shall set followup_pending = true, followup_offset = m.unique_id.len, and followup_at_us = t->timestamp_us + random_ms(0, 400); when dc_services_tick observes followup_pending && now_us >= followup_at_us, it shall clear followup_pending, restart request_at_us in [600, 1000] ms, and transmit an anonymous Allocation message with first_part_of_unique_id = false, node_id = preferred_node_id, and min(16 - offset, per) UID bytes starting at followup_offset (per = 6 classic, 16 FD); (2) if m.unique_id.len == 16 and m.node_id != 0 (Rule E), it shall call dc_node_set_id(node, m.node_id) and set next_status_us = t->timestamp_us so NodeStatus is published on the next tick; if m.unique_id.len == 16 and m.node_id == 0, no ID shall be adopted."
+rationale = "Completes Rules D and E for multi-stage classic and single-stage FD allocations and ensures prompt NodeStatus announcement upon ID acquisition."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#allocatee-protocol-rules-ae"
+
+# ==============================================================================
+# HLR-004: Centralized Dynamic Node ID Allocator Server
+# ==============================================================================
+
+[[requirement]]
+id = "REQ-SVC-HLR-004"
+level = "HLR"
+title = "Centralized dynamic node ID allocator server"
+text = "When DC_FEATURE_ALLOCATOR is enabled and activated on a node with a valid non-zero node ID, the services module shall operate a centralized dynamic node ID allocator serving classic CAN multi-stage (6+6+4) and CAN FD single-stage (16-byte) requests, enforcing spec-compliant free node ID selection over configurable bounds, and exposing bounded static table management APIs."
+rationale = "Enables an embedded bus master or flight controller to serve plug-and-play dynamic node ID allocation with zero heap allocation (Specification Section 6.6)."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#centralized-allocator-protocol-free-id-search-and-passive-discovery"
+
+[[requirement]]
+id = "REQ-SVC-LLR-008"
+level = "LLR"
+parent = "REQ-SVC-HLR-004"
+title = "Allocator enable/disable, lazy self-registration, and peer-allocator query reset (dc_allocator_enable, alloc_register_self, allocator_server_rx, allocator_tick)"
+text = "dc_allocator_enable(s, true) shall set s->allocator_enabled = true and invoke alloc_register_self(s), which returns without side effects if s->node == NULL or s->node->node_id == 0, and otherwise marks self node_id in alloc_occupied and alloc_checked, clears alloc_discover[self], stores (self, hardware_version.unique_id) without firing on_allocated when the local UID is non-zero, and sets alloc_self_registered = true. If self-registration was deferred (node_id was 0 when enabled), allocator_server_rx and allocator_tick shall lazily invoke alloc_register_self on the first call after node_id becomes non-zero. dc_allocator_enable(s, false) shall clear alloc_query_len, alloc_discover_node, alloc_discover_retries, and the alloc_discover bitmap. When allocator_server_rx receives a non-anonymous Allocation message (t->source != 0, e.g. from another allocator), it shall reset alloc_query_len = 0 and return without transmitting."
+rationale = "Prevents the allocator from ever assigning its own node ID to a peer, cleanly supports late node ID assignment, and avoids colliding with another allocator's active exchange."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_services.c"
+
+[[requirement]]
+id = "REQ-SVC-LLR-009"
+level = "LLR"
+parent = "REQ-SVC-HLR-004"
+title = "Anonymous request validation, discovery deferral, multi-stage UID accumulation, and FOLLOWUP_TIMEOUT_MS expiry (allocator_server_rx, allocator_tick, alloc_has_undiscovered)"
+text = "While alloc_has_undiscovered(s) is true (either alloc_discover_node != 0 or any bit in alloc_discover[0..15] is non-zero), allocator_server_rx shall ignore anonymous Allocation requests without responding. Otherwise it shall decode the payload using tao = !t->canfd and reject decode errors, m.unique_id.len == 0, or m.unique_id.len > max_req (6 for classic CAN, 16 for CAN FD). Both allocator_server_rx and allocator_tick shall clear alloc_query_len = 0 whenever alloc_query_len > 0 and elapsed time exceeds 500,000 us (FOLLOWUP_TIMEOUT_MS). On m.first_part_of_unique_id == true, allocator_server_rx shall replace alloc_query_uid[0..len-1], set alloc_query_len = len, and record alloc_query_ts_us = t->timestamp_us; on false, it shall return if alloc_query_len == 0 or alloc_query_len + len > 16, and otherwise append to alloc_query_uid and refresh alloc_query_ts_us. Whenever the resulting alloc_query_len < 16, it shall broadcast a non-anonymous follow-up Allocation(node_id = 0, first_part = false, unique_id = alloc_query_uid[0..alloc_query_len-1]) using tao = !dc_node_sends_fd(node)."
+rationale = "Prevents granting an ID before undiscovered static nodes are queried, rejects malformed chunks cleanly, and bounds incomplete multi-stage sessions to 500 ms."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#centralized-allocator-protocol-free-id-search-and-passive-discovery"
+
+[[requirement]]
+id = "REQ-SVC-LLR-010"
+level = "LLR"
+parent = "REQ-SVC-HLR-004"
+title = "Existing-UID lookup, free node ID search order, grant broadcast, and change notification (allocator_server_rx, alloc_find_free, alloc_store_entry, allocator_publish)"
+text = "Once alloc_query_len reaches 16, allocator_server_rx shall first query dc_allocator_find_uid(s, alloc_query_uid) and reuse any existing binding even if the free pool is exhausted. If unknown, alloc_find_free(s, m.node_id) shall determine [lo, hi] from allocator_min_id/allocator_max_id (defaulting 0 to [DC_ALLOCATOR_MIN_NODE_ID (1), DC_ALLOCATOR_MAX_NODE_ID (125)]), return 0 if hi > 125 or lo > hi, and otherwise select the first unoccupied ID in alloc_occupied: (a) if preferred in [lo, hi], search upward [preferred..hi] then downward [preferred..lo]; (b) if 0 < preferred < lo, search upward [lo..hi]; (c) if preferred == 0 or preferred > hi, search downward [hi..lo]; returning 0 if every ID in [lo, hi] is occupied. On a newly allocated non-zero ID, allocator_server_rx shall store (allocated, alloc_query_uid) via alloc_store_entry(..., notify = true) (firing s->on_allocated if non-NULL), set alloc_checked[allocated], and clear alloc_discover[allocated]. For any non-zero allocated ID (existing or new), it shall broadcast a non-anonymous grant Allocation(node_id = allocated, first_part = false, unique_id[16]) using tao = !dc_node_sends_fd(node); in all cases it shall reset alloc_query_len = 0."
+rationale = "Implements the DroneCAN findFreeNodeID search priority and persistent UID-to-ID binding semantics within bounded static tables."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#centralized-allocator-protocol-free-id-search-and-passive-discovery"
+
+[[requirement]]
+id = "REQ-SVC-LLR-011"
+level = "LLR"
+parent = "REQ-SVC-HLR-004"
+title = "Allocation table seeding, ownership updates, clearing, and query APIs (dc_allocator_seed, dc_allocator_clear, dc_allocator_count, dc_allocator_get, dc_allocator_find_uid, dc_allocator_is_occupied)"
+text = "dc_allocator_seed(s, node_id, unique_id) shall return false for node_id == 0 or node_id > 127; for valid IDs it shall always mark alloc_occupied[node_id], accept NULL or all-zero unique_id as an occupied-only marker returning true without consuming an entry slot or setting alloc_checked, update an existing UID's node_id or overwrite an existing node_id's UID in place (without invoking on_allocated during seeding), allocate a free slot up to DC_ALLOCATOR_MAX_ENTRIES returning false when full, and mark alloc_checked[node_id] / clear alloc_discover[node_id] when a non-zero UID is stored. dc_allocator_clear(s) shall zero alloc_occupied, alloc_discover, alloc_checked, alloc_entries, and query/discovery state, and re-register self if s->allocator_enabled is true. dc_allocator_count shall return the number of active entries (node_id != 0); dc_allocator_get(s, index) shall return the index-th active entry or NULL if out of range; dc_allocator_find_uid shall return 0 for NULL or all-zero UIDs and otherwise return the bound node_id or 0; and dc_allocator_is_occupied shall return true only for node_id in 1..127 with its occupied bit set."
+rationale = "Allows integrators to persist and restore allocation tables across reboots via non-volatile storage and inspect active allocations safely."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_services.c"
+
+# ==============================================================================
+# HLR-005: Passive NodeStatus Observation and GetNodeInfo Peer Discovery
+# ==============================================================================
+
+[[requirement]]
+id = "REQ-SVC-HLR-005"
+level = "HLR"
+title = "Passive NodeStatus observation and sequential GetNodeInfo peer discovery"
+text = "When DC_FEATURE_ALLOCATOR is enabled, the services module shall decode incoming NodeStatus messages for optional user observation, record observed peer node IDs as occupied, and sequentially query previously unchecked peers via uavcan.protocol.GetNodeInfo with bounded retries so statically configured nodes are never assigned conflicting dynamic IDs."
+rationale = "Fulfills the DroneCAN allocator monitoring duty (Specification Section 6.6) while bounding bus traffic to one in-flight discovery RPC at a time."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#centralized-allocator-protocol-free-id-search-and-passive-discovery"
+
+[[requirement]]
+id = "REQ-SVC-LLR-012"
+level = "LLR"
+parent = "REQ-SVC-HLR-005"
+title = "Passive NodeStatus decoding, observer callback, and discovery queueing (dc_services_on_node_status)"
+text = "dc_services_on_node_status(node, t, user) shall return without action if t->transfer != DC_TRANSFER_MESSAGE, t->source == 0, t->source > 127, or if decoding uavcan.protocol.NodeStatus with tao = !t->canfd fails. On valid decode, it shall invoke s->on_node_status(t->source, &m, s->on_node_status_user) whenever non-NULL (even if allocator_enabled is false). If t->source != node->node_id, it shall mark alloc_occupied[t->source], and if s->allocator_enabled && !alloc_checked[t->source] && t->source != s->alloc_discover_node, it shall set alloc_discover[t->source] to queue GetNodeInfo discovery."
+rationale = "Separates general bus NodeStatus observation from allocator discovery while preventing duplicate discovery requests for self, checked, or currently queried peers."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_services.c"
+
+[[requirement]]
+id = "REQ-SVC-LLR-013"
+level = "LLR"
+parent = "REQ-SVC-HLR-005"
+title = "Sequential GetNodeInfo discovery dispatch and pending-slot fallback (allocator_tick)"
+text = "When s->allocator_enabled is true, s->node->node_id != 0, and s->alloc_discover_node == 0, allocator_tick(s, now_us) shall scan node IDs 1..127 in ascending order for the first bit set in alloc_discover. If s->node->cfg.pending_requests == 0, it shall clear alloc_discover[id] and set alloc_checked[id] (keeping alloc_occupied[id]) without sending a request and continue scanning. Otherwise it shall call dc_request for uavcan.protocol.GetNodeInfo (DTID 1, priority 30, empty payload, callback dc_services_on_get_node_info_response); if dc_request succeeds (r >= 0), it shall clear alloc_discover[id] and record alloc_discover_node = id; if dc_request fails (r < 0, e.g. TX queue full), it shall leave alloc_discover[id] set and alloc_discover_node = 0 for retry on a future tick, returning immediately."
+rationale = "Ensures at most one discovery request is in flight, degrades safely when pending_requests == 0, and never loses discovery work under transient TX congestion."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_services.c"
+
+[[requirement]]
+id = "REQ-SVC-LLR-014"
+level = "LLR"
+parent = "REQ-SVC-HLR-005"
+title = "GetNodeInfo discovery response recording and timeout retry ceiling (dc_services_on_get_node_info_response)"
+text = "dc_services_on_get_node_info_response(node, t, user) shall ignore transfers where t->transfer != DC_TRANSFER_RESPONSE, t->source == 0, or t->source > 127. When t->timed_out is true and s->alloc_discover_node == t->source: if s->alloc_discover_retries < ALLOC_DISCOVER_MAX_RETRIES (2, yielding 3 total attempts), it shall increment alloc_discover_retries and re-set alloc_discover[t->source]; otherwise it shall mark alloc_checked[t->source] (preserving alloc_occupied[t->source] as a mock zero-UID reservation), clear alloc_discover[t->source], and reset alloc_discover_retries = 0; in both cases it shall clear alloc_discover_node = 0. When t->timed_out is false, it shall decode into instance-local s->alloc_resp using tao = !t->canfd (returning on decode error), store (t->source, unique_id) via alloc_store_entry(..., notify = true) (invoking on_allocated on new entries, UID-to-new-ID moves, or ID-to-new-UID replacements when non-NULL, and not on unchanged repeats), set alloc_checked[t->source], clear alloc_discover[t->source], and clear alloc_discover_node and alloc_discover_retries if t->source == alloc_discover_node."
+rationale = "Implements the 3-attempt GetNodeInfo retry policy and mock-entry reservation (Specification Section 6.6) with zero mutable static globals."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#centralized-allocator-protocol-free-id-search-and-passive-discovery"

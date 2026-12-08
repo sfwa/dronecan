@@ -1,0 +1,144 @@
+# libcanard 0.2 compatibility shim (dc_canard) requirements for sfwa/dronecan
+# on-device code (c/core/dc_canard.h, c/core/dc_canard.c).
+schema_version = 1
+
+# ==============================================================================
+# HLR-001: Instance Lifecycle, Arena Partitioning, Node ID Control, and Seed Cache
+# ==============================================================================
+
+[[requirement]]
+id = "REQ-CANARD-HLR-001"
+level = "HLR"
+title = "libcanard 0.2 instance lifecycle, arena partitioning, node ID control, and signature seed caching"
+text = "The libcanard compatibility shim shall initialize a CanardInstance over an arbitrarily aligned caller memory arena, expose user context and pool allocator statistics, enforce libcanard 0.2 local node ID assignment rules, and cache 64-bit data type signature to 16-bit CRC seed mappings."
+rationale = "Allows existing libcanard 0.2 avionics firmware (such as AP_Periph and flight controller drivers) to run unmodified on top of dc_node."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_canard.h"
+
+[[requirement]]
+id = "REQ-CANARD-LLR-001"
+level = "LLR"
+parent = "REQ-CANARD-HLR-001"
+title = "Arbitrary-alignment arena partitioning, 0xFFF0 block cap, fallback init, and pool stats (canardInit, canardGetUserReference, canardGetPoolAllocatorStatistics)"
+text = "canardInit(ins, mem_arena, mem_arena_size, on_reception, should_accept, user_reference) shall zero *ins, record callbacks, user_reference, and tx_seq_seen = 0xFFFF, align mem_arena upward to an 8-byte boundary (handling NULL or mem_arena_size <= skew safely as 0 usable bytes), reserve fixed dc_node dynamic overhead (hash buckets + DC_CANARD_BUFFER_SIZE (+ 63 under DC_FRAME_FD)), partition remaining bytes into aligned shared blocks capped at 0xFFF0, and fall back to a 0-block dc_node_init if the arena cannot fit fixed overhead. canardGetUserReference shall return user_reference, and canardGetPoolAllocatorStatistics shall report capacity_blocks, current_usage_blocks (block_count - free_count), and peak_usage_blocks."
+rationale = "Preserves libcanard 0.2 caller-arena semantics without alignment preconditions or heap allocation."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_canard.c"
+
+[[requirement]]
+id = "REQ-CANARD-LLR-002"
+level = "LLR"
+parent = "REQ-CANARD-HLR-001"
+title = "Write-once local node ID management and FIFO signature seed cache (canardSetLocalNodeID, canardGetLocalNodeID, canardForgetLocalNodeID, seed_of)"
+text = "canardSetLocalNodeID(ins, id) shall assign id via dc_node_set_id only when the current local node ID is 0 (CANARD_BROADCAST_NODE_ID) and 1 <= id <= 127, ignoring out-of-range IDs or attempts to overwrite an already-set ID; canardGetLocalNodeID shall return ins->node.node_id; canardForgetLocalNodeID shall reset node ID to 0; and seed_of(ins, signature) shall compute dc_crc16(0xFFFF, LE64(signature), 8) on cache miss and store up to DC_CANARD_SEED_CACHE (8) entries with modulo FIFO wrap-around."
+rationale = "Matches libcanard 0.2 node ID immutability until explicit reset and avoids repeated CRC-16 computation across recurring data types."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_canard.c"
+
+# ==============================================================================
+# HLR-002: Transfer TX/RX Queuing, Framing, Error Mapping, and Stale Cleanup
+# ==============================================================================
+
+[[requirement]]
+id = "REQ-CANARD-HLR-002"
+level = "HLR"
+title = "libcanard 0.2 transfer TX/RX queuing, framing, error mapping, and stale transfer cleanup"
+text = "The libcanard compatibility shim shall provide broadcast and request/response transmission (including *Obj wrappers), sequence-cached TX queue peeking with optional deadlines and interface masks, RX frame validation and contiguous transfer delivery with exhaustive libcanard error code mapping, and stale transfer cleanup."
+rationale = "Preserves drop-in transmit, receive, and housekeeping semantics for libcanard 0.2 callers across classic CAN and CAN FD builds."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_canard.c"
+
+[[requirement]]
+id = "REQ-CANARD-LLR-003"
+level = "LLR"
+parent = "REQ-CANARD-HLR-002"
+title = "Broadcast and request/response TX validation, selective TID increment, and error mapping (canardBroadcast*, canardRequestOrRespond*, shim_send, send_error)"
+text = "canardBroadcastObj shall reject transfer_type != CanardTransferTypeBroadcast and canardRequestOrRespondObj shall reject transfer_type == CanardTransferTypeBroadcast with -CANARD_ERROR_INVALID_ARGUMENT; shim_send shall reject NULL inout_transfer_id, NULL payload with payload_len > 0 (allowing NULL with payload_len == 0), or priority > 31 with -CANARD_ERROR_INVALID_ARGUMENT, translate optional canfd/deadline_usec/iface_mask fields to dc_send, map DC_ERR_FULL to -CANARD_ERROR_OUT_OF_MEMORY, DC_ERR_ANONYMOUS to -CANARD_ERROR_NODE_ID_NOT_SET, and other errors to -CANARD_ERROR_INVALID_ARGUMENT, increment *inout_transfer_id modulo 32 on success for broadcast and request transfers (preserving *inout_transfer_id unchanged for responses), and return the enqueued frame count. canardBroadcast and canardRequestOrRespond shall build CanardTxTransfer descriptors and delegate to the *Obj functions."
+rationale = "Matches libcanard 0.2 TX error codes and response transfer-ID preservation rules."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_canard.c"
+
+[[requirement]]
+id = "REQ-CANARD-LLR-004"
+level = "LLR"
+parent = "REQ-CANARD-HLR-002"
+title = "Sequence-cached TX queue peek, optional deadline query, and pop (canardPeekTxQueue, canardPeekTxQueueDeadline, canardPopTxQueue)"
+text = "canardPeekTxQueue(ins) shall return the cached &ins->tx_frame (or NULL when empty) without copying whenever ins->tx_seq_seen == ins->node.tx_seq; on queue change, it shall query dc_tx_peek(..., DC_IFACE_ALL, 0), update tx_seq_seen and tx_frame_valid, populate out->id = f->id | CANARD_CAN_FRAME_EFF, data_len, data (f->len bytes under CANFD, 8 bytes under classic), and optional deadline_usec / iface_mask / canfd fields. When CANARD_ENABLE_DEADLINE is enabled, canardPeekTxQueueDeadline shall return the front frame's deadline_us or 0 when empty. canardPopTxQueue shall pop the front frame across all interfaces via dc_tx_pop(..., DC_IFACE_ALL)."
+rationale = "Avoids redundant frame copies during busy-polling CAN mailbox loops while presenting libcanard EFF frame structs."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_canard.c"
+
+[[requirement]]
+id = "REQ-CANARD-LLR-005"
+level = "LLR"
+parent = "REQ-CANARD-HLR-002"
+title = "RX frame filtering, contiguous delivery, TAO flag, status mapping, and cleanup (canardHandleRxFrame, shim_accept, shim_deliver, canardCleanupStaleTransfers, canardReleaseRxTransferPayload)"
+text = "canardHandleRxFrame(ins, frame, timestamp_usec) shall return -CANARD_ERROR_RX_INCOMPATIBLE_PACKET if CANARD_CAN_FRAME_EFF is absent, RTR or ERR is set, data_len < 1, or data_len > DC_FRAME_MAX; shall forward extended ID, data, optional iface_id (when CANARD_MULTI_IFACE) and canfd flag (when CANARD_ENABLE_CANFD) to dc_rx_frame; shall decline transfers when should_accept is NULL or returns false; shall deliver contiguous transfers via on_reception (when non-NULL) with optional tao = !t->canfd && !ins->tao_disabled (or !ins->tao_disabled when !DC_FRAME_FD); and shall map DC_RX_DELIVERED/ACCEPTED(/OTHER_IFACE) -> CANARD_OK, NOT_WANTED -> -RX_NOT_WANTED, WRONG_ADDRESS -> -RX_WRONG_ADDRESS, MISSED_START -> -RX_MISSED_START, WRONG_TOGGLE -> -RX_WRONG_TOGGLE, UNEXPECTED_TID -> -RX_UNEXPECTED_TID, BAD_CRC -> -RX_BAD_CRC, NO_MEMORY/TOO_LONG -> -OUT_OF_MEMORY, and default (BAD_FRAME) -> -RX_SHORT_FRAME. canardCleanupStaleTransfers shall delegate to dc_node_tick, and canardReleaseRxTransferPayload shall be a safe no-op."
+rationale = "Preserves full libcanard 0.2 RX status semantics and safe memory lifetime management."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_canard.c"
+
+# ==============================================================================
+# HLR-003: Scalar Bitfield, Float16, and CAN ID Helper Functions
+# ==============================================================================
+
+[[requirement]]
+id = "REQ-CANARD-HLR-003"
+level = "HLR"
+title = "libcanard 0.2 scalar bitfield, float16, and CAN ID helper functions"
+text = "The libcanard compatibility shim shall implement bit-level scalar encoding and decoding compatible with libcanard 0.2 across 1..64-bit signed, unsigned, and boolean values, float16 conversion wrappers, and CAN ID transfer-type and data-type-ID extractors."
+rationale = "Required by libcanard-generated DSDL codecs (dronecan_dsdlc) and C++ driver wrappers."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_canard.c"
+
+[[requirement]]
+id = "REQ-CANARD-LLR-006"
+level = "LLR"
+parent = "REQ-CANARD-HLR-003"
+title = "Scalar bitfield decoding with bounds validation, partial clamping, and sign extension (canardDecodeScalar)"
+text = "canardDecodeScalar(t, bit_offset, bit_length, is_signed, out) shall return -CANARD_ERROR_INVALID_ARGUMENT if t == NULL, out == NULL, bit_length < 1, bit_length > 64, or (bit_length == 1 && is_signed); return 0 when bit_offset >= t->payload_len * 8; clamp read width n = min(bit_length, total_bits - bit_offset); read in 32-bit halves via dc_rd; sign-extend into 64 bits when is_signed && n < 64 && bit (n - 1) is set; store bool for bit_length == 1, uint8_t for 2..8, uint16_t for 9..16, uint32_t for 17..32, or uint64_t for 33..64 via alignment-safe dc_copy; and return n."
+rationale = "Matches libcanard 0.2 scalar decode ABI including truncated-tail zero-padding behavior and signed 1-bit rejection."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_canard.c"
+
+[[requirement]]
+id = "REQ-CANARD-LLR-007"
+level = "LLR"
+parent = "REQ-CANARD-HLR-003"
+title = "Non-destructive scalar bitfield encoding (canardEncodeScalar)"
+text = "canardEncodeScalar(destination, bit_offset, bit_length, value) shall return without modifying memory if destination == NULL, value == NULL, bit_length < 1, or bit_length > 64; shall load a bool for bit_length == 1 or 1/2/4/8-byte integer for 2..8 / 9..16 / 17..32 / 33..64 via alignment-safe dc_copy; and shall merge bits into destination in Chapter 3 little-endian byte / MSB-first bit order without altering neighboring bits outside [bit_offset, bit_offset + bit_length)."
+rationale = "Allows libcanard-generated codecs to encode fields in any order into pre-initialized or partially populated buffers."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_canard.c"
+
+[[requirement]]
+id = "REQ-CANARD-LLR-008"
+level = "LLR"
+parent = "REQ-CANARD-HLR-003"
+title = "Float16 conversion wrappers (canardConvertNativeFloatToFloat16, canardConvertFloat16ToNativeFloat)"
+text = "canardConvertNativeFloatToFloat16(value) shall delegate to dc_float_to_half(value, false) (IEEE-754 truncated mode matching libcanard 0.2), and canardConvertFloat16ToNativeFloat(value) shall delegate to dc_half_to_float(value)."
+rationale = "Provides exact libcanard 0.2 float16 helper compatibility while reusing the verified integer-only float16 core."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_canard.c"
+
+[[requirement]]
+id = "REQ-CANARD-LLR-009"
+level = "LLR"
+parent = "REQ-CANARD-HLR-003"
+title = "CAN ID transfer-type and data-type-ID classification (extractTransferType, extractDataType)"
+text = "extractTransferType(id) shall return CanardTransferTypeBroadcast when bit 7 of id is 0, CanardTransferTypeRequest when bit 7 and bit 15 are 1, and CanardTransferTypeResponse when bit 7 is 1 and bit 15 is 0. extractDataType(id) shall return bits 23..8 for non-anonymous broadcasts, bits 9..8 (masked with 0x3) for anonymous broadcasts (source == 0), and bits 23..16 for service requests and responses."
+rationale = "Provides standard libcanard CAN ID inspection helpers for drivers and frame filters."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#412-can-id-bit-allocation"

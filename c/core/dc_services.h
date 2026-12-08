@@ -1,6 +1,7 @@
 /*
  * Built-in node services: NodeStatus, the GetNodeInfo server, the dynamic node ID
  * allocation client, and the centralized dynamic node ID allocator server.  MIT licence.
+ * @implements REQ-SVC-HLR-001, REQ-SVC-HLR-002, REQ-SVC-HLR-003, REQ-SVC-HLR-004, REQ-SVC-HLR-005, REQ-SVC-LLR-001, CON-CORE-001, CON-CORE-003
  *
  * Copied into dronecan.h after the generated types it uses.  Usage:
  *
@@ -17,6 +18,9 @@
  * on a node with a valid ID (and cfg.pending_requests >= 1 for passive GetNodeInfo discovery)
  * to serve uavcan.protocol.dynamic_node_id.Allocation requests.
  */
+#ifndef DC_SERVICES_H
+#define DC_SERVICES_H
+
 #if DC_FEATURE_SERVICES
 
 #ifndef DC_FEATURE_ALLOCATOR
@@ -146,3 +150,4 @@ void dc_services_on_get_node_info_response(dc_node_t* node, const dc_transfer_t*
     DC_SERVICES_ALLOCATOR_SUBSCRIPTIONS(svc)
 
 #endif /* DC_FEATURE_SERVICES */
+#endif /* DC_SERVICES_H */

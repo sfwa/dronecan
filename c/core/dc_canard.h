@@ -1,6 +1,7 @@
 /*
  * libcanard compatibility shim: libcanard's API (version 0.2, as ArduPilot uses it) on top of
  * the sfwa-dronecan transport.  MIT licence.
+ * @implements REQ-CANARD-HLR-001, REQ-CANARD-HLR-002, REQ-CANARD-HLR-003, CON-CORE-001, CON-CORE-003
  *
  * Copied into dronecan.h when the build is generated with the shim; the generated canard.h
  * includes dronecan.h, so code written for libcanard compiles unchanged, as do libcanard's

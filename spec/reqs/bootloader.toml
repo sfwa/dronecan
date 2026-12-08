@@ -1,0 +1,167 @@
+# Bootloader profile (DC_PROFILE_BOOTLOADER=1: zero-libc dc_bits and single-buffer
+# dc_tiny DroneCAN transport) requirements for sfwa/dronecan on-device code
+# (c/core/dc_bits.c, c/core/dc_tiny.c, c/core/dronecan_core.h).
+schema_version = 1
+
+# ==============================================================================
+# HLR-001: Zero-Libc Bootloader Bit/Byte Primitives and Bitwise CRC-16
+# ==============================================================================
+
+[[requirement]]
+id = "REQ-BOOT-HLR-001"
+level = "HLR"
+title = "Zero-libc bootloader byte helpers, compact bit packing, and bitwise CRC-16"
+text = "When compiled with DC_PROFILE_BOOTLOADER=1, the on-device library shall provide freestanding byte copy, byte zero-fill, arbitrary-offset 1..32-bit wire serialization, and bitwise CRC-16-CCITT-FALSE checksum computation with zero libc memcpy/memset dependencies and zero lookup tables."
+rationale = "Minimizes flash footprint and eliminates C runtime library dependencies in constrained microcontroller bootloaders (e.g. STM32F042 8-16 KiB boot partitions)."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#constrained-bootloader-transport-profile-dc_profile_bootloader1"
+
+[[requirement]]
+id = "REQ-BOOT-LLR-001"
+level = "LLR"
+parent = "REQ-BOOT-HLR-001"
+title = "Zero-libc byte copy and zero fill with compiler loop barriers (dc_copy, dc_zero)"
+text = "Under DC_PROFILE_BOOTLOADER=1, dc_copy(dst, src, n) shall copy exactly n bytes from src to dst and dc_zero(dst, n) shall clear exactly n bytes to 0x00, leaving destination untouched when n == 0, using explicit byte loops with compiler barriers so optimizing compilers do not synthesize calls to libc memcpy or memset."
+rationale = "Prevents undefined symbol link failures in freestanding -nostdlib bootloader builds."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_bits.c"
+
+[[requirement]]
+id = "REQ-BOOT-LLR-002"
+level = "LLR"
+parent = "REQ-BOOT-HLR-001"
+title = "Compact bootloader 1-to-32-bit wire serialization (dc_wr_u32, put8)"
+text = "Under DC_PROFILE_BOOTLOADER=1, dc_wr_u32(buf, bit, value, n) shall serialize 1..32-bit unsigned values into buf using DroneCAN little-endian byte order and MSB-first intra-byte bit packing by dispatching 8-bit chunks through put8, correctly overwriting the target byte when off == 0 and merging without clobbering prior bits both when off + chunk <= 8 and when a chunk spans two adjacent bytes (off + chunk > 8)."
+rationale = "Replaces the larger full-profile byte-aligned fast path with a compact bit packer while producing bit-identical wire payloads."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#33-serialization-and-bit-level-layout"
+
+[[requirement]]
+id = "REQ-BOOT-LLR-003"
+level = "LLR"
+parent = "REQ-BOOT-HLR-001"
+title = "Bitwise CRC-16-CCITT-FALSE equivalence with full profile (dc_crc16)"
+text = "Under DC_PROFILE_BOOTLOADER=1, dc_crc16(crc, data, n) shall compute incremental CRC-16-CCITT-FALSE (polynomial 0x1021, MSB-first, no reflection, no final XOR) using a bitwise inner loop, returning crc unchanged when n == 0 and producing results bit-identical to the full-profile nibble-table implementation (including 0x29B1 on ASCII '123456789' from seed 0xFFFF)."
+rationale = "Saves lookup-table flash in bootloaders while maintaining exact multi-frame CRC interoperability with full-profile nodes."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#415-single-frame-vs-multi-frame-decomposition-and-transfer-crc"
+
+# ==============================================================================
+# HLR-002: Single-Buffer Bootloader Reception, Filtering, and Reassembly
+# ==============================================================================
+
+[[requirement]]
+id = "REQ-BOOT-HLR-002"
+level = "HLR"
+title = "Single-buffer bootloader frame reception, accept-list filtering, deduplication, and reassembly"
+text = "Under DC_PROFILE_BOOTLOADER=1, the bootloader transport (dc_tiny) shall initialize over a single caller-supplied reassembly buffer, filter incoming classic CAN or CAN FD frames against a compile-time accept list and local node address, suppress immediate non-anonymous repeats, reassemble one multi-frame transfer at a time with timeout preemption and CRC-16 verification, and deliver completed transfers to the caller."
+rationale = "Supports DroneCAN bootloader firmware updates (Allocation, GetNodeInfo, BeginFirmwareUpdate, file.Read) with minimal fixed RAM and deterministic timing."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#constrained-bootloader-transport-profile-dc_profile_bootloader1"
+
+[[requirement]]
+id = "REQ-BOOT-LLR-004"
+level = "LLR"
+parent = "REQ-BOOT-HLR-002"
+title = "Bootloader transport initialization and caller buffer binding (dc_tiny_init)"
+text = "dc_tiny_init(t, node_id, buffer, capacity) shall zero all fields of *t (clearing active, last_valid, and reassembly counters) and record t->node_id = node_id, t->buffer = buffer, and t->capacity = capacity without dereferencing or modifying buffer contents."
+rationale = "Establishes clean initial state for both anonymous (node_id == 0) and statically addressed bootloaders."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_tiny.c"
+
+[[requirement]]
+id = "REQ-BOOT-LLR-005"
+level = "LLR"
+parent = "REQ-BOOT-HLR-002"
+title = "Frame bounds, 29-bit CAN ID decoding, addressing, and accept-list filtering (dc_tiny_receive)"
+text = "dc_tiny_receive(t, f, now_ms, out) shall immediately return false if f->len == 0 or f->len > DC_FRAME_MAX (8 classic / 64 FD). It shall extract priority = (f->id >> 24) & 0x1F and src = f->id & 0x7F; for service frames (f->id & 0x80 != 0) it shall return false if src == 0 (anonymous service forbidden) or if destination ((f->id >> 8) & 0x7F) != t->node_id, and classify transfer as DC_TRANSFER_REQUEST (bit 15 set) or DC_TRANSFER_RESPONSE (bit 15 clear) with 8-bit dtid = (f->id >> 16) & 0xFF; for message frames (bit 7 clear) it shall set transfer = DC_TRANSFER_MESSAGE with 16-bit dtid = (f->id >> 8) & 0xFFFF when src != 0 or 2-bit anonymous dtid = (f->id >> 8) & 0x03 when src == 0. It shall then search dc_accept_table[0..dc_accept_count-1] for a matching (transfer, data_type_id) entry and return false if none matches."
+rationale = "Drops malformed, foreign, anonymous-service, and unsubscribed frames before modifying reassembly state."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#41-can-bus-transport-layer"
+
+[[requirement]]
+id = "REQ-BOOT-LLR-006"
+level = "LLR"
+parent = "REQ-BOOT-HLR-002"
+title = "Tail-byte parsing, single-frame delivery, and wrap-safe duplicate suppression (dc_tiny_receive, deliver)"
+text = "dc_tiny_receive shall parse the last frame byte as tail (tid = tail & 0x1F, sot = bit 7, eot = bit 6, toggle = bit 5) and compute key = ((uint32_t)transfer << 24) | ((uint32_t)dtid << 8) | src. For any start frame (sot == true): it shall return false if toggle != 0; if src != 0, t->last_valid != 0, t->last_key == key, t->last_tid == tid, and wrap-safe unsigned elapsed time (uint32_t)(now_ms - t->last_time) <= DC_TINY_TIMEOUT_MS (2000 ms), it shall drop the frame as a repeat and return false; if eot == true, it shall populate *out with payload = f->data, length = f->len - 1, data_type_id, transfer, source, transfer_id, and priority, record (last_key, last_tid, last_time = now_ms, last_valid = 1) only when src != 0 (so anonymous transfers are never suppressed as repeats), and return true."
+rationale = "Provides zero-copy single-frame delivery and duplicate suppression across redundant buses or retransmissions while preserving anonymous traffic semantics."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#418-reception-state-machine"
+
+[[requirement]]
+id = "REQ-BOOT-LLR-007"
+level = "LLR"
+parent = "REQ-BOOT-HLR-002"
+title = "Multi-frame start validation, same-key restart, single-buffer busy rejection, and timeout preemption (dc_tiny_receive)"
+text = "Before processing any frame, dc_tiny_receive shall expire an active multi-frame transfer (setting t->active = 0) whenever t->active != 0 and (uint32_t)(now_ms - t->started) > DC_TINY_TIMEOUT_MS. On a multi-frame start frame (sot == true && eot == false): it shall return false if src == 0 (anonymous multi-frame forbidden) or f->len < 4 (insufficient bytes for 2-byte CRC + >= 1 payload byte + tail byte); it shall return false without disturbing the active transfer if t->active != 0 and t->key != key (busy with another sender/type); otherwise (idle or same key restart) it shall set active = 1, key, tid, toggle = 1, started = now_ms, expected = LE16(f->data[0..1]), crc = acc->crc_seed, length = 0, abort with active = 0 and return false if payload length n = f->len - 3 exceeds t->capacity, and otherwise copy f->data[2..2+n-1] into t->buffer, update t->crc via dc_crc16, set t->length = n, and return false."
+rationale = "Prevents interleaved multi-frame transfers from corrupting the single reassembly buffer while allowing stalled transfers to be preempted after 2 s and restarted cleanly by the same peer."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_tiny.c"
+
+[[requirement]]
+id = "REQ-BOOT-LLR-008"
+level = "LLR"
+parent = "REQ-BOOT-HLR-002"
+title = "Multi-frame continuation validation, overflow abort, CRC-16 check, and completion delivery (dc_tiny_receive, deliver)"
+text = "On a non-start frame (sot == false), dc_tiny_receive shall return false if !t->active, t->key != key, t->tid != tid, or toggle != t->toggle. For a matching continuation frame, it shall compute n = f->len - 1; if (uint32_t)t->length + n > t->capacity, it shall abort by setting t->active = 0 and return false; otherwise it shall copy f->data[0..n-1] into &t->buffer[t->length], update t->crc via dc_crc16, advance t->length += n, and toggle t->toggle ^= 1. If eot == false, it shall return false; if eot == true, it shall clear t->active = 0, return false if t->crc != t->expected, and otherwise deliver *out pointing to t->buffer with length = t->length, update (last_key, last_tid, last_time, last_valid = 1), and return true."
+rationale = "Guarantees byte-accurate, toggle-checked, capacity-bounded, CRC-16-verified multi-frame reassembly for firmware read responses and GetNodeInfo."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_tiny.c"
+
+# ==============================================================================
+# HLR-003: Direct-Callback Bootloader Transfer Framing and Transmission
+# ==============================================================================
+
+[[requirement]]
+id = "REQ-BOOT-HLR-003"
+level = "HLR"
+title = "Direct-callback bootloader transfer framing and transmission"
+text = "Under DC_PROFILE_BOOTLOADER=1, dc_tiny_send shall validate transfer parameters against DroneCAN protocol rules, format compliant 29-bit CAN IDs, tail bytes, multi-frame CRC-16 prefixes, and CAN FD zero-padded DLCs without hardware division or RAM transmit queues, and emit each frame directly via the caller-supplied dc_frame_send hook."
+rationale = "Enables streaming of Allocation, NodeStatus, GetNodeInfoResponse, BeginFirmwareUpdateResponse, and file.Read requests from minimal bootloaders."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#constrained-bootloader-transport-profile-dc_profile_bootloader1"
+
+[[requirement]]
+id = "REQ-BOOT-LLR-009"
+level = "LLR"
+parent = "REQ-BOOT-HLR-003"
+title = "Transmission argument, anonymous rule, and service endpoint validation (dc_tiny_send)"
+text = "dc_tiny_send(t, transfer, dtid, seed, dst, priority, tid, payload, length) shall return without invoking dc_frame_send if: (1) transfer > DC_TRANSFER_MESSAGE; (2) t->node_id == 0 and any of transfer != DC_TRANSFER_MESSAGE, length > DC_FRAME_MAX - 1, or dtid > 3 holds (anonymous transfers are single-frame messages with 2-bit DTID); or (3) transfer != DC_TRANSFER_MESSAGE and any of dtid > 255, dst == 0, or dst > 127 holds."
+rationale = "Prevents malformed CAN IDs or protocol-illegal anonymous/service frames from ever reaching the bus."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#41-can-bus-transport-layer"
+
+[[requirement]]
+id = "REQ-BOOT-LLR-010"
+level = "LLR"
+parent = "REQ-BOOT-HLR-003"
+title = "29-bit CAN ID encoding, anonymous CRC discriminator, and frame flags (dc_tiny_send)"
+text = "dc_tiny_send shall populate f.iface = 1, set f.flags to DC_FRAME_FLAG_ANONYMOUS when t->node_id == 0 (plus DC_FRAME_FLAG_FD when DC_FRAME_FD=1), mask priority to 5 bits ((priority & 0x1F) << 24), and set source = t->node_id. For messages it shall place 16-bit dtid in bits 23..8 when t->node_id != 0, or compute the 14-bit discriminator dc_crc16(0xFFFF, payload, length) & 0x3FFF in bits 23..10 with (dtid & 3) in bits 9..8 when t->node_id == 0. For services it shall encode (dtid << 16) | (transfer == DC_TRANSFER_REQUEST ? 0x8000 : 0) | (dst << 8) | 0x80 | t->node_id. Transfer IDs shall be masked to 5 bits (tid & 0x1F)."
+rationale = "Matches Chapter 4.1 CAN ID allocation bit-for-bit across broadcast, anonymous, request, and response transfers."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#412-can-id-bit-allocation"
+
+[[requirement]]
+id = "REQ-BOOT-LLR-011"
+level = "LLR"
+parent = "REQ-BOOT-HLR-003"
+title = "Single-frame and division-free multi-frame streaming with CAN FD DLC rounding and CRC-covered padding (dc_tiny_send, fd_round)"
+text = "With frame data capacity cap = DC_FRAME_MAX - 1 (7 classic / 63 FD): (1) for length <= cap, dc_tiny_send shall copy payload only when length != 0 (supporting NULL payload for empty transfers), under DC_FRAME_FD=1 round length + 1 upward via fd_round (<= 8 unchanged; else smallest in {12, 16, 20, 24, 32, 48, 64}) and zero-fill bytes [length .. padded-1], place tail byte 0xC0 | tid at f.data[padded] with f.len = padded + 1, and call dc_frame_send(&f); (2) for length > cap, it shall construct stream = length + 2 bytes, under DC_FRAME_FD=1 compute last-frame byte count via subtraction loop (no division) and pad = fd_round(last + 1) - 1 - last, compute crc = dc_crc16(seed, payload, length) updated with pad zero bytes under CAN FD, stream LE16(crc) || payload || zero_pad in chunks of at most cap bytes, set tail byte SOT (0x80) on the first frame, EOT (0x40) on the final frame, and alternating toggle (0, 1, 0, ...), and invoke dc_frame_send(&f) for every frame."
+rationale = "Implements Chapter 4.1/4.4 multi-frame CRC and CAN FD zero-padding semantics without Cortex-M0 software division or transmit buffers."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#44-can-fd-bus-transport-layer"

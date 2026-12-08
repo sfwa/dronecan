@@ -59,7 +59,11 @@ static void shim_deliver(dc_node_t* node, const dc_transfer_t* t, void* user)
     rx.priority = t->priority;
     rx.source_node_id = t->source;
 #if CANARD_ENABLE_TAO_OPTION
-    rx.tao = !(t->canfd || ins->tao_disabled);
+#if DC_FRAME_FD
+    rx.tao = !t->canfd && !ins->tao_disabled;
+#else
+    rx.tao = !ins->tao_disabled;
+#endif
 #endif
 #if CANARD_ENABLE_CANFD
     rx.canfd = t->canfd;
@@ -67,6 +71,7 @@ static void shim_deliver(dc_node_t* node, const dc_transfer_t* t, void* user)
     if (ins->on_reception != NULL) ins->on_reception(ins, &rx);
 }
 
+/* @implements REQ-CANARD-HLR-001, REQ-CANARD-LLR-001, REQ-CANARD-LLR-002, CON-CORE-001 */
 void canardInit(CanardInstance* ins, void* mem_arena, size_t mem_arena_size, CanardOnTransferReception on_reception,
                 CanardShouldAcceptTransfer should_accept, void* user_reference)
 {
@@ -86,20 +91,31 @@ void canardInit(CanardInstance* ins, void* mem_arena, size_t mem_arena_size, Can
     uint8_t* arena = usable ? (uint8_t*)mem_arena + skew : NULL;
     dc_node_config_t c;
     dc_zero(&c, sizeof c);
-    c.interfaces = CANARD_MULTI_IFACE ? (DC_MAX_IFACES < 8U ? DC_MAX_IFACES : 8U) : 1U;   /* 8-bit masks */
+#if CANARD_MULTI_IFACE
+    enum { CANARD_MAX_IFACES = DC_MAX_IFACES < 8U ? DC_MAX_IFACES : 8U };
+    c.interfaces = (uint8_t)CANARD_MAX_IFACES;   /* 8-bit masks */
+#else
+    c.interfaces = 1U;
+#endif
 #if CANARD_ENABLE_CANFD
     c.fd = true;
 #endif
     c.accept = shim_accept;
     c.accept_handler = shim_deliver;
-    c.dynamic_buffer_size = (uint16_t)(DC_CANARD_BUFFER_SIZE + (DC_FRAME_FD ? 63U : 0U));
+#if DC_FRAME_FD
+    c.dynamic_buffer_size = (uint16_t)(DC_CANARD_BUFFER_SIZE + 63U);
+#else
+    c.dynamic_buffer_size = (uint16_t)DC_CANARD_BUFFER_SIZE;
+#endif
     c.dynamic_blocks = 0;
     const size_t fixed = dc_node_arena_size(&c);
-    const size_t block = sizeof(dc_session_t) > sizeof(dc_tx_entry_t) ? sizeof(dc_session_t) : sizeof(dc_tx_entry_t);
-    size_t blocks = size > fixed ? (size - fixed) / ((block + 7U) & ~(size_t)7U) : 0U;
+    enum {
+        CANARD_BLK_MIN = sizeof(dc_session_t) > sizeof(dc_tx_entry_t) ? sizeof(dc_session_t) : sizeof(dc_tx_entry_t),
+        CANARD_BLK_ALIGNED = (CANARD_BLK_MIN + 7U) & ~(size_t)7U
+    };
+    size_t blocks = size > fixed ? (size - fixed) / CANARD_BLK_ALIGNED : 0U;
     if (blocks > 0xFFF0U) blocks = 0xFFF0U;
     c.dynamic_blocks = (uint16_t)blocks;
-    while (c.dynamic_blocks > 0U && dc_node_arena_size(&c) > size) c.dynamic_blocks--;
     if (dc_node_init(&ins->node, &c, arena, size) != DC_OK) {
         dc_zero(&c, sizeof c);
         (void)dc_node_init(&ins->node, &c, NULL, 0);
@@ -177,6 +193,7 @@ int16_t canardRequestOrRespondObj(CanardInstance* ins, uint8_t destination, Cana
     return shim_send(ins, destination, transfer);
 }
 
+/* @implements REQ-CANARD-HLR-002, REQ-CANARD-LLR-003 */
 int16_t canardBroadcast(CanardInstance* ins, uint64_t signature, uint16_t data_type_id, uint8_t* inout_transfer_id,
                         uint8_t priority, const void* payload, uint16_t payload_len
 #if CANARD_ENABLE_DEADLINE
@@ -246,6 +263,7 @@ int16_t canardRequestOrRespond(CanardInstance* ins, uint8_t destination, uint64_
     return canardRequestOrRespondObj(ins, destination, &t);
 }
 
+/* @implements REQ-CANARD-HLR-002, REQ-CANARD-LLR-004 */
 CanardCANFrame* canardPeekTxQueue(const CanardInstance* cins)
 {
     CanardInstance* ins = (CanardInstance*)(uintptr_t)cins;
@@ -286,6 +304,7 @@ uint64_t canardPeekTxQueueDeadline(const CanardInstance* ins)
 
 void canardPopTxQueue(CanardInstance* ins) { dc_tx_pop(&ins->node, DC_IFACE_ALL); }
 
+/* @implements REQ-CANARD-HLR-002, REQ-CANARD-LLR-005 */
 int16_t canardHandleRxFrame(CanardInstance* ins, const CanardCANFrame* frame, uint64_t timestamp_usec)
 {
     if ((frame->id & CANARD_CAN_FRAME_EFF) == 0U || (frame->id & (CANARD_CAN_FRAME_RTR | CANARD_CAN_FRAME_ERR)) != 0U ||
@@ -298,7 +317,11 @@ int16_t canardHandleRxFrame(CanardInstance* ins, const CanardCANFrame* frame, ui
     dc_frame_t f;
     f.id = frame->id & CANARD_CAN_EXT_ID_MASK;
     f.len = frame->data_len;
-    f.iface = CANARD_MULTI_IFACE ? frame->iface_id : 0U;   /* one interface: every frame is on it */
+#if CANARD_MULTI_IFACE
+    f.iface = frame->iface_id;
+#else
+    f.iface = 0U;   /* one interface: every frame is on it */
+#endif
     f.flags = 0;
 #if CANARD_ENABLE_CANFD
     if (frame->canfd) f.flags = DC_FRAME_FLAG_FD;
@@ -309,7 +332,10 @@ int16_t canardHandleRxFrame(CanardInstance* ins, const CanardCANFrame* frame, ui
     switch (dc_rx_frame(&ins->node, &f, timestamp_usec)) {
     case DC_RX_DELIVERED:
     case DC_RX_ACCEPTED:
-    case DC_RX_OTHER_IFACE: return CANARD_OK;
+#if CANARD_MULTI_IFACE
+    case DC_RX_OTHER_IFACE:
+#endif
+        return CANARD_OK;
     case DC_RX_NOT_WANTED: return -CANARD_ERROR_RX_NOT_WANTED;
     case DC_RX_WRONG_ADDRESS: return -CANARD_ERROR_RX_WRONG_ADDRESS;
     case DC_RX_MISSED_START: return -CANARD_ERROR_RX_MISSED_START;
@@ -324,6 +350,7 @@ int16_t canardHandleRxFrame(CanardInstance* ins, const CanardCANFrame* frame, ui
 
 void canardCleanupStaleTransfers(CanardInstance* ins, uint64_t now) { dc_node_tick(&ins->node, now); }
 
+/* @implements REQ-CANARD-HLR-003, REQ-CANARD-LLR-006 */
 int16_t canardDecodeScalar(const CanardRxTransfer* t, uint32_t bit_offset, uint8_t bit_length, bool is_signed,
                            void* out)
 {
@@ -354,6 +381,7 @@ int16_t canardDecodeScalar(const CanardRxTransfer* t, uint32_t bit_offset, uint8
     return (int16_t)n;
 }
 
+/* @implements REQ-CANARD-HLR-003, REQ-CANARD-LLR-007 */
 void canardEncodeScalar(void* destination, uint32_t bit_offset, uint8_t bit_length, const void* value)
 {
     if (destination == NULL || value == NULL || bit_length < 1U || bit_length > 64U) return;
@@ -400,10 +428,12 @@ CanardPoolAllocatorStatistics canardGetPoolAllocatorStatistics(CanardInstance* i
     return s;
 }
 
+/* @implements REQ-CANARD-HLR-003, REQ-CANARD-LLR-008 */
 uint16_t canardConvertNativeFloatToFloat16(float value) { return dc_float_to_half(value, false); }
 
 float canardConvertFloat16ToNativeFloat(uint16_t value) { return dc_half_to_float(value); }
 
+/* @implements REQ-CANARD-HLR-003, REQ-CANARD-LLR-009 */
 CanardTransferType extractTransferType(uint32_t id)
 {
     if (((id >> 7) & 1U) == 0U) return CanardTransferTypeBroadcast;

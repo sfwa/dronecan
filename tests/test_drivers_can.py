@@ -402,6 +402,8 @@ class PythonCAN(unittest.TestCase):
         import threading
         from dronecan.driver import python_can
         from dronecan.driver.common import AbstractDriver, CANFrame
+        if python_can.PythonCAN is None:
+            self.skipTest('python-can not installed')
         p = python_can.PythonCAN.__new__(python_can.PythonCAN)
         AbstractDriver.__init__(p)
         p._write_queue, p._write_feedback_queue = queue.Queue(), queue.Queue()

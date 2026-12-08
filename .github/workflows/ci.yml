@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  qa:
+    uses: sfwa/qa/.github/workflows/embedded-qa.yml@v0.2.0
+    with:
+      coverage_configs: '["default","classic-wide"]'
+      scorecard_fail_on_missing: true
+
+  python-and-codegen:
+    name: Python library, codegen & conformance tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y gcc g++ clang llvm python3 python3-venv python3-setuptools python3-pkg-resources
+
+      - name: Run conformance suite and fetch pinned DSDL
+        run: python3 conformance/run.py
+
+      - name: Run Python and C codegen test suite
+        env:
+          PYTHONPATH: python
+        run: python3 -m unittest discover -s tests -v
