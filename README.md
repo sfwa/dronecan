@@ -1,21 +1,29 @@
 # sfwa-dronecan
 
-SFWA DroneCAN is C11 core and a Python package implementing DroneCAN, including DSDL compilation, 
-a standard C profile, a lightweight C profile, and compatibility layers for both PyDroneCAN 
-and libcanard. Compared with PyDroneCAN, SFWA DroneCAN offers greater robustness and spec compliance,
-and easier installation. Compared with libcanard, SFWA DroneCAN offers improved spec compliance,
-lower flash utilisation, and much better performance.
+SFWA DroneCAN (`sfwa-dronecan`) is a C11 core and a Python package implementing DroneCAN, including DSDL compilation, a full C profile, a lightweight bootloader profile, and compatibility layers for both `pydronecan` and `libcanard`. Both the generated C library and the Python package execute the same C11 codec and transport implementation. Compared with `pydronecan`, `sfwa-dronecan` offers greater robustness, specification compliance, and simpler installation. Compared with `libcanard`, `sfwa-dronecan` offers improved specification compliance, lower flash utilization for multi-type nodes, and higher encode/decode and transport throughput. MIT License.
 
-## Generating the library
+Components:
+
+- DSDL parser and C code generator
+- Binary schema blob (DCSB v4) and table-driven codec interpreter
+- Generated per-type fast-path codecs with zero-copy decode views
+- Target code-size codec selector (`select`)
+- `dronecan_dsdlc` API compatibility layer (including C++ wrappers)
+- DroneCAN transport state machine (Chapter 4.1 classic CAN, Chapter 4.4 CAN FD, and redundant interfaces)
+- Built-in node services (`NodeStatus`, `GetNodeInfo`, dynamic node ID allocation client, and centralized allocator)
+- `libcanard` v0 compatibility shim
+- Bootloader transport profile (`dc_tiny_*`, zero C standard library or soft-float dependencies)
+- `pydronecan`-compatible Python `dronecan` package bound to the C11 core via `ctypes`
+
+## Generating the C Library
 
 ```bash
 PYTHONPATH=python python3 -m sfwa_dronecan generate -o out path/to/DSDL/uavcan path/to/DSDL/dronecan
 ```
 
-This writes `out/dronecan.h` and `out/dronecan.c`: the core plus structs,
-macros (including each type's 16-bit `_CRC_SEED`), generated encoders and decoders, and in the
-full profile the schema blob and interpreter. With no `-t` options every type is included in
-both encode and decode directions.
+This writes `out/dronecan.h` and `out/dronecan.c`, amalgamating the C11 core sources with C struct definitions, type macros (including each type's 16-bit `_CRC_SEED`), per-type encoders and decoders, and (in the full profile) the schema blob and interpreter. Without `-t`, all discovered DSDL types are generated for all directions.
+
+Passing `-t` restricts generation to the specified types and directions. The generator computes transitive dependencies, propagates directions to nested structs, omits unreferenced types, and disables unused `DC_FEATURE_*` macros in `dronecan.h`.
 
 ```bash
 PYTHONPATH=python python3 -m sfwa_dronecan generate -o out --frame classic \
@@ -24,14 +32,13 @@ PYTHONPATH=python python3 -m sfwa_dronecan generate -o out --frame classic \
     path/to/DSDL/uavcan
 ```
 
-Directions are `encode`, `decode` and `view` (decode with byte arrays pointing into the payload
-instead of copied), joined with `+`, or `both`/`all`. `--config file.json` takes the same
-settings in JSON format (see `python/sfwa_dronecan/config.py`). `--profile bootloader` drops the
-interpreter and schema, adds the minimal version of the transport (`dc_tiny_*`), avoids relying 
-on a C library. `--no-reflective` leaves out the value-list API (`dc_encode_values`, `dc_decode_values`) 
-and the schema's data type ID index (`dc_type_find`), which firmware calling the generated per-type
-functions does not need: this uses 448 B less for 20 types on the interpreter (Cortex-M0). It is 
-the default with `--dsdlc`, whose API never uses them.
+Directions are `encode`, `decode`, and `view` (zero-copy decoding where byte-array fields point into the input buffer). Directions can be joined with `+`, or abbreviated with `both` (`encode+decode`) and `all` (`encode+decode+view`).
+
+Additional generator options:
+
+- `--config file.json`: Reads generation settings from a JSON configuration file (schema in `python/sfwa_dronecan/config.py`).
+- `--profile bootloader`: Excludes the schema blob and interpreter, includes the `dc_tiny_*` transport, and avoids C standard library and soft-float dependencies.
+- `--no-reflective`: Omits the value-list API (`dc_encode_values`, `dc_decode_values`) and data type ID index (`dc_type_find`). Firmware that calls only generated per-type functions does not use these symbols; omitting them saves 532 B of flash for 20 interpreted types on Cortex-M0. Enabled by default under `--dsdlc`.
 
 ```c
 #include "dronecan.h"
@@ -41,141 +48,153 @@ uint8_t buf[UAVCAN_PROTOCOL_NODESTATUS_MAX_SIZE];
 int32_t len = dc_encode_uavcan_protocol_NodeStatus(&msg, buf, true /* TAO: classic CAN */);
 ```
 
-### Generated code or the interpreter
+### Generated Code vs. Interpreter
 
-Each configured type is implemented by generated code (the default) or by the table-driven
-interpreter (`--codec NAME=interpreter`); the API is the same either way. `select` builds both
-for your target and keeps whichever is smallest:
+Each configured type can use generated C codec functions (default) or the table-driven interpreter (`--codec NAME=interpreter`). Both expose the same per-type C API. The `select` subcommand compiles both configurations with the target toolchain and picks the smaller binary:
 
 ```bash
 PYTHONPATH=python python3 -m sfwa_dronecan select --cc arm-none-eabi-gcc \
     --cflags "-Os -mcpu=cortex-m0 -mthumb" -t ... -w resolved.json -o out path/to/DSDL/uavcan
 ```
 
-It writes the resolved configuration (`-w`, for `generate -c`) and/or the library (`-o`), and the
-measurements are recorded in the generated banner. Once the interpreter is linked, its schema and offset
-tables cover every configured type. On Cortex-M0 (`tools/measure_size.py`: encode and decode every part):
+`select` writes the resolved configuration (`-w`, accepted by `generate -c`), the generated library (`-o`), or both, and records the measured sizes in the generated file header. Linking the interpreter includes the schema blob and struct offset tables for all configured types while each per-type function reduces to an inline wrapper. Minimum flash size comes from choosing either generated codecs for all types or the interpreter for all types.
 
-| Types | Generated code | Interpreter | Interpreter, `--no-reflective` |
-| --- | --- | --- | --- |
-| 6 node types | 3,094 B | 4,043 B | 3,803 B |
-| 20 peripheral types | 11,020 B | 6,773 B | 6,273 B |
-| All 126 standard types with IDs | 49,110 B | 17,749 B | 16,613 B |
+Cortex-M0 flash measurements (`tools/measure_size.py`, `-Os`, encoding and decoding all parts):
 
-The interpreter's tables cost 16 B per type, 1 B per field plus 8 B per distinct field shape in
-the blob (fields repeat a few shapes: 116 serve the 719 fields of the standard set), and 6 B per
-field in the offset table; its code is about 3 KB. `--names` adds type signatures and type and field names to the
-blob for tools; firmware has the signatures as `_SIGNATURE` macros.
+| Types | Generated code | Interpreter | Interpreter, `--no-reflective` | `dsdlc` + `libcanard` codec |
+| --- | ---: | ---: | ---: | ---: |
+| 6 node types | 3,062 B | 4,019 B | 3,779 B | 5,088 B |
+| 20 peripheral types | 11,040 B | 6,737 B | 6,205 B | 12,654 B |
+| All 126 standard types with IDs | 49,078 B | 17,713 B | 16,545 B | 54,272 B |
 
-### Drop-in replacement for dronecan_dsdlc
+Interpreter runtime code is about 3 KB. Its tables occupy 16 B per type, 1 B per field plus 8 B per unique field descriptor in the schema blob (116 unique descriptors cover all 719 fields in the standard DSDL set), and 6 B per field in the struct offset table. Passing `--names` appends 64-bit type signatures and type/field name strings for host tools; embedded firmware uses the generated `_SIGNATURE` macros directly.
 
-`--dsdlc` adds dsdlc's API on top: per-type headers and `dronecan_msgs.h`, `X_encode(msg, buffer
-[, tao])` and `X_decode(const CanardRxTransfer*, msg)`, the `_ID`, `_SIGNATURE` and `_MAX_SIZE`
-macros, and the libcanard C++ wrappers (`cxx_iface`, behind `DRONECAN_CXX_WRAPPERS`) used by
-`Canard::Publisher`, `Subscriber`, `Server` and `Client`. Compile with libcanard's `canard.h` on the
-include path. Differences from dsdlc:
+Host encode/decode throughput (`tools/measure_speed.py`, `cc -O2`, best of 7 runs of 1,000,000, TAO on):
 
-- An array longer than its maximum, or a union with an invalid tag, makes `X_encode` return 0
-  instead of silently truncating.
-- Where dsdlc departs from the spec (see `conformance/REPORT.md`), this follows the spec and the
-  receive policy: out-of-range saturated values clamp instead of wrapping, the last structure in
-  a TAO array uses TAO, trailing bytes on classic CAN and a partial last TAO item are accepted,
-  and an empty payload that is only a TAO array of structures decodes. For in-range values of
-  every standard type the bytes are identical to dsdlc's.
-- Selecting one part of a service (`-t uavcan.protocol.GetNodeInfo=request:decode`) still
-  generates both halves, encoder and decoder, since dsdlc's API and C++ wrappers have them.
+| Message | Wire bytes | Interpreter | Fast path | Fast path, view decode | `dsdlc` + `libcanard` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `NodeStatus` | 7 | 39 / 40 ns | 1 / 1 ns | 1 / 1 ns | 12 / 20 ns |
+| `esc.RawCommand` (8 items) | 14 | 50 / 52 ns | 8 / 8 ns | 8 / 8 ns | 35 / 44 ns |
+| `gnss.Fix2` | 62 | 181 / 198 ns | 10 / 23 ns | 9 / 23 ns | 117 / 137 ns |
+| `LogMessage` (90 chars) | 91 | 26 / 27 ns | 4 / 4 ns | 4 / 3 ns | 194 / 290 ns |
 
-### Transport and node services
+Cortex-M4 encode/decode executed instructions (`tools/measure_speed.py --target cortex-m4`, `arm-none-eabi-gcc -Os -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard`, QEMU `mps2-an386 -icount shift=0`, 4,000 iterations, TAO on; instruction counts exclude flash wait states and pipeline stalls):
 
-The full profile includes the transport (`dc_node_*`): a state machine that takes received frames
-with timestamps and fills a transmit queue the application drains per interface. It does no I/O,
-reads no clock and never allocates; everything lives in one arena sized from the subscriptions.
-`--services node[,allocation]` adds NodeStatus publishing, a GetNodeInfo server and the dynamic node
-ID allocation client; `allocator` adds the centralized allocator server. Its table can be seeded
-from storage (`dc_allocator_seed`); a seeded binding is not trusted on its own: when a node
-announces on that ID, the allocator asks it for its unique ID before granting the ID again.
-`on_allocated` reports every binding change, with an all-zero unique ID when a node ID loses its
-binding (its unique ID moved, or a node reporting no unique ID holds it); the ID a unique ID moves
-away from stays occupied until `dc_allocator_clear` or a restart. A full table grants nothing, and
-the allocation client takes only node IDs 1 to 125. An all-zero unique ID (none set) is
-granted nothing, since no binding could be recorded for it. A node that restarts (its uptime goes
-back) or returns after `OFFLINE_TIMEOUT_MS` is asked for its unique ID again before its ID's binding
-is trusted, since another device may have taken the ID; when the node on an ID never answers, the
-ID stays occupied and its binding is dropped, as it is when the allocator has no request slots
-(`pending_requests` 0) to ask with. The allocator keeps a NodeStatus session for
-every node ID (`DC_ALLOCATOR_STATUS_SENDERS`, 127), since a node it cannot see could be given an ID
-in use. `tid_slots` holds the transfer ID of each stream the node sends; a slot is reused only after
-its stream has been idle for the 2 s transfer ID timeout (4.1), so `dc_publish` and `dc_request`
-return `DC_ERR_FULL` when every slot is busy. A reply to a waiting `dc_request` that finds every
-session of its subscription busy takes over a finished one (never one mid-reassembly), so asking
-several servers in turn does not wait out the 2 s each sender otherwise keeps its session.
-A node takes up to `DC_MAX_IFACES` interfaces and never more than 8 (interface sets are 8-bit masks).
-A received frame longer than 8 bytes must have a length a CAN FD DLC gives (12, 16, 20, 24, 32,
-48 or 64) and be marked CAN FD (`DC_FRAME_FLAG_FD`): drivers that carry frames over UDP or MAVLink
-could pass others, and a long frame marked classic is refused rather than read as CAN FD (the
-libcanard shim built with `CANARD_ENABLE_CANFD` refuses it as an incompatible packet).
-Reception follows chapter 4.1's transfer ID rule exactly: on one interface any start frame but a
-repeat of the previous transfer ID starts a new transfer, so a sender that restarts its counter is
-followed at once. The rule relies on CAN keeping one interface's frames in order; on a link that
-reorders them (UDP multicast, a virtual bus with reordering) a late, older transfer is delivered.
-The 2 s transfer ID timeout counts from a transfer's first frame, as in 4.1, libcanard and libuavcan,
-so a multi-frame transfer whose frames span more than 2 s is dropped (on CAN that takes a bus
-starved for seconds; over a slow MAVLink link it limits the longest transfer).
+| Message | Wire bytes | Interpreter | Fast path | Fast path, view decode | `dsdlc` + `libcanard` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `NodeStatus` | 7 | 2,007 / 2,011 insns | 39 / 34 insns | 39 / 34 insns | 522 / 829 insns |
+| `esc.RawCommand` (8 items) | 14 | 2,467 / 2,388 insns | 528 / 618 insns | 528 / 618 insns | 1,403 / 1,752 insns |
+| `gnss.Fix2` | 62 | 5,704 / 6,237 insns | 1,025 / 1,104 insns | 1,025 / 1,104 insns | 4,526 / 4,614 insns |
+| `LogMessage` (90 chars) | 91 | 2,108 / 2,124 insns | 473 / 494 insns | 473 / 487 insns | 7,541 / 10,315 insns |
+
+In this dual classic/CAN FD build, `LogMessage.text` is unaligned when TAO is off (preceded by a 7-bit length prefix), so the view decoder copies it. Under `--frame classic`, byte-aligned tail arrays slice directly into the input buffer.
+
+### `dronecan_dsdlc` Compatibility Mode
+
+Passing `--dsdlc` emits the `dronecan_dsdlc` API alongside the core library: per-type headers, `dronecan_msgs.h`, `X_encode(msg, buffer [, tao])`, `X_decode(const CanardRxTransfer*, msg)`, the `_ID`, `_SIGNATURE`, and `_MAX_SIZE` macros, and the `libcanard` C++ wrappers (`cxx_iface`, guarded by `DRONECAN_CXX_WRAPPERS`) for `Canard::Publisher`, `Subscriber`, `Server`, and `Client`. Compile with `libcanard`'s `canard.h` on the include path, or pass `--canard-shim`. Without `--canard-shim`, `X_decode()` gathers scattered `libcanard` transfers into a bounded stack buffer of at most `DC_CANARD_DECODE_STACK` bytes (1,024 by default), and `X_decode_scratch()` accepts a caller-supplied buffer; transfers larger than the buffer are rejected rather than truncated.
+
+Intentional differences from `dronecan_dsdlc` (see `conformance/REPORT.md` and `conformance/SPECIFICATION.md`):
+
+- Encoding a dynamic array whose length exceeds its DSDL maximum, or a union with an out-of-range tag, returns `0` instead of truncating.
+- Out-of-range saturated scalars clamp to range instead of wrapping.
+- Tail array optimization (TAO) applies to the final element of an array of structures.
+- Classic CAN trailing bytes and incomplete trailing TAO elements are accepted on decode.
+- An empty payload for a TAO array of structures decodes with length 0.
+
+For in-range values of all standard types, serialized output matches `dronecan_dsdlc` byte-for-byte.
+
+### Transport Layer, Node Services, and Bootloader Profile
+
+The full profile includes the `dc_node_*` transport state machine with per-interface transmit queues. The caller supplies received CAN frames, monotonic microsecond timestamps, and all memory via one caller-allocated arena sized by `dc_node_arena_size()`. The transport performs no hardware I/O, clock reads, or heap allocation.
+
+Passing `--services node[,allocation]` adds periodic `NodeStatus` publication, a `GetNodeInfo` server, and the dynamic node ID allocation client (`dc_services_*`). Enabling `DC_FEATURE_ALLOCATOR` adds the centralized dynamic node ID allocator server (`dc_allocator_*`). Outbound transfer IDs are tracked in `tid_slots` and reclaimed after the 2-second transfer ID timeout (Chapter 4.1). When all slots are active, `dc_publish` and `dc_request` return `DC_ERR_FULL`.
 
 ```c
-static dc_services_t svc;                       /* fill svc.info: name, versions, unique ID */
+static dc_services_t svc;                       /* populate svc.info: name, versions, unique ID */
 static const dc_subscription_t subs[] = {
     DC_SERVICES_SUBSCRIPTIONS(&svc),
     {DC_TRANSFER_MESSAGE, UAVCAN_EQUIPMENT_ESC_RAWCOMMAND_ID, UAVCAN_EQUIPMENT_ESC_RAWCOMMAND_CRC_SEED,
      UAVCAN_EQUIPMENT_ESC_RAWCOMMAND_MAX_SIZE, 1, on_raw_command, NULL},
 };
 dc_node_config_t cfg = {.subscriptions = subs, .subscription_count = 3, .tx_capacity = 32, .tid_slots = 8};
-dc_node_init(&node, &cfg, arena, sizeof arena);     /* dc_node_arena_size(&cfg) says how big */
+dc_node_init(&node, &cfg, arena, sizeof arena);     /* required size: dc_node_arena_size(&cfg) */
 dc_services_init(&svc, &node, now_us);
-/* per received frame: dc_rx_frame(&node, &frame, now_us);
- * every ~10 ms: dc_node_tick(&node, now_us); dc_services_tick(&svc, now_us);
- * per interface: while ((f = dc_tx_peek(&node, iface, now_us))) { send f; dc_tx_pop(&node, iface); } */
+/* Per received frame: dc_rx_frame(&node, &frame, now_us);
+ * Periodic (~10 ms):  dc_node_tick(&node, now_us); dc_services_tick(&svc, now_us);
+ * Per CAN interface:  while ((f = dc_tx_peek(&node, iface, now_us))) { send(f); dc_tx_pop(&node, iface); } */
 ```
 
-`--dsdlc --canard-shim` also provides libcanard's API (`canard.h`: `canardInit`, `canardBroadcastObj`,
-`canardHandleRxFrame`, `canardPeekTxQueue` and the rest) on this transport, so code written for
-libcanard, including its C++ wrappers, builds without libcanard. As in libcanard, `canardInit`'s
-arena becomes one pool of blocks shared by the transmit queue, receive sessions and reassembly
-(plus one delivery buffer of `DC_CANARD_BUFFER_SIZE` bytes), so the shim accepts whatever
-`should_accept` admits, many senders at once, and frees idle sessions on `canardCleanupStaleTransfers`.
-Received payloads are contiguous, and reception follows chapter 4.1 (a repeated single-frame
-transfer is dropped, where libcanard delivers it twice). A transfer sent without a deadline (or
-without `CANARD_ENABLE_DEADLINE`) never expires, as in libcanard. The block pool is compiled only
-with the shim (`DC_FEATURE_DYNAMIC`); native builds keep their fixed, pre-sized subscriptions.
+Transport and services flash cost (`tools/measure_node.py`, `-Os`):
 
-In ArduPilot's AP_Periph (MatekL431-Periph, classic CAN; CubeOrange-periph, CAN FD) the shim and
-generated code replace libcanard and dronecan_dsdlc unchanged:
+| CPU | Frames | `sfwa-dronecan` transport | `libcanard` | Transport + services + codecs |
+| --- | --- | ---: | ---: | ---: |
+| Cortex-M0 | classic | 4,460 B | 4,772 B | 5,624 B |
+| Cortex-M0 | classic + CAN FD | 4,856 B | 4,996 B | 6,440 B |
+| Cortex-M4 | classic | 4,476 B | 3,916 B | 5,220 B |
+| Cortex-M4 | classic + CAN FD | 4,852 B | 4,140 B | 6,040 B |
 
-| Board | Stock flash / static RAM | sfwa-dronecan flash / static RAM | DroneCAN code, stock → sfwa |
-| --- | --- | --- | --- |
-| MatekL431-Periph | 207,816 / 30,668 B | 208,328 / 30,868 B | 10,042 → 10,361 B |
-| CubeOrange-periph | 304,372 / 125,120 B | 306,512 / 125,380 B | 9,974 → 11,948 B |
+Bootloader profile flash cost (`tools/measure_bootloader.py`, 6 firmware-update types, `-Os`, zero `libc` or soft-float routines linked; classic builds reject CAN FD frames, and CAN FD builds reject wholly classic transfers):
 
-On CAN FD only the types whose last field is a TAO-eligible array get a second, TAO-aware codec,
-which is where most of the difference there comes from.
+| CPU | Frames | Total | Transport | Codecs and helpers |
+| --- | --- | ---: | ---: | ---: |
+| Cortex-M0 | classic | 2,360 B | 1,066 B | 874 B |
+| Cortex-M0 | CAN FD | 2,872 B | 1,246 B | 1,202 B |
+| Cortex-M4 | classic | 2,232 B | 990 B | 838 B |
+| Cortex-M4 | CAN FD | 2,768 B | 1,176 B | 1,188 B |
 
-### Other tools
+### `libcanard` Compatibility Shim and ArduPilot `AP_Periph`
 
-`python3 -m sfwa_dronecan compat --old OLD_DIRS --new NEW_DIRS` reports changed signatures,
-IDs and maximum sizes between two DSDL trees.
+Passing `--dsdlc --canard-shim` provides the `libcanard` v0 C API (`canard.h`: `canardInit`, `canardBroadcastObj`, `canardHandleRxFrame`, `canardPeekTxQueue`, and related functions) on top of `dc_node_*`. Applications and C++ wrappers written for `libcanard` compile without linking `libcanard`.
 
-## Python
+As in `libcanard`, the arena passed to `canardInit` is partitioned into one fixed-block pool shared by transmit frames, receive sessions, and reassembly chains, plus one contiguous delivery buffer of `DC_CANARD_BUFFER_SIZE` bytes. The shim accepts any transfer permitted by `should_accept`, supports concurrent senders, and reclaims idle sessions in `canardCleanupStaleTransfers`. Delivered payloads are contiguous, and reception enforces Chapter 4.1 deduplication (dropping duplicate single-frame transfers that `libcanard` delivers twice). The block pool compiles only when `DC_FEATURE_DYNAMIC` is enabled; native `dc_node_*` builds use statically sized subscription buffers.
+
+In ArduPilot's `AP_Periph` (`MatekL431-Periph` for classic CAN; `CubeOrange-periph` for CAN FD), the shim and generated codecs replace `libcanard` and `dronecan_dsdlc` without modifying application code:
+
+| Board | Stock flash / static RAM | `sfwa-dronecan` flash / static RAM | DroneCAN code, stock → sfwa |
+| --- | ---: | ---: | ---: |
+| `MatekL431-Periph` | 207,816 / 30,668 B | 208,892 / 30,872 B | 10,042 → 10,964 B |
+| `CubeOrange-periph` | 304,372 / 125,120 B | 307,160 / 125,388 B | 9,974 → 12,649 B |
+
+On CAN FD targets, types whose final field is a TAO-eligible dynamic array emit both TAO and non-TAO codec paths. Those dual paths account for most of the code-size difference on `CubeOrange-periph`.
+
+The trade-off for those 0.9–2.7 KB of DroneCAN flash is lower CPU usage, lower receive latency, and specification-conformant wire handling (saturated cast clamping, TAO on struct arrays, single-frame deduplication, and zero-length TAO decoding). End-to-end TX (`X_encode` + `canardBroadcastObj` + queue drain) and RX (`canardHandleRxFrame` + `X_decode`) timings measured with the `AP_Periph` compile-time configurations (`tools/measure_shim.py`, host `cc -O2`, best of 7 runs of 200,000):
+
+| Config / Message | Bytes / frames | `dsdlc` + `libcanard` (TX / RX) | `sfwa-dronecan` shim (TX / RX) | Speedup (TX / RX) |
+| --- | --- | ---: | ---: | ---: |
+| `MatekL431-Periph` (classic): `NodeStatus` | 7 B / 1 | 21 / 24 ns | 15 / 16 ns | 1.4x / 1.6x |
+| `MatekL431-Periph` (classic): `esc.RawCommand` (8 items) | 14 B / 3 | 168 / 186 ns | 79 / 81 ns | 2.1x / 2.3x |
+| `MatekL431-Periph` (classic): `gnss.Fix2` | 62 B / 10 | 582 / 643 ns | 316 / 317 ns | 1.8x / 2.0x |
+| `MatekL431-Periph` (classic): `LogMessage` (90 chars) | 91 B / 14 | 868 / 1,082 ns | 454 / 431 ns | 1.9x / 2.5x |
+| `CubeOrange-periph` (CAN FD): `NodeStatus` | 7 B / 1 | 22 / 25 ns | 19 / 15 ns | 1.1x / 1.6x |
+| `CubeOrange-periph` (CAN FD): `esc.RawCommand` (8 items) | 15 B / 1 | 50 / 56 ns | 27 / 22 ns | 1.9x / 2.6x |
+| `CubeOrange-periph` (CAN FD): `gnss.Fix2` | 63 B / 1 | 130 / 144 ns | 30 / 39 ns | 4.3x / 3.7x |
+| `CubeOrange-periph` (CAN FD): `LogMessage` (90 chars) | 92 B / 2 | 881 / 952 ns | 404 / 393 ns | 2.2x / 2.4x |
+
+On hardware, STM32F042 (Cortex-M0 at 48 MHz, bxCAN loopback, `TIM2` cycle counter; full results in `benchmarks/stm32f042-mucan.md`) shows the same 1.4x–3.2x reduction in total TX/RX cycles and up to 10.1x lower final-frame receive latency through the `libcanard` shim:
+
+| Message (classic CAN, 48 MHz Cortex-M0) | `dsdlc` + `libcanard` (TX / RX) | `sfwa-dronecan` shim (TX / RX) | Final-frame RX latency |
+| --- | ---: | ---: | ---: |
+| `NodeStatus` (7 B, 1 frame) | 3,542 / 3,216 cyc (74 / 67 µs) | 2,512 / 1,741 cyc (52 / 36 µs) | 66 → 34 µs (1.9x) |
+| `esc.RawCommand` (8 items, 14 B, 3 frames) | 10,978 / 11,431 cyc (229 / 238 µs) | 6,196 / 6,220 cyc (129 / 130 µs) | 136 → 66 µs (2.1x) |
+| `gnss.Fix2` (62 B, 10 frames) | 36,260 / 37,388 cyc (755 / 779 µs) | 16,247 / 17,773 cyc (338 / 370 µs) | 396 → 104 µs (3.8x) |
+| `LogMessage` (90 chars, 91 B, 14 frames) | 60,687 / 76,064 cyc (1,264 / 1,585 µs) | 20,306 / 23,419 cyc (423 / 488 µs) | 1,036 → 103 µs (10.1x) |
+
+Native `dc_node_*` fast-path calls avoid the shim wrapper and are faster still on the same STM32F042 hardware (4.4x total RX and 18.5x final-frame RX latency on `LogMessage`).
+
+### Additional CLI Tools
+
+`python3 -m sfwa_dronecan compat --old OLD_DIRS --new NEW_DIRS` compares two DSDL trees and reports changes in data type signatures, default data type IDs, and maximum serialized sizes.
+
+## Python Package
 
 ```bash
-python3 conformance/run.py     # once: fetches the standard DSDL (or set SFWA_DRONECAN_DSDL)
-pip install .                  # builds the C core into the wheel; extras: [serial], [python-can], [mavlink]
+python3 conformance/run.py     # initial setup: fetches standard DSDL (or set SFWA_DRONECAN_DSDL)
+pip install .                  # compiles C11 core into the wheel; extras: [serial], [python-can], [mavlink]
 ```
 
-A build without the standard DSDL fails rather than produce a package that cannot import. An
-sdist (`python3 setup.py sdist`) carries the C core and the DSDL, so wheels build from it alone.
+Building without the standard DSDL tree fails at build time instead of producing an unimportable wheel. A source distribution (`python3 setup.py sdist`) bundles both the C11 core and the standard DSDL definitions for offline wheel builds.
 
-The package installs `dronecan`, with pydronecan's API, so existing tools and scripts run
-unchanged:
+The package installs under the `dronecan` module name with a `pydronecan`-compatible API:
 
 ```python
 import dronecan
@@ -185,260 +204,105 @@ node.request(dronecan.uavcan.protocol.GetNodeInfo.Request(), 42, lambda e: print
 node.spin()
 ```
 
-There is no Python serializer: every encode, decode and cast runs in the C interpreter through
-`ctypes` (the value-list API), and the node frames and reassembles transfers with the C transport,
-so Python and firmware share one implementation of the wire format. DSDL is parsed by the same
-frontend the generator uses; vendor DSDL loads at run time with `dronecan.load_dsdl(path)` and
-nothing in a definition is evaluated as code. A wheel ships the library prebuilt (one binary for
-every Python version); from a checkout it is compiled on first use with the system C compiler
-(`$CC` if set, read with shell quoting) into a per-user cache. On Windows that is `cl.exe` from a
-developer prompt, else Visual Studio as setuptools finds it (as a pip build does), else gcc or
-clang; a `$CC` of `cl` or `clang-cl` is given MSVC options.
+Serialization, deserialization, and scalar casting execute in the C11 interpreter via `ctypes` (using the value-list API), and frame segmentation and reassembly execute in the C11 transport. DSDL files are parsed by the `sfwa_dronecan` frontend without `eval` or arbitrary code execution; vendor definitions load at runtime via `dronecan.load_dsdl(path)`.
 
-What changes against pydronecan:
+Prebuilt wheels ship a compiled shared library compatible across Python versions. From a source checkout, the library compiles on first import with the host C compiler and caches per user.
 
-- Values are cast exactly as in C (pydronecan saturates int64 to 2^63, for example), received
-  transfers pass the chapter 4.1 checks (a repeated single-frame transfer is dropped), and a
-  transfer mixing CAN FD and classic frames is accepted. Messages compare equal by content and
-  so, being mutable, are not hashable (pydronecan hashed them by identity).
-- The standard `mppt` namespace loads by default along with the others.
-- A static array is sent only with exactly its size: one left short (by `del`, `clear()` and so
-  on) is an encode error instead of being padded; assigning a shorter list to the field pads it
-  visibly. Compound elements are copied when stored in an array.
-- `msg._payload(tao, strict=True)` raises instead of saturating or truncating.
-- Nodes accept `clock=` (simulated time) and report `transport_stats()`.
-- SLCAN needs no pyserial on Linux and macOS (termios); `vbus:` and `sfwa_dronecan.vbus` give
-  an in-process bus with a simulated clock, seeded frame loss, duplication, reordering and bus
-  errors, and attach C nodes built as shared libraries (`CNodeLibrary`). `make_node('vbus:name')` runs its node
-  on the bus's clock unless given `clock=`.
-- `dronecan.app` adds `param_client` and `firmware_update` to pydronecan's node monitor,
-  allocator, file server and collectors; `sfwa_dronecan.aio` wraps a node for asyncio.
+Differences and additions relative to `pydronecan`:
 
-- The multicast driver (`mcast:`) honours `SITL_MULTICAST_IF_ADDR` as ArduPilot SITL does.
-- When nobody drains the receive queue of the multicast or MAVLink driver, new frames are
-  dropped and counted in a logged warning; the I/O process keeps running (pydronecan's dies).
-- SLCAN records whose length does not match their DLC are refused, not parsed short.
-- The multicast and MAVLink drivers send a frame again after reconnecting when its send fails,
-  instead of dropping it.
-- Automatic service handlers reply in the request's frame format (CAN FD or classic), not the
-  node's default.
-- The allocator records a different node found on an ID it allocated (one configured
-  statically, say), so the node it was allocated to is given a free ID when it next asks. Its
-  `dynamic_node_id_range` must be ordered and within 1..125 (ValueError otherwise). A unique ID
-  found on another node ID is bound there only: the ID it left stays occupied, bound to no unique
-  ID, until the table is cleared (as in the C allocator).
-- Nodes receive payloads up to 65,472 bytes (CAN FD padding takes the rest), so vendor types
-  loaded later are delivered too. `load_dsdl(..., exclude_dist=True)` adds to the exported
-  namespaces instead of replacing them.
-- A compound value assigned to a field is deep-copied (pydronecan's shallow copy shared nested
-  values); DSDL type objects are never copied. An anonymous `Transfer`'s chosen discriminator is
-  kept in its frames. `periodic()` refuses a period that is not positive. Log levels 4..7 are
-  logged as errors instead of raising.
-- The multicast and MAVLink drivers raise DriverError from `receive()` once their I/O process
-  has exited, drop multicast frames longer than their format allows, and the log reader refuses
-  headers with unknown flags. A python-can backend failure in `receive()` raises DriverError
-  instead of reading as a timeout.
-- SocketCAN sends CAN FD frames without bit rate switching unless the driver is given
-  `bitrate_switch=True` (pydronecan always set BRS, which fails on buses with no data bit rate).
-- A load that gives a data type ID already held by another loaded type logs a warning naming
-  both (the new type takes the ID over, as in pydronecan). A transfer mixing CAN FD and classic
-  frames is decoded with TAO on and off, and refused when both readings decode and differ.
-  `DroneCANSerial` takes replies only from its own serial device (any, with -1).
-- SLCAN drops and counts frames when its receive queue is full, as the multicast and MAVLink
-  drivers do; multicast packets with the RTR or error flag, or a standard ID past 11 bits, are
-  dropped. The node monitor's update callbacks and driver I/O hooks dispatch over a snapshot.
-  `max_adapter_clock_rate_error_ppm=0` is kept (it was replaced by the default).
-- On Linux a plain interface name (`can0`) opens the native SocketCAN driver, which sends CAN FD,
-  even with python-can installed (pydronecan gave every name to python-can, which refuses CAN FD
-  frames); pass `bustype=` to use python-can. A failed SocketCAN open closes its socket. MAVCAN
-  drops frames with the RTR or error flag, or a standard ID past 11 bits. The file server answers
-  a path that is not UTF-8 with an error instead of raising before it replies.
-- The node monitor announces a node first seen through a sniffed GetNodeInfo response as new
-  (pydronecan reported only an info update, and its NodeStatus then announced nothing). C nodes
-  on a virtual bus are not given standard (11-bit) frames.
-- MAVCAN drops frames whose length is past their format (8, or 64 for CAN FD) instead of clipping
-  them. An offline callback may look the node up (it is gone; pydronecan recursed). The node
-  monitor and parameter client decode remote names and strings with replacement characters
-  instead of raising, and `ArrayValue.decode()` takes `errors`. A type loaded again gives up the
-  data type ID it no longer has, so that ID's traffic no longer decodes as the old definition.
-- SocketCAN and python-can drop remote and error frames; MAVCAN closes the link it replaces on a
-  reconnect. File playback takes a positive `speedup` or -1 (0 divided by zero). The POSIX serial
-  fallback reports a port that is readable with no data (the device went away) as pyserial does,
-  so SLCAN reopens it. The python-can and SocketCAN drivers run the outgoing I/O hook for every
-  completed send and on close (one per call before). A union nothing was assigned to renders
-  its first field in JSON and YAML, the field it encodes.
-- Closing the python-can or SocketCAN driver sends the frames queued before it (waiting up to
-  `CLOSE_TIMEOUT`, 1 s, on a bus that takes none, and logging what is left). The Python allocator
-  grants nothing to an all-zero unique ID, as the C one. MAVCAN reconnects when the 1 Hz CAN
-  forwarding request fails, as a failed send or receive does. The parameter client's
-  `fetch_all()` stops at index 8191 (the request's 13-bit limit), and `get()` refuses indices
-  outside 0..8191.
-- Promiscuous reception refuses service frames addressed to node 0 (no service call produces
-  one), so response sniffers never see them. A request refused because its transfer ID is still
-  outstanding leaves the counter where it was, so the next request takes that ID once it is
-  free. The timestamp estimator starts over when the local clock steps back (an NTP step, say)
-  instead of failing an assertion and dropping the frame. The multicast and MAVLink drivers raise
-  DriverError on a send once their I/O process has exited, instead of queueing frames that
-  cannot go out and reporting them sent.
-- The Python allocator does not grant a unique ID the node ID it is bound to while a node that
-  never identified itself holds that ID: the ID stays occupied, bound to no unique ID, and the
-  unique ID is given a free one. The firmware updater counts a node's update as done only after
-  it reported software update mode or the file server answered a read of the image without an
-  error (a request alone proved nothing); a read error followed by operational mode is a failure.
-  The latest read decides: an error after good reads is a failure even after update mode was
-  reported, and a good read after an error (a retry) clears it. Only reads addressed to the
-  updater's own node count, not the node reading the same name from another file server.
-  MAVCAN stops reconnecting once its parent process has gone. SLCAN pads a CAN FD record to the
-  length its DLC gives (as SocketCAN does) and refuses frames longer than their format. A named
-  `bustype` without python-can installed raises DriverError instead of opening native SocketCAN.
-- `select` weighs the types the built-in services add (NodeStatus, GetNodeInfo, Allocation) along
-  with the configured ones, so those can move to the interpreter too, and in dsdlc mode it
-  measures both directions of every part (both halves of a service), as the final build has them.
-  The libcanard shim refuses a frame whose `data_len` exceeds its own buffer (8 bytes without
-  `CANARD_ENABLE_CANFD`, even in a library generated with CAN FD frames).
-- The python-can driver no longer calls `flush_tx_buffer()` after each send: python-can defines it
-  as discarding the frames still queued, which on a buffering backend dropped the frame just sent.
-  A periodic event (NodeStatus, say) that missed deadlines while the process was suspended or the
-  clock jumped runs once and resumes on its phase, instead of replaying every missed period.
-- A service request with `timeout=0` times out on the next spin (pydronecan took 0 as "use the
-  1 s default"). DSDL loading follows directory links but not one back to a directory on the
-  path from the root, which pydronecan walked until the path grew too long.
-- SLCAN's `close()` terminates the I/O process when its transmit queue is full (a worker stuck
-  writing to an adapter that went away), instead of waiting forever to queue the stop command.
-  A `max_phase_error_to_resync` (SLCAN: `max_estimated_rx_delay_to_resync`) or
-  `source_clock_overflow_period` of 0 is refused rather than replaced by the default.
-- Every driver (SocketCAN, python-can, SLCAN, multicast, MAVLink, log file, virtual bus) refuses
-  a classic frame over 8 bytes and pads a CAN FD frame to a length a DLC gives (9 bytes go out as
-  12) before queueing it: receivers and the log reader refuse both, so such a frame was lost
-  after being reported sent (SocketCAN sent a classic one cut short). A CAN ID outside the
-  frame's format (over 11 bits standard, 29 extended, or negative) is refused the same way.
-  SLCAN discards input that passes 4096 bytes with no record end (a noisy or broken adapter),
-  instead of holding it all.
-- `Transport.close()` called from the transport's own accept callback frees the node when the
-  `rx()` call it came from returns, not under it.
-- python-can and SocketCAN `close()` wait at most `CLOSE_TIMEOUT` plus half a second for the
-  writer: a send blocked in the backend (a stalled adapter with no room) is cut short by shutting
-  the bus or socket down instead of holding `close()` forever. Once closed, they raise
-  DriverError on a send instead of queueing a frame no writer will take.
-- `make_node()` closes the driver it opened when the node cannot be built (a bad `node_id`, say).
-  An SLCAN CLI command with `timeout=0` expires at once; only None takes the 1 s default.
-- SLCAN terminates its I/O process and stops its logging thread when adapter initialisation fails
-  or times out (the worker may be stuck retrying a port that went away). The multicast driver
-  keeps retrying a reconnect that fails (an interface briefly down) and then sends the frame it
-  was holding; only a failure of the first connection ends its I/O process. The firmware updater
-  removes its hook, handler and timer when its first request raises. The serial tunnel
-  (`DroneCANSerial`) takes only `Targetted` packets of its own protocol (2).
-- Outgoing transfer hooks run once the driver has taken every frame of the transfer, so a send
-  the driver refuses (a full queue, a closed driver) is never reported. A Scheduler whose last
-  event has run reports no deadline instead of raising. MAVCAN refuses sends once its link turns
-  out to be a MAVLink log (playback only), and `set_bus()`/`set_filter_list()` change its state
-  only after the command is queued (a full queue raises TxQueueFullError). The node monitor
-  counts a GetNodeInfo retry only once the request is queued. The serial tunnel's keepalive runs
-  on the monotonic clock, so a wall clock step back does not suspend it.
-- A log file opened for playback (`filein:`) raises DriverError on a send instead of reporting it
-  sent, and a node on a playback driver sends no NodeStatus. Multicast and MAVCAN `close()` wait
-  at most `CLOSE_TIMEOUT` for the I/O process, then terminate it (a worker stuck in a socket or
-  pymavlink call). A transfer the driver refuses before taking its first frame leaves the
-  transfer ID counter where it was (32 refusals wrapped it round onto the last ID sent, which a
-  receiver drops as a repeat); one cut short after its first frame has used its ID. A request is
-  registered before the outgoing hooks run, so a hook that spins the node gets the response.
-- The multicast and MAVCAN constructors return once the I/O process has opened its link (at most
-  `OPEN_TIMEOUT`, 10 s): a link that cannot be opened (a bad bus number or interface, a missing
-  log) raises DriverError there instead of taking frames that are then lost, and a MAVCAN log
-  refuses even the first send. MAVCAN delivers only `CAN_FRAME`s from its vehicle (the
-  `mavlink_target_system`, or the first sender seen) on its bus, not every vehicle and bus on the
-  link. An SLCAN CLI command waits at most its own timeout (1 s by default) for room in the
-  transmit queue, then raises TxQueueFullError.
-- MAVCAN refuses a `bus_number` outside 1..256 in its constructor, before the worker starts, as
-  `set_bus()` does (bus 0 became index -1, so nothing was sent or received). The C and Python
-  allocators never grant 126 or 127 from a restored binding (a seed, a stored table, a node seen
-  there), since allocation clients refuse them: the ID stays occupied and the unique ID is given
-  an allocatable one.
-- MAVCAN applies `set_bus()` and filter changes while it plays a MAVLink log (they were dropped
-  with the refused sends), and refuses a `mavlink_target_system` outside 0..255 before starting
-  the worker. `OVERRIDE_SIGNATURE` is the whole wire signature in the pydronecan-compatible
-  parser too, as in the generator and the C library (pydronecan extended it with nested types'
-  signatures; no published type with the directive has a nested type). The SocketCAN ctypes
-  fallback closes its descriptor once. Without the libcanard shim, a dsdlc `X_decode()` gathers
-  the transfer on the stack in at most `DC_CANARD_DECODE_STACK` bytes (1024 by default, enough
-  for every type in the DroneCAN DSDL set); `X_decode_scratch(transfer, msg, buffer, size)`
-  takes the caller's buffer for longer ones, and a transfer longer than the buffer is refused
-  rather than cut short. The compiler names each type whose transfers can exceed the bound.
-- Multicast and MAVCAN `close()` detach the transmit queue's feeder however the worker stopped
-  (it can take QUIT with frames still queued), so a feeder blocked on a full pipe no longer holds
-  up interpreter exit. Decoding sizes its value array from the payload rather than the type's
-  largest instance (one element of a `uint64[<=8000]` took half a million values). SocketCAN
-  configures its socket before starting the writer thread, and closes it if that fails. The
-  python-can driver compares python-can versions as numbers (as strings, 10.0 sorted before 4.0).
-- SLCAN `close()` detaches its transmit queue's feeder too, however the worker stopped: one that
-  exited on its own (after an adapter failure) left it blocked, holding up interpreter exit.
-- A CAN FD bootloader build refuses a wholly classic transfer, single- or multi-frame: its codecs
-  follow the CAN FD TAO rule, so a classic payload ending in a dynamic array was read with its
-  first bytes as the length (a transfer mixing frame types is still taken, as CAN FD). The C allocator takes a GetNodeInfo
-  response only through its pending discovery request (the response subscription has no
-  handler): a late answer to an earlier, timed-out request, perhaps from the ID's previous
-  holder, is dropped instead of being bound to the ID.
+**Wire format and types**
 
-Checks:
+- Scalar casting follows the C11 specification implementation (`pydronecan` saturates `int64` to 2^63).
+- Received transfers enforce Chapter 4.1 deduplication (dropping duplicate single-frame transfers) and accept mixed classic CAN / CAN FD transfers.
+- Message instances implement value equality and are unhashable (`pydronecan` hashes mutable messages by object identity).
+- The standard `mppt` namespace loads by default. `load_dsdl(..., exclude_dist=True)` merges into existing namespaces instead of replacing them.
+- Static arrays fail to encode if their length differs from the fixed DSDL size (for example after `del` or `clear()`). Assigning a shorter sequence to a static array field zero-pads it on assignment.
+- Assigning a compound value to a field or inserting one into an array performs a deep copy (`pydronecan` shallow-copies); DSDL type metadata objects are not copied.
+- `msg._payload(tao, strict=True)` raises on out-of-range values instead of saturating or truncating.
+- An anonymous `Transfer` keeps its chosen discriminator across emitted frames.
 
-- pydronecan's own tests: all pass except one that asserts pydronecan's int64 saturation.
-- The conformance vectors (`conformance/REPORT.md`, column "sfwa-dronecan Python"): every case
-  passes, where pydronecan fails 7 serialization and 2 transport cases.
-- dronecan_dsdlc parsing DSDL with this package generates all 382 of ArduPilot's files
-  byte-identical to its output on pydronecan.
-- ArduPilot SITL (copter and AP_Periph built with this package in place of pydronecan):
-  CANGPSCopterMission, TestLogDownloadMAVProxyCAN, BattCANReplaceRuntime and BattCANSplitAuxInfo
-  pass. DroneCANCompass fails on the test machine (macOS) the same way with stock pydronecan.
-- The DroneCAN GUI tool runs on it unchanged: over multicast it lists a node, fetches its
-  GetNodeInfo, and its bus monitor decodes multi-frame transfers.
+**Node and services**
 
-## Layout
+- `Node` accepts an injectable `clock=` source for deterministic simulation, exposes `transport_stats()`, and accepts receive payloads up to 65,472 bytes (leaving room for CAN FD DLC padding so vendor types loaded after node creation can be received).
+- Automatic service responders reply using the frame format (CAN FD or classic CAN) of the incoming request.
+- The dynamic node ID allocator records conflicting nodes observed on previously allocated IDs (such as statically configured nodes) so the displaced node receives an unused ID on its next request. `dynamic_node_id_range` validates ordering and bounds `1..125`, raising `ValueError` otherwise.
+- `periodic()` rejects non-positive intervals. Log severity levels `4..7` log as errors instead of raising.
+- `dronecan.app` adds `param_client` and `firmware_update` alongside `pydronecan`'s node monitor, allocator, file server, and collectors. `sfwa_dronecan.aio` provides an `asyncio` node adapter.
+
+**Drivers and virtual bus**
+
+- The SLCAN driver uses POSIX `termios` directly on Linux and macOS without requiring `pyserial`, and rejects frames whose payload length disagrees with their DLC.
+- `vbus:` and `sfwa_dronecan.vbus` provide an in-process virtual CAN bus with a simulated clock, seeded frame loss, duplication, reordering, and error injection, plus `CNodeLibrary` for attaching compiled C nodes as shared libraries.
+- The multicast driver (`mcast:`) respects `SITL_MULTICAST_IF_ADDR`, matching ArduPilot SITL, and drops frames exceeding the format limit.
+- Multicast and MAVLink drivers drop and count incoming frames with a warning on receive-queue overflow while keeping the I/O worker running (`pydronecan`'s worker exits), retry a failed transmission after reconnecting, and raise `DriverError` from `receive()` after the I/O process exits.
+- The log reader rejects log headers with unknown flags.
+
+## Verification Status
+
+- **On-device C11 core (`sfwa/qa` v0.2.0):** 91 requirements in `spec/reqs/*.toml` with 100% traceability coverage (`trace`, 0 violations); 100.00% region, function, line, branch, and MC/DC coverage across all 12 `c/core/*` files in both `default` (365/365 MC/DC conditions) and `classic-wide` (353/353 MC/DC conditions) build configurations (`docs/coverage_baseline.md`); 0 coupling violations and 0 mutable globals (`coupling`); 0 DO-332 violations (`do332`); 0 forbidden symbols (`embedded`); bounded Cortex-M7 stack and call-graph (`resources`); and QEMU Cortex-M7 target tests pass (`target-test`).
+- **Generated C codecs (`tools/check_generated_mcdc.py`):** 100.00% region (2,294/2,294), function (228/228), line (2,872/2,872), branch (1,438/1,438), and MC/DC (4/4) coverage across 31 synthetic DSDL types (`tests/dsdl/qa/`) compiled across five generator configurations (`dual`, `classic`, `fd`, `dsdlc_gather`, `dsdlc_shim`; `docs/generated_coverage_baseline.md`).
+- **Conformance suite (`conformance/REPORT.md`):** All serialization and transport vectors pass across all five `sfwa-dronecan` columns (`pydronecan` fails 7 serialization cases and 2 transport cases; `libcanard` + `dronecan_dsdlc` fails 20 serialization cases and 1 transport case).
+- **`pydronecan` test suite:** All tests pass except one test asserting `pydronecan`'s `int64` saturation bug.
+- **`dronecan_dsdlc` interoperability:** Generating ArduPilot's 382 DSDL files with `sfwa-dronecan` in place of `pydronecan` produces byte-identical output.
+- **ArduPilot SITL (`copter` and `AP_Periph` built against `sfwa-dronecan`):** `CANGPSCopterMission`, `TestLogDownloadMAVProxyCAN`, `BattCANReplaceRuntime`, and `BattCANSplitAuxInfo` pass. `DroneCANCompass` fails identically on macOS with upstream `pydronecan`.
+- **DroneCAN GUI Tool:** Operates unmodified over multicast, enumerating nodes, querying `GetNodeInfo`, and decoding multi-frame transfers in the bus monitor.
+
+## Repository Layout
 
 | Path | Contents |
 | --- | --- |
-| `c/core/` | The hand-written core: public API, schema access, float16, interpreter, transport, node services, libcanard shim, bootloader transport |
-| `python/sfwa_dronecan/` | DSDL frontend, schema blob and amalgamation emitters, value-list conversion, CLI; `runtime/` the ctypes binding (codec, transport), `vbus.py`, `aio.py` |
-| `python/dronecan/` | The pydronecan-compatible package: `dsdl`, `transport`, `node`, `driver`, `app`, `introspect` |
-| `tests/` | One module per component (see [Testing](#testing)); `support.py` holds the helpers they share |
-| `tools/measure_size.py` | Cortex-M0/M4 flash: interpreter, fast path, and dsdlc + libcanard |
-| `tools/measure_speed.py` | Host encode/decode time: interpreter, fast path, views, and dsdlc + libcanard |
-| `tools/measure_node.py` | Cortex-M0/M4 flash of the transport (against libcanard) and of a node with the services |
-| `tools/measure_bootloader.py` | Cortex-M0/M4 flash of the bootloader profile; fails if libc or soft-float links |
-| `benchmarks/` | Measurements on hardware: speed, flash and RAM against libcanard and libuavcan on a Cortex-M0 |
-| `conformance/` | Phase 0 conformance suite; now also runs the new library |
+| `c/core/` | C11 core: public headers, bit I/O, IEEE 754 binary16 codec, schema access, interpreter, transport state machine, node services, `libcanard` shim, and bootloader transport |
+| `python/sfwa_dronecan/` | DSDL frontend, schema blob and C amalgamation emitters, value-list conversion, CLI, `runtime/` (`ctypes` bindings), `vbus.py`, and `aio.py` |
+| `python/dronecan/` | `pydronecan`-compatible package: `dsdl`, `transport`, `node`, `driver`, `app`, and `introspect` |
+| `spec/reqs/` | Requirements TOML suite (`core`, `codec`, `transport`, `services`, `canard_shim`, `bootloader`) for on-device C11 code |
+| `docs/` | `sfwa/qa` verification artifacts: core and generated-codec coverage baselines, deactivated-code justification, MISRA baseline/deviations, and safety manual |
+| `tests/` | Python unit/integration/compatibility/robustness suites, synthetic DSDL QA fixtures (`tests/dsdl/qa/`), and `tests/c/` C11 unit + target test suite (`CMakeLists.txt`, `.sfwa-qa.toml`) |
+| `tools/check_generated_mcdc.py` | Verifies 100.00% Clang region, function, line, branch, and MC/DC coverage on verbatim generated codecs across five generator configurations |
+| `tools/measure_size.py` | Cortex-M0/M4 flash comparison: interpreter, generated fast path, and `dronecan_dsdlc` + `libcanard` |
+| `tools/measure_speed.py` | Host (`ns`) and Cortex-M4/M7 (`insns` via QEMU `-icount`) encode/decode throughput comparison across interpreter, fast path, views, and `dronecan_dsdlc` + `libcanard` |
+| `tools/measure_shim.py` | Host end-to-end TX/RX `libcanard` API throughput comparison for `AP_Periph` classic CAN and CAN FD configs |
+| `tools/measure_node.py` | Cortex-M0/M4 flash comparison: transport (`dc_node_*` vs. `libcanard`) and node services |
+| `tools/measure_bootloader.py` | Cortex-M0/M4 flash measurement of the bootloader profile; fails if `libc` or soft-float symbols are linked |
+| `benchmarks/` | On-hardware STM32F042 (Cortex-M0) cycle, flash, and RAM benchmarks comparing `sfwa-dronecan`, `libcanard`, and `libuavcan` |
+| `conformance/` | Specification conformance vector suite, consolidated DroneCAN specification (`SPECIFICATION.md`), and cross-library report (`REPORT.md`) |
 
 ## Testing
 
 ```bash
 python3 conformance/run.py
-```
-
-```bash
 python3 -m unittest discover -s tests
 ```
 
-The conformance run comes first: it fetches the pinned DSDL repository and upstream libraries
-the tests use. The `Selection` tests need `arm-none-eabi-gcc` and skip without it.
+Run `conformance/run.py` first to fetch the pinned DSDL repository and upstream reference libraries required by the full test suite. The size-selection test requires `arm-none-eabi-gcc` and is skipped if that toolchain is absent.
+
+On-device C11 QA gates (`sfwa/qa` v0.2.0):
+
+```bash
+sfwa-qa trace
+sfwa-qa coverage --no-html
+sfwa-qa coupling
+sfwa-qa do332
+sfwa-qa embedded
+sfwa-qa resources
+sfwa-qa target-test
+python3 tools/check_generated_mcdc.py
+```
+
+Python test modules (`tests/`):
 
 | Module | Covers |
 | --- | --- |
-| `test_compiler` | DSDL frontend, configuration, feature switches, service parts, C names, the compat check |
+| `test_compiler` | DSDL frontend, configuration, feature switches, service parts, C names, and `compat` |
 | `test_roundtrip`, `test_schema_format` | Random round trips through the C value-list tier; schema format 4 |
-| `test_fastpath` | Fast path configuration and pruning, against the interpreter; partial TAO items |
-| `test_selection` | Size-based codec selection |
-| `test_robustness` | Random payloads and blobs under sanitizers |
-| `test_node` | The full-profile transport: vectors, scenarios, sessions, build limits, node services |
-| `test_allocation` | Dynamic node ID allocation: the C client and server, and the Python server |
-| `test_transport` | The bootloader profile: vectors, and what it accepts and refuses |
-| `test_dsdlc_compat` | dsdlc compatibility: libcanard examples, the C++ loopback, byte compatibility, the shim |
-| `test_runtime` | The ctypes runtime: transport, codec, native build |
-| `test_python` | pydronecan's suite, conformance vectors, virtual-bus nodes, values and message objects |
-| `test_python_node` | `dronecan.node` and `dronecan.transport` |
-| `test_python_dsdl` | Loading DSDL into the Python package, and its parser |
-| `test_apps` | `dronecan.app` and the serial tunnel |
-| `test_drivers_slcan` | SLCAN and the POSIX serial port |
-| `test_drivers_network` | UDP multicast and MAVLink CAN, which run an I/O process |
-| `test_drivers_can` | SocketCAN and python-can |
-| `test_drivers_file` | Log file playback and recording |
-| `test_drivers_vbus` | The virtual bus as a driver |
-| `test_drivers_common` | Frames and hooks every driver shares, `make_driver`, the timestamp estimator |
+| `test_fastpath` | Fast-path configuration, pruning, partial TAO items, and differential check against the interpreter |
+| `test_generated_mcdc` | 100.00% Clang region, function, line, branch, and MC/DC verification of verbatim generated codecs |
+| `test_selection` | Target code-size codec selection |
+| `test_robustness` | Random payloads and schema blobs under sanitizers |
+| `test_node` | Full-profile transport: vectors, scenarios, sessions, build limits, and node services |
+| `test_allocation` | Dynamic node ID allocation: C client/server and Python server |
+| `test_transport` | Bootloader transport profile: vectors and frame-format validation |
+| `test_dsdlc_compat` | `dronecan_dsdlc` compatibility: `libcanard` examples, C++ loopback, byte compatibility, and shim |
+| `test_runtime` | `ctypes` runtime: transport, codec, and native library build |
+| `test_python`, `test_python_node`, `test_python_dsdl` | `pydronecan` compatibility suite, conformance vectors, virtual bus, node, and DSDL parser |
+| `test_apps` | `dronecan.app` utilities and serial tunnel |
+| `test_drivers_*` | SLCAN/POSIX serial, UDP multicast, MAVCAN, SocketCAN, `python-can`, log playback, `vbus:`, and shared hooks |
