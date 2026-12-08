@@ -8,7 +8,7 @@ The final five columns report `sfwa-dronecan`: the interpreter via its C struct 
 
 | Upstream | Commit |
 | --- | --- |
-| [dronecan/DSDL](https://github.com/dronecan/DSDL/tree/b4653c7abc3c47cb31b16efa24ea755232774756) | `b4653c7abc3c` |
+| [sfwa/DroneCAN-DSDL](https://github.com/sfwa/DroneCAN-DSDL/tree/a63c1cb6dc49d3950797f4eb61661f8f9677c0c2) | `a63c1cb6dc49` |
 | [dronecan/pydronecan](https://github.com/dronecan/pydronecan/tree/092d09cb9e6b115e262efe4cb42f7b65e6054f26) | `092d09cb9e6b` |
 | [dronecan/dronecan_dsdlc](https://github.com/dronecan/dronecan_dsdlc/tree/431170fa4bfe2212b516b8f33bdc796267907f1c) | `431170fa4bfe` |
 | [dronecan/libcanard](https://github.com/dronecan/libcanard/tree/601ed35467e0ac38819df17cd7c918de19f62d58) | `601ed35467e0` |

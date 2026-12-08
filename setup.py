@@ -27,7 +27,7 @@ def find_dsdl():
             return d
     sys.exit('error: the standard DSDL was not found, and the package cannot work without it.\n'
              'Run "python3 conformance/run.py" once (it fetches the pinned DSDL repository), or set\n'
-             'SFWA_DRONECAN_DSDL to a checkout of https://github.com/dronecan/DSDL.')
+             'SFWA_DRONECAN_DSDL to a checkout of https://github.com/sfwa/DroneCAN-DSDL.')
 
 
 def copy_dsdl(dst):
@@ -51,10 +51,15 @@ class BuildPy(build_py):
         if not os.environ.get('SFWA_DRONECAN_NO_NATIVE'):
             if sys.platform == 'darwin' and 'ARCHFLAGS' not in os.environ:
                 os.environ['ARCHFLAGS'] = '-arch arm64 -arch x86_64'      # matches the universal2 tag
-            sys.path.insert(0, lib_root)
-            from sfwa_dronecan.runtime import native
-            out = os.path.join(lib_root, 'sfwa_dronecan', 'runtime', native.LIB_NAME + native.LIB_SUFFIX)
-            native.build(out)
+            prev_dont_write = sys.dont_write_bytecode
+            sys.dont_write_bytecode = True
+            try:
+                sys.path.insert(0, lib_root)
+                from sfwa_dronecan.runtime import native
+                out = os.path.join(lib_root, 'sfwa_dronecan', 'runtime', native.LIB_NAME + native.LIB_SUFFIX)
+                native.build(out)
+            finally:
+                sys.dont_write_bytecode = prev_dont_write
 
 
 class Sdist(sdist):
@@ -69,8 +74,14 @@ class Sdist(sdist):
 
 cmdclass = {'build_py': BuildPy, 'sdist': Sdist}
 try:
-    from wheel.bdist_wheel import bdist_wheel
+    from setuptools.command.bdist_wheel import bdist_wheel
+except ImportError:
+    try:
+        from wheel.bdist_wheel import bdist_wheel
+    except ImportError:
+        bdist_wheel = None
 
+if bdist_wheel is not None:
     class BdistWheel(bdist_wheel):
         def finalize_options(self):
             bdist_wheel.finalize_options(self)
@@ -80,10 +91,14 @@ try:
             python, abi, plat = bdist_wheel.get_tag(self)
             if not self.root_is_pure:
                 python, abi = 'py3', 'none'      # ctypes: one binary for every Python version
+                if sys.platform == 'darwin' and not getattr(self, 'plat_name_supplied', False):
+                    arch = os.environ.get('ARCHFLAGS', '')
+                    if 'arm64' in arch and 'x86_64' in arch:
+                        parts = plat.split('_')
+                        if len(parts) >= 4 and parts[0] == 'macosx':
+                            plat = '_'.join(parts[:3] + ['universal2'])
             return python, abi, plat
 
     cmdclass['bdist_wheel'] = BdistWheel
-except ImportError:
-    pass
 
 setup(cmdclass=cmdclass)

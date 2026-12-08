@@ -1,20 +1,52 @@
 [build-system]
-requires = ["setuptools>=61", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "sfwa-dronecan"
 version = "2.0.0"
-description = "DroneCAN for firmware and Python: one C core, a DSDL compiler, and a pydronecan-compatible Python package"
+description = "DroneCAN for firmware and Python: one C11 core, a DSDL compiler, and a pydronecan-compatible Python package"
 readme = "README.md"
-license = {text = "MIT"}
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    {name = "SFWA Contributors"},
+]
 requires-python = ">=3.9"
+keywords = [
+    "dronecan",
+    "uavcan",
+    "can",
+    "canfd",
+    "dsdl",
+    "libcanard",
+    "pydronecan",
+    "embedded",
+    "avionics",
+    "robotics",
+]
 classifiers = [
-    "License :: OSI Approved :: MIT License",
-    "Programming Language :: Python :: 3",
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: C",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Embedded Systems",
     "Topic :: System :: Networking",
 ]
+
+[project.urls]
+Homepage = "https://github.com/sfwa/dronecan"
+Repository = "https://github.com/sfwa/dronecan"
+Issues = "https://github.com/sfwa/dronecan/issues"
+Documentation = "https://github.com/sfwa/dronecan#readme"
 
 [project.optional-dependencies]
 serial = ["pyserial>=3.0"]            # SLCAN on Windows (POSIX uses termios)
