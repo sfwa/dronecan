@@ -1,5 +1,11 @@
 # sfwa-dronecan
 
+[![sfwa/qa](https://sfwa-qa.e76.ch/v1/sfwa/dronecan/qa.svg)](https://github.com/sfwa/qa)
+[![MC/DC](https://sfwa-qa.e76.ch/v1/sfwa/dronecan/mcdc.svg)](https://sfwa-qa.e76.ch/sfwa/dronecan)
+[![Traceability](https://sfwa-qa.e76.ch/v1/sfwa/dronecan/trace.svg)](https://sfwa-qa.e76.ch/sfwa/dronecan)
+[![RAM](https://sfwa-qa.e76.ch/v1/sfwa/dronecan/ram.svg)](https://sfwa-qa.e76.ch/sfwa/dronecan)
+[![Stack](https://sfwa-qa.e76.ch/v1/sfwa/dronecan/stack.svg)](https://sfwa-qa.e76.ch/sfwa/dronecan)
+
 SFWA DroneCAN (`sfwa-dronecan`) is a C11 core and a Python package implementing DroneCAN, including DSDL compilation, a full C profile, a lightweight bootloader profile, and compatibility layers for both `pydronecan` and `libcanard`. Both the generated C library and the Python package execute the same C11 codec and transport implementation. Compared with `pydronecan`, `sfwa-dronecan` offers greater robustness, specification compliance, and simpler installation. Compared with `libcanard`, `sfwa-dronecan` offers improved specification compliance, lower flash utilization for multi-type nodes, and higher encode/decode and transport throughput. MIT License.
 
 Components:
@@ -181,6 +187,15 @@ On hardware, STM32F042 (Cortex-M0 at 48 MHz, bxCAN loopback, `TIM2` cycle counte
 
 Native `dc_node_*` fast-path calls avoid the shim wrapper and are faster still on the same STM32F042 hardware (4.4x total RX and 18.5x final-frame RX latency on `LogMessage`).
 
+### Embedded Build System Integration
+
+In addition to single-file amalgamation via `sfwa_dronecan generate`, the standalone C11 core (`c/core/`) ships build metadata for common embedded ecosystems:
+
+- **CMake:** `add_subdirectory(dronecan)` provides `sfwa::dronecan_core` (full profile) and `sfwa::dronecan_bootloader` (bootloader profile).
+- **ESP-IDF:** Root `idf_component.yml`, `Kconfig` (`menu "SFWA DroneCAN"`), and an `ESP_PLATFORM` branch in `CMakeLists.txt` expose profile, frame format, interpreter, and `libcanard` shim options via `menuconfig`.
+- **PlatformIO:** Root `library.json` configures `c/core/` with `-std=c11` across all platforms and frameworks (`DC_FEATURE_*` and `CANARD_*` macros can be overridden via `build_flags`).
+- **Zephyr:** `zephyr/module.yml`, `zephyr/Kconfig` (`CONFIG_SFWA_DRONECAN`), and `zephyr/CMakeLists.txt` register the module for `west` and `ZEPHYR_EXTRA_MODULES`.
+
 ### Additional CLI Tools
 
 `python3 -m sfwa_dronecan compat --old OLD_DIRS --new NEW_DIRS` compares two DSDL trees and reports changes in data type signatures, default data type IDs, and maximum serialized sizes.
@@ -239,7 +254,7 @@ Differences and additions relative to `pydronecan`:
 
 ## Verification Status
 
-- **On-device C11 core (`sfwa/qa` v0.2.0):** 91 requirements in `spec/reqs/*.toml` with 100% traceability coverage (`trace`, 0 violations); 100.00% region, function, line, branch, and MC/DC coverage across all 12 `c/core/*` files in both `default` (365/365 MC/DC conditions) and `classic-wide` (353/353 MC/DC conditions) build configurations (`docs/coverage_baseline.md`); 0 coupling violations and 0 mutable globals (`coupling`); 0 DO-332 violations (`do332`); 0 forbidden symbols (`embedded`); bounded Cortex-M7 stack and call-graph (`resources`); and QEMU Cortex-M7 target tests pass (`target-test`).
+- **On-device C11 core (`sfwa/qa` v0.3.0):** 91 requirements in `spec/reqs/*.toml` with 100% traceability coverage (`trace`, 0 violations); 100.00% region, function, line, branch, and MC/DC coverage across all 12 `c/core/*` files in both `default` (365/365 MC/DC conditions) and `classic-wide` (353/353 MC/DC conditions) build configurations (`docs/coverage_baseline.md`); strict MISRA-C:2012 static analysis with 0 undeviated findings and 9 audited deviations (`docs/misra_deviations.toml`); 0 coupling violations and 0 mutable globals (`coupling`); 0 DO-332 violations (`do332`); 0 forbidden symbols (`embedded`); bounded Cortex-M7 stack and call-graph (`resources`); and QEMU Cortex-M7 target tests pass (`target-test`).
 - **Generated C codecs (`tools/check_generated_mcdc.py`):** 100.00% region (2,294/2,294), function (228/228), line (2,872/2,872), branch (1,438/1,438), and MC/DC (4/4) coverage across 31 synthetic DSDL types (`tests/dsdl/qa/`) compiled across five generator configurations (`dual`, `classic`, `fd`, `dsdlc_gather`, `dsdlc_shim`; `docs/generated_coverage_baseline.md`).
 - **Conformance suite (`conformance/REPORT.md`):** All serialization and transport vectors pass across all five `sfwa-dronecan` columns (`pydronecan` fails 7 serialization cases and 2 transport cases; `libcanard` + `dronecan_dsdlc` fails 20 serialization cases and 1 transport case).
 - **`pydronecan` test suite:** All tests pass except one test asserting `pydronecan`'s `int64` saturation bug.
@@ -264,6 +279,7 @@ Differences and additions relative to `pydronecan`:
 | `tools/measure_node.py` | Cortex-M0/M4 flash comparison: transport (`dc_node_*` vs. `libcanard`) and node services |
 | `tools/measure_bootloader.py` | Cortex-M0/M4 flash measurement of the bootloader profile; fails if `libc` or soft-float symbols are linked |
 | `benchmarks/` | On-hardware STM32F042 (Cortex-M0) cycle, flash, and RAM benchmarks comparing `sfwa-dronecan`, `libcanard`, and `libuavcan` |
+| `idf_component.yml`, `Kconfig`, `library.json`, `zephyr/` | Standalone C11 core library metadata for ESP-IDF, PlatformIO, and Zephyr |
 | `conformance/` | Specification conformance vector suite, consolidated DroneCAN specification (`SPECIFICATION.md`), and cross-library report (`REPORT.md`) |
 
 ## Testing
@@ -275,7 +291,7 @@ python3 -m unittest discover -s tests
 
 Run `conformance/run.py` first to fetch the pinned DSDL repository and upstream reference libraries required by the full test suite. The size-selection test requires `arm-none-eabi-gcc` and is skipped if that toolchain is absent.
 
-On-device C11 QA gates (`sfwa/qa` v0.2.0):
+On-device C11 QA gates (`sfwa/qa` v0.3.0):
 
 ```bash
 sfwa-qa trace

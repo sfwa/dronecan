@@ -18,7 +18,7 @@ UPSTREAM = os.path.join(HERE, 'build', 'upstream')
 
 # name: (github repo, commit, destination relative to build/upstream)
 PINS = [
-    ('dronecan/DSDL', 'b4653c7abc3c47cb31b16efa24ea755232774756', 'DSDL'),
+    ('sfwa/DroneCAN-DSDL', 'a63c1cb6dc49d3950797f4eb61661f8f9677c0c2', 'DSDL'),
     ('dronecan/pydronecan', '092d09cb9e6b115e262efe4cb42f7b65e6054f26', 'pydronecan'),
     ('dronecan/dronecan_dsdlc', '431170fa4bfe2212b516b8f33bdc796267907f1c', 'dronecan_dsdlc'),
     ('dronecan/libcanard', '601ed35467e0ac38819df17cd7c918de19f62d58', 'libcanard'),

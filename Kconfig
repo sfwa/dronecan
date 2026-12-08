@@ -1,0 +1,149 @@
+menu "SFWA DroneCAN"
+
+    choice SFWA_DRONECAN_PROFILE
+        prompt "Deployment profile"
+        default SFWA_DRONECAN_PROFILE_FULL
+        help
+            Select the full node profile (multi-session dc_node transport,
+            DCSB v4 schema interpreter, optional libcanard v0 shim) or the
+            minimal bootloader profile (dc_tiny single-buffer transport with
+            zero libc or soft-float dependencies).
+
+        config SFWA_DRONECAN_PROFILE_FULL
+            bool "Full node profile (dc_node + schema interpreter)"
+
+        config SFWA_DRONECAN_PROFILE_BOOTLOADER
+            bool "Bootloader profile (dc_tiny, zero libc)"
+    endchoice
+
+    config SFWA_DRONECAN_FRAME_CLASSIC
+        bool "Enable classic CAN 2.0B (8-byte) frames"
+        default y
+        help
+            Support 8-byte classic CAN frames with Tail Array Optimization (TAO).
+
+    config SFWA_DRONECAN_FRAME_FD
+        bool "Enable CAN FD (64-byte) frames"
+        default y
+        help
+            Support up to 64-byte CAN FD frames (Chapter 4.4, TAO disabled).
+
+    config SFWA_DRONECAN_FEATURE_WIDE
+        bool "Enable >32-bit scalar fields (uint64/int64/float64)"
+        default y
+        help
+            Enable 33-bit to 64-bit scalar fields and 64-bit bitfield helpers.
+
+    config SFWA_DRONECAN_FEATURE_FLOAT16
+        bool "Enable IEEE-754 float16 conversion"
+        default y
+        help
+            Include integer-only IEEE-754 binary16 conversion helpers.
+
+    if SFWA_DRONECAN_PROFILE_FULL
+
+        config SFWA_DRONECAN_FEATURE_INTERPRETER
+            bool "Enable DCSB v4 table-driven schema interpreter"
+            default y
+            help
+                Include dc_schema.c and dc_interp.c for schema validation and
+                struct/value-list encoding and decoding.
+
+        if SFWA_DRONECAN_FEATURE_INTERPRETER
+
+            config SFWA_DRONECAN_FEATURE_VALUES
+                bool "Enable reflective value-list API (uses double)"
+                default n
+                help
+                    Enable dc_encode_values* and dc_decode_values*. Leave
+                    disabled on single-precision targets to avoid double-precision
+                    soft-float routines.
+
+            config SFWA_DRONECAN_FEATURE_ENCODE
+                bool "Enable schema interpreter encoder"
+                default y
+
+            config SFWA_DRONECAN_FEATURE_DECODE
+                bool "Enable schema interpreter decoder"
+                default y
+
+            config SFWA_DRONECAN_FEATURE_UNION
+                bool "Enable DSDL @union support"
+                default y
+
+            config SFWA_DRONECAN_FEATURE_STRUCT_ARRAYS
+                bool "Enable arrays of nested structures"
+                default y
+
+            config SFWA_DRONECAN_FEATURE_TAO_OPEN
+                bool "Enable TAO decoding of variable-length struct arrays"
+                default y
+
+            config SFWA_DRONECAN_SCHEMA_INDEX_BYTES
+                int "Schema descriptor index width in bytes (0=runtime, 1=u8, 2=u16)"
+                range 0 2
+                default 0
+
+            config SFWA_DRONECAN_MAX_DEPTH
+                int "Maximum schema nesting depth"
+                range 1 64
+                default 16
+
+        endif # SFWA_DRONECAN_FEATURE_INTERPRETER
+
+        config SFWA_DRONECAN_MAX_IFACES
+            int "Maximum redundant CAN interfaces per node"
+            range 1 8
+            default 3
+
+        config SFWA_DRONECAN_FEATURE_DYNAMIC
+            bool "Enable dynamic RX acceptance and shared block pool"
+            default y
+            help
+                Required for promiscuous reception and the libcanard v0 shim.
+
+        config SFWA_DRONECAN_FEATURE_CANARD_SHIM
+            bool "Enable libcanard v0 compatibility shim"
+            default n
+            select SFWA_DRONECAN_FEATURE_DYNAMIC
+            help
+                Expose the libcanard 0.2 C API (dc_canard.h) backed by dc_node.
+
+        if SFWA_DRONECAN_FEATURE_CANARD_SHIM
+
+            config SFWA_DRONECAN_CANARD_CANFD
+                bool "Enable CAN FD in libcanard shim"
+                depends on SFWA_DRONECAN_FRAME_FD
+                default y
+
+            config SFWA_DRONECAN_CANARD_MULTI_IFACE
+                bool "Enable multi-interface bitmask in libcanard shim"
+                default y
+
+            config SFWA_DRONECAN_CANARD_DEADLINE
+                bool "Enable TX frame deadlines in libcanard shim"
+                default y
+
+            config SFWA_DRONECAN_CANARD_TAO_OPTION
+                bool "Enable explicit TAO option in libcanard shim"
+                default y
+
+            config SFWA_DRONECAN_CANARD_BUFFER_SIZE
+                int "libcanard shim contiguous delivery buffer size (bytes)"
+                range 64 65472
+                default 512
+
+        endif # SFWA_DRONECAN_FEATURE_CANARD_SHIM
+
+    endif # SFWA_DRONECAN_PROFILE_FULL
+
+    if SFWA_DRONECAN_PROFILE_BOOTLOADER
+
+        config SFWA_DRONECAN_TINY_TIMEOUT_MS
+            int "Bootloader transfer-ID timeout (ms)"
+            range 100 60000
+            default 2000
+
+    endif # SFWA_DRONECAN_PROFILE_BOOTLOADER
+
+endmenu

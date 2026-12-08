@@ -1,7 +1,7 @@
 # DroneCAN Protocol Specification (Consolidated Reference)
 
 - **Upstream source:** `https://github.com/dronecan/dronecan.github.io/tree/master/Specification` (commit `16bb2d07fe1afcfb3aafde44bdc40784f516d193`, Chapters 1–8)
-- **Pinned DSDL baseline:** `dronecan/DSDL` commit `b4653c7abc3c47cb31b16efa24ea755232774756`
+- **Pinned DSDL baseline:** `sfwa/DroneCAN-DSDL` commit `a63c1cb6dc49d3950797f4eb61661f8f9677c0c2`
 - **Companion documents:** [REPORT.md](REPORT.md) (cross-library conformance measurements), [README.md](README.md) (conformance harness usage)
 
 This document consolidates the eight chapters of the upstream DroneCAN specification into a single reference and adds explicit clarifications, implementation notes, and cross-library compatibility analysis for every area where the upstream specification is silent, ambiguous, or self-contradictory as exposed by the conformance suite in [REPORT.md](REPORT.md).
@@ -681,6 +681,48 @@ CAN FD operation modifies classic CAN transport in three areas:
 | `[100, 200)` | Reserved for future use |
 | `[200, 256)` | Vendor-specific service types |
 
+#### Existing Vendor Message ID Allocations
+
+To avoid collisions within the `[20000, 21000)` vendor message range, [`dronecan/DSDL#81`](https://github.com/dronecan/DSDL/pull/81) documents existing vendor usage and contiguous block allocations (typically 100 IDs for open-source projects and 20 IDs for companies, anchored to each namespace's earliest allocation):
+
+| Range | Namespace | Owner | Type |
+| --- | --- | --- | --- |
+| `20000–20019` | `ardupilot.*` | ArduPilot | Project |
+| `20020–20039` | `com.volz.*` | Volz | Company |
+| `20050–20069` | `com.hobbywing.*` | HobbyWing | Company |
+| `20070–20089` | `com.tmotor.*` | T-Motor | Company |
+| `20110–20129` | `com.himark.*` | Himark | Company |
+| `20200–20219` | `com.hex.*` | Hex | Company |
+| `20300–20319` | `com.xacti.*` | Xacti | Company |
+| `20720–20799` | `ardupilot.*` | ArduPilot | Project |
+| `20800–20899` | `px4.*` | PX4 | Project |
+| `20900–20919` | `com.auterion.*` | Auterion | Company |
+
+**Legacy / out-of-block message IDs in use** (predating the block table above and verified against `sfwa/DroneCAN-DSDL`, including `20500` noted in `dronecan/DSDL#81` review):
+
+| IDs in use | Namespace | Types / Notes |
+| --- | --- | --- |
+| `1033, 1035, 1038, 1039, 1332` | `com.tmotor.*` | `ParamCfg`, `FocCtrl`, `PUSHSCI`, `PUSHCAN`, `ParamGet` (in standard range) |
+| `2018, 2019` | `com.himark.*` | `ServoCmd`, `ServoInfo` (in standard range) |
+| `20009` | `mppt.*` | `Stream` (overlaps `ardupilot.*` `20000–20019` block) |
+| `20013` | `com.hobbywing.*` | `GetEscID` (overlaps `ardupilot.*` `20000–20019` block) |
+| `20030–20035` | `dronecan.remoteid.*` | `BasicID`, `Location`, `SelfID`, `System`, `OperatorID`, `ArmStatus` (overlaps `com.volz.*` `20020–20039` block) |
+| `20100` | `com.hobbywing.*` | `RawCommand` |
+| `20300` | `cuav.*` | `CBAT` (overlaps `com.xacti.*` `20300–20319` block) |
+| `20402, 20407, 20554` | `com.xacti.*` | `GimbalAttitudeStatus`, `CopterAttStatus`, `GimbalControlData` |
+| `20500` | `ardupilot.*` | `BatteryTag` |
+| `21910` | `ardupilot.*` | `Proximity` (in `[21000, 65536)` reserved range) |
+
+#### Existing Vendor Service ID Allocations
+
+In-use service IDs within the `[200, 256)` vendor service range (verified in `sfwa/DroneCAN-DSDL` and noted in `dronecan/DSDL#81` discussion):
+
+| IDs in use | Namespace | Types |
+| --- | --- | --- |
+| `210–217` | `com.hobbywing.esc.*` | `SetID`, `SetBaud`, `SetLED`, `SetDirection`, `SetReportingFrequency`, `SetThrottleSource`, `SelfTest`, `SetAngle` |
+| `240` | `mppt.*` | `OutputEnable` |
+| `241–242` | `com.hobbywing.esc.*` | `GetMaintenanceInformation`, `GetMajorConfig` |
+
 **Node IDs (`1..127`):**
 
 - `1..125`: Operational nodes (static or dynamically allocated).
@@ -906,7 +948,7 @@ A centralized allocator (always holding a static non-zero node ID) maintains an 
 
 ## 7. Standard Data Types
 
-Standard and community DSDL definitions are maintained in the [`dronecan/DSDL`](https://github.com/dronecan/DSDL) repository (pinned in this repository to commit `b4653c7abc3c47cb31b16efa24ea755232774756`). Summary of namespaces in the pinned tree:
+Standard and community DSDL definitions are maintained in the [`sfwa/DroneCAN-DSDL`](https://github.com/sfwa/DroneCAN-DSDL) repository (pinned in this repository to commit `a63c1cb6dc49d3950797f4eb61661f8f9677c0c2`). Summary of namespaces in the pinned tree:
 
 | Root namespace | `.uavcan` files | Scope |
 | --- | ---: | --- |
@@ -917,7 +959,7 @@ Standard and community DSDL definitions are maintained in the [`dronecan/DSDL`](
 | `mppt` | 2 | MPPT power controller types (`OutputEnable`, `Stream`) |
 | `cuav` | 1 | CUAV equipment types |
 
-*(Note: `pydronecan`'s default `load_dsdl()` omits the `mppt` namespace unless explicitly loaded; `sfwa-dronecan` loads `mppt` by default.)*
+*(Note: `pydronecan`'s default `load_dsdl()` omits the `mppt` namespace unless explicitly loaded; `sfwa-dronecan` loads `mppt` by default. Existing vendor message and service DTID allocations are catalogued in [Section 5.1](#51-id-distribution).)*
 
 ---
 

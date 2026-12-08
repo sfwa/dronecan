@@ -1,0 +1,60 @@
+{
+  "name": "sfwa-dronecan",
+  "version": "0.2.0",
+  "description": "Zero-heap, zero-static-RAM C11 DroneCAN (UAVCAN v0) codec, DCSB v4 schema interpreter, CAN 2.0B/CAN FD transport, libcanard v0 shim, and bootloader profile.",
+  "keywords": [
+    "dronecan",
+    "uavcan",
+    "can",
+    "canfd",
+    "dsdl",
+    "libcanard",
+    "embedded",
+    "avionics",
+    "robotics",
+    "bootloader"
+  ],
+  "homepage": "https://github.com/sfwa/dronecan",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sfwa/dronecan.git"
+  },
+  "authors": [
+    {
+      "name": "SFWA Contributors",
+      "url": "https://github.com/sfwa",
+      "maintainer": true
+    }
+  ],
+  "license": "MIT",
+  "frameworks": "*",
+  "platforms": "*",
+  "headers": [
+    "dronecan_core.h",
+    "dc_canard.h",
+    "dc_services.h"
+  ],
+  "export": {
+    "include": [
+      "c/core/*",
+      "LICENSE",
+      "README.md",
+      "library.json"
+    ]
+  },
+  "build": {
+    "includeDir": "c/core",
+    "srcDir": "c/core",
+    "srcFilter": [
+      "+<dc_bits.c>",
+      "+<dc_float16.c>",
+      "+<dc_schema.c>",
+      "+<dc_interp.c>",
+      "+<dc_node.c>",
+      "+<dc_canard.c>"
+    ],
+    "flags": [
+      "-std=c11"
+    ]
+  }
+}
