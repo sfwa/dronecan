@@ -1,0 +1,6 @@
+# Static and dynamic struct arrays (TAO-independent, static TAO-dependent len 1 & 2, dynamic TAO-dependent, nested TAO tail).
+Fix16[2] stat_fix
+TaoItem[1] stat_tao1
+TaoItem[2] stat_tao2
+TaoItem[<=2] dyn_tao_mid
+TaoItem last_nested

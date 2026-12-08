@@ -1,0 +1,2 @@
+# 16-bit fixed struct (max_bitlen > 8, non-short infallible).
+uint16 v

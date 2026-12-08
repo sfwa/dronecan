@@ -1,0 +1,5 @@
+# Non-power-of-2 union (3 arms, 2-bit tag: tag 3 invalid on decode) with TAO-dependent arm.
+@union
+uint8 a
+uint16 b
+uint8[<=5] tail

@@ -1,0 +1,2 @@
+# Open TAO struct array with non-power-of-2 variable union elements (all skip_worker + open_tao_array error paths).
+VarUnion3[<=4] items

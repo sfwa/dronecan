@@ -1,0 +1,4 @@
+# Service configured with interpreter codec to exercise dc_interp_encode and dc_interp_decode across parts and TAO.
+uint8[<=4] req
+---
+uint16 resp

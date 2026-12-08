@@ -1,0 +1,38 @@
+# All scalar primitives, cast modes, grouped bit-packs, void padding, wide 33-64-bit, aligned and unaligned.
+bool b_flag
+saturated uint3 u3_sat
+truncated uint4 u4_trunc
+saturated int5 i5_sat
+truncated int3 i3_trunc
+uint8 u8_full
+int8 i8_full
+
+void3
+saturated uint5 u5_v
+
+uint16 u16_al
+int16 i16_al
+saturated uint24 u24_sat
+saturated int24 i24_sat
+uint32 u32_al
+int32 i32_al
+saturated uint40 u40_sat
+truncated uint40 u40_trunc
+saturated int40 i40_sat
+truncated int40 i40_trunc
+uint64 u64_al
+int64 i64_al
+saturated float16 f16_sat
+truncated float16 f16_trunc
+float32 f32_al
+float64 f64_al
+
+void3
+bool b_unal
+saturated uint12 u12_unal
+truncated int12 i12_unal
+saturated uint40 u40_unal
+saturated int40 i40_unal
+float16 f16_unal
+float32 f32_unal
+float64 f64_unal

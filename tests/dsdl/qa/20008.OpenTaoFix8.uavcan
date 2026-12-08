@@ -1,0 +1,2 @@
+# Open TAO struct array with exact 8-bit fixed elements (no skip_worker, no DC_ERR_SHORT break).
+Fix8[<=2] items

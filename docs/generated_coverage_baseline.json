@@ -1,0 +1,138 @@
+{
+  "compiler": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
+  "dsdl_fixture": "tests/dsdl/qa",
+  "configs": {
+    "dual": {
+      "regions": {
+        "covered": 1712,
+        "count": 1712
+      },
+      "functions": {
+        "covered": 137,
+        "count": 137
+      },
+      "lines": {
+        "covered": 2085,
+        "count": 2085
+      },
+      "branches": {
+        "covered": 1104,
+        "count": 1104
+      },
+      "mcdc": {
+        "covered": 0,
+        "count": 0
+      }
+    },
+    "classic": {
+      "regions": {
+        "covered": 242,
+        "count": 242
+      },
+      "functions": {
+        "covered": 35,
+        "count": 35
+      },
+      "lines": {
+        "covered": 331,
+        "count": 331
+      },
+      "branches": {
+        "covered": 144,
+        "count": 144
+      },
+      "mcdc": {
+        "covered": 0,
+        "count": 0
+      }
+    },
+    "fd": {
+      "regions": {
+        "covered": 178,
+        "count": 178
+      },
+      "functions": {
+        "covered": 20,
+        "count": 20
+      },
+      "lines": {
+        "covered": 217,
+        "count": 217
+      },
+      "branches": {
+        "covered": 110,
+        "count": 110
+      },
+      "mcdc": {
+        "covered": 0,
+        "count": 0
+      }
+    },
+    "dsdlc_gather": {
+      "regions": {
+        "covered": 93,
+        "count": 93
+      },
+      "functions": {
+        "covered": 20,
+        "count": 20
+      },
+      "lines": {
+        "covered": 128,
+        "count": 128
+      },
+      "branches": {
+        "covered": 46,
+        "count": 46
+      },
+      "mcdc": {
+        "covered": 4,
+        "count": 4
+      }
+    },
+    "dsdlc_shim": {
+      "regions": {
+        "covered": 69,
+        "count": 69
+      },
+      "functions": {
+        "covered": 16,
+        "count": 16
+      },
+      "lines": {
+        "covered": 111,
+        "count": 111
+      },
+      "branches": {
+        "covered": 34,
+        "count": 34
+      },
+      "mcdc": {
+        "covered": 0,
+        "count": 0
+      }
+    }
+  },
+  "totals": {
+    "regions": {
+      "covered": 2294,
+      "count": 2294
+    },
+    "functions": {
+      "covered": 228,
+      "count": 228
+    },
+    "lines": {
+      "covered": 2872,
+      "count": 2872
+    },
+    "branches": {
+      "covered": 1438,
+      "count": 1438
+    },
+    "mcdc": {
+      "covered": 4,
+      "count": 4
+    }
+  }
+}

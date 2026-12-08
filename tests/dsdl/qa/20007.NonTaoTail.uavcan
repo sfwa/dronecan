@@ -1,0 +1,2 @@
+# Non-TAO-eligible array (el.bitlen < 8) in tail position.
+uint4[<=5] tail4

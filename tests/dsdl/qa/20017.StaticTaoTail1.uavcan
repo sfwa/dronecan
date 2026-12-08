@@ -1,0 +1,2 @@
+# Static array (len 1) of TAO-dependent structs in tail position (single-element unrolled path).
+TaoItem[1] tail

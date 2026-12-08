@@ -1,0 +1,8 @@
+# Byte-aligned static and dynamic uint8/int8 arrays (full-width <=255 and non-full-width <=10).
+uint8[4] stat_u8
+int8[3] stat_i8
+uint16[2] stat_u16
+uint8[<=255] dyn_full
+void4
+int8[<=10] dyn_i8_aligned
+uint8 end_byte
