@@ -11,7 +11,7 @@ import struct
 from . import schema as schema_mod
 from .dsdl import crc64we
 
-GENERATOR_VERSION = '0.2.0'
+GENERATOR_VERSION = '0.1.0'
 HERE = os.path.dirname(os.path.abspath(__file__))
 CORE_DIRS = [os.path.join(HERE, 'core'), os.path.join(HERE, '..', '..', 'c', 'core')]
 CORE_HEADER = 'dronecan_core.h'

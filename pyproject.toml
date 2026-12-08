@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sfwa-dronecan"
-version = "2.0.0"
+version = "0.1.0"
 description = "DroneCAN for firmware and Python: one C11 core, a DSDL compiler, and a pydronecan-compatible Python package"
 readme = "README.md"
 license = "MIT"

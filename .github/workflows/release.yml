@@ -1,6 +1,6 @@
 # Builds sdist and cross-platform prebuilt ctypes wheels (py3-none-*) for sfwa-dronecan,
 # attaches release assets + SHA256SUMS.txt to a GitHub Release, and publishes to PyPI via
-# Trusted Publishing (OIDC) on tags matching v<pyproject.toml version> (e.g. v2.0.0).
+# Trusted Publishing (OIDC) on tags matching v<pyproject.toml version> (e.g. v0.1.0).
 # Manual workflow_dispatch runs build and verify all distributions without publishing.
 name: Release
 
@@ -25,24 +25,47 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Verify pyproject.toml, dronecan.version, and git tag agree
+      - name: Verify package, C core, embedded manifests, and git tag agree
         run: |
           python3 - <<'PY'
-          import os, re, sys, tomllib
+          import json, os, re, sys, tomllib
 
           with open("pyproject.toml", "rb") as fh:
               pkg_ver = tomllib.load(fh)["project"]["version"]
-          with open("python/dronecan/version.py", encoding="utf-8") as fh:
-              m = re.search(r"__version__\s*=\s*['\"]([^'\"]+)['\"]", fh.read())
+          major, minor = pkg_ver.split(".")[:2]
+
+          checks = {}
+          m = re.search(r"__version__\s*=\s*['\"]([^'\"]+)['\"]", open("python/dronecan/version.py", encoding="utf-8").read())
           assert m is not None, "Could not parse __version__ from python/dronecan/version.py"
-          mod_ver = m.group(1)
-          if pkg_ver != mod_ver:
-              sys.exit(f"Version mismatch: pyproject.toml={pkg_ver!r} vs python/dronecan/version.py={mod_ver!r}")
+          checks["python/dronecan/version.py"] = m.group(1)
+
+          m = re.search(r"GENERATOR_VERSION\s*=\s*['\"]([^'\"]+)['\"]", open("python/sfwa_dronecan/cgen.py", encoding="utf-8").read())
+          assert m is not None, "Could not parse GENERATOR_VERSION from python/sfwa_dronecan/cgen.py"
+          checks["python/sfwa_dronecan/cgen.py"] = m.group(1)
+
+          m = re.search(r"project\(sfwa_dronecan\s+VERSION\s+([0-9.]+)", open("CMakeLists.txt", encoding="utf-8").read())
+          assert m is not None, "Could not parse VERSION from CMakeLists.txt"
+          checks["CMakeLists.txt"] = m.group(1)
+
+          m = re.search(r'^version:\s*"([^"]+)"', open("idf_component.yml", encoding="utf-8").read(), re.M)
+          assert m is not None, "Could not parse version from idf_component.yml"
+          checks["idf_component.yml"] = m.group(1)
+
+          checks["library.json"] = json.load(open("library.json", encoding="utf-8"))["version"]
+
+          mismatches = [f"{k}={v!r}" for k, v in checks.items() if v != pkg_ver]
+          core_hdr = open("c/core/dronecan_core.h", encoding="utf-8").read()
+          m = re.search(r"#define\s+DC_VERSION_MAJOR\s+(\d+)\s+#define\s+DC_VERSION_MINOR\s+(\d+)", core_hdr)
+          assert m is not None, "Could not parse DC_VERSION_MAJOR/MINOR from c/core/dronecan_core.h"
+          if (m.group(1), m.group(2)) != (major, minor):
+              mismatches.append(f"c/core/dronecan_core.h={m.group(1)}.{m.group(2)}")
+          if mismatches:
+              sys.exit(f"Version mismatch against pyproject.toml ({pkg_ver!r}): {', '.join(mismatches)}")
           if os.environ.get("GITHUB_REF_TYPE") == "tag":
               tag = os.environ.get("GITHUB_REF_NAME", "")
               if tag != f"v{pkg_ver}":
                   sys.exit(f"Release tag {tag!r} does not match pyproject.toml version 'v{pkg_ver}'")
-          print(f"Verified sfwa-dronecan version: {pkg_ver}")
+          print(f"Verified unified sfwa-dronecan version: {pkg_ver}")
           PY
 
   build-sdist:
