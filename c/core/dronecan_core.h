@@ -108,6 +108,7 @@ dc_raw_t dc_rd(const uint8_t* buffer, int32_t bit, unsigned n);
 #define dc_rd(buffer, bit, n) dc_rd_u32((buffer), (bit), (n))
 #endif
 
+/* @implements REQ-CORE-HLR-001, REQ-CORE-LLR-004, CON-CORE-001, CON-CORE-002 */
 static inline int32_t dc_sext32(uint32_t v, unsigned n)
 {
     const uint32_t m = 1U << (n - 1U);
@@ -118,6 +119,7 @@ static inline int64_t dc_sext64(uint64_t v, unsigned n)
     const uint64_t m = (uint64_t)1 << (n - 1U);
     return (int64_t)((v ^ m) - m);
 }
+/* @implements REQ-CORE-HLR-001, REQ-CORE-LLR-004 */
 static inline uint32_t dc_f32_bits(float f) { union { float f; uint32_t u; } x; x.f = f; return x.u; }
 static inline float dc_f32_from_bits(uint32_t u) { union { float f; uint32_t u; } x; x.u = u; return x.f; }
 static inline uint64_t dc_f64_bits(double d) { union { double d; uint64_t u; } x; x.d = d; return x.u; }

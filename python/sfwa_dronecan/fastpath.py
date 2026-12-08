@@ -117,6 +117,9 @@ class FastPath:
         self.view_usage = {}      # (full name, part) -> set of tao contexts
         self.view_repr = {}       # (full name, part) -> {field index: 'ptr' | 'view' | 'plain'}
         self._tao_dep = {}        # (full name, part) -> whether its encoding depends on TAO
+        self._fail_enc = {}       # (full name, part) -> whether encode can return < 0
+        self._fail_dec = {}       # (full name, part) -> whether decode can return < 0
+        self._fail_non_short = {} # (full name, part, tao) -> whether decode/skip can fail with non-SHORT error
         self._collect_views()
 
     # ---- TAO helpers ----------------------------------------------------------------------
@@ -155,6 +158,93 @@ class FastPath:
     def field_tao(tao, last):
         """TAO state of a field: the part's state if the field is last, else off."""
         return tao if last else False
+
+    def can_fail_encode(self, t, pname):
+        """True if encoding this part can return a negative DC_ERR_* status."""
+        key = (t.full_name, pname)
+        if key in self._fail_enc:
+            return self._fail_enc[key]
+        self._fail_enc[key] = False
+        part = part_of(t, pname)
+        res = part.union
+        if not res:
+            for f in part.fields:
+                ft = f.type
+                if ft.category == 'compound':
+                    res = res or self.can_fail_encode(ft, 'message')
+                elif ft.category == 'array':
+                    if ft.mode == 'dynamic' and ft.max_size < (1 << storage_bits(ft.length_bits())) - 1:
+                        res = True
+                    if ft.element.category == 'compound':
+                        res = res or self.can_fail_encode(ft.element, 'message')
+        self._fail_enc[key] = res
+        return res
+
+    def can_fail_decode(self, t, pname):
+        """True if decoding this part can return a negative DC_ERR_* status."""
+        key = (t.full_name, pname)
+        if key in self._fail_dec:
+            return self._fail_dec[key]
+        self._fail_dec[key] = False
+        part = part_of(t, pname)
+        res = part.union
+        if not res:
+            for f in part.fields:
+                ft = f.type
+                if ft.category in ('primitive', 'void'):
+                    res = True
+                elif ft.category == 'compound':
+                    res = res or self.can_fail_decode(ft, 'message')
+                elif ft.category == 'array':
+                    if ft.mode == 'dynamic':
+                        res = True
+                    elif ft.element.category == 'primitive':
+                        res = res or ft.max_size > 0
+                    elif ft.element.category == 'compound':
+                        res = res or (ft.max_size > 0 and self.can_fail_decode(ft.element, 'message'))
+        self._fail_dec[key] = res
+        return res
+
+    def _type_fail_non_short(self, ft, tao):
+        if ft.category == 'compound':
+            return self.can_fail_decode_non_short(ft, 'message', tao)
+        if ft.category == 'array':
+            if ft.mode == 'dynamic':
+                if (tao is not False) and ft.tao_eligible():
+                    return True
+                if (tao is not True or not ft.tao_eligible()) and ft.max_size < (1 << ft.length_bits()) - 1:
+                    return True
+            if ft.element.category == 'compound':
+                if self.can_fail_decode_non_short(ft.element, 'message', False):
+                    return True
+                if ft.mode == 'static' and tao is not False:
+                    return self.can_fail_decode_non_short(ft.element, 'message', tao)
+                if ft.mode == 'dynamic' and not (tao is True and ft.tao_eligible()):
+                    return self.can_fail_decode_non_short(ft.element, 'message', tao)
+        return False
+
+    def can_fail_decode_non_short(self, t, pname, tao):
+        """True if decoding or skipping this part can return DC_ERR_UNION_TAG or DC_ERR_ARRAY_LENGTH."""
+        tao = self.eff_tao(t, pname, tao)
+        key = (t.full_name, pname, tao)
+        if key in self._fail_non_short:
+            return self._fail_non_short[key]
+        self._fail_non_short[key] = False
+        part = part_of(t, pname)
+        res = False
+        if part.union:
+            if len(part.fields) < (1 << part.tag_bits()):
+                res = True
+            else:
+                res = any(self._type_fail_non_short(f.type, tao) for f in part.fields)
+        else:
+            last = len(part.fields) - 1
+            for i, f in enumerate(part.fields):
+                if self._type_fail_non_short(f.type, self.field_tao(tao, i == last)):
+                    res = True
+                    break
+        self._fail_non_short[key] = res
+        return res
 
     # ---- View layout ------------------------------------------------------------------------
 
@@ -304,34 +394,36 @@ class FastPath:
 
     # ---- Workers -------------------------------------------------------------------------
 
-    def worker(self, kind, t, pname, a, tao):
+    def worker(self, kind, t, pname, a, tao, avail=0):
         """Name of the worker for (direction, part, entry alignment, TAO state), generating it on demand."""
         tao = self.eff_tao(t, pname, tao)
-        key = (kind, t.full_name, pname, a, tao)
-        name = 'dc__%s_%s_%s%s' % (kind, prefix(t, pname), 'x' if a is None else a, TAO_CTX[tao])
+        key = (kind, t.full_name, pname, a, tao, avail)
+        asuf = '' if avail == 0 else '_a%d' % avail
+        name = 'dc__%s_%s_%s%s%s' % (kind, prefix(t, pname), 'x' if a is None else a, TAO_CTX[tao], asuf)
         if key not in self.done:
             self.done.add(key)
-            self._gen_worker(kind, t, pname, a, tao, name)
+            self._gen_worker(kind, t, pname, a, tao, name, avail)
         return name
 
-    def skip_worker(self, t):
+    def skip_worker(self, t, top=True):
         """Name of a worker that checks and steps over one encoded `t` (TAO off) without storing
         it: the trial item of a full TAO array.  Returns the new bit position or DC_ERR_*."""
-        name = 'dc__s_%s' % prefix(t, 'message')
-        key = ('s', t.full_name)
+        name = 'dc__%s_%s' % ('s' if top else 'sn', prefix(t, 'message'))
+        key = ('s', t.full_name, top)
         if key in self.done:
             return name
         self.done.add(key)
         sig = 'static int32_t %s(const uint8_t* b, int32_t nbits, int32_t bit)' % name
         self.protos.append(sig + ';')
-        e = Emitter(self, 's', {})
+        e = Emitter(self, 's', {}, avail=8 if top else 0)
         e.line('(void)b;')
+        e.line('(void)nbits;')
         e.skip_part(t.request)
         e.line('return bit;')
         self.bodies.append(sig + ' {\n' + '\n'.join(e.lines) + '\n}\n')
         return name
 
-    def _gen_worker(self, kind, t, pname, a, tao, name):
+    def _gen_worker(self, kind, t, pname, a, tao, name, avail=0):
         part = part_of(t, pname)
         mtype = self.view_type(t, pname) if kind == 'v' else 'struct ' + prefix(t, pname)
         tparam = ', bool tao' if tao is None else ''
@@ -341,7 +433,8 @@ class FastPath:
             sig = 'static int32_t %s(const uint8_t* b, int32_t nbits, int32_t bit, %s* m%s)' % (name, mtype, tparam)
         self.protos.append(sig + ';')
         reps = self._decide((t.full_name, pname)) if kind == 'v' else {}
-        e = Emitter(self, kind, reps)
+        init_avail = max(avail, (8 - a) % 8) if (kind != 'e' and a is not None) else avail
+        e = Emitter(self, kind, reps, avail=init_avail)
         e.line('(void)b;')
         if kind != 'e':
             e.line('(void)nbits;')
@@ -378,11 +471,12 @@ class FastPath:
         wrapper itself costs nothing.  Views always use generated code."""
         decl, defs = [], []
         tao = self.top_tao()
-        tbit = '(tao ? 1U : 0U)' if tao is None else ('1U' if tao else '0U')
         helpers = set()
         for mode, t, pname, p, mtype in self.functions():
             interp = self.cfg.codec(t.full_name) == 'interpreter' and mode != 'view'
-            targ = ', tao' if self.eff_tao(t, pname, tao) is None else ''
+            et = self.eff_tao(t, pname, tao)
+            tbit = '(tao ? 1U : 0U)' if et is None else ('1U' if et else '0U')
+            targ = ', tao' if et is None else ''
             idx = 'DC_TYPE_' + t.full_name.replace('.', '_').upper()
             packed = '(uint16_t)((%s << 2) | %s | %s)' % (idx, '2U' if pname == 'response' else '0U', tbit)
             if mode == 'encode':
@@ -392,8 +486,14 @@ class FastPath:
                     decl.append('static inline %s {\n    (void)tao;\n    return dc_interp_encode(%s, msg, buffer);\n}'
                                 % (s, packed))
                     continue
-                w = self.worker('e', t, pname, 0, tao)
-                body = '    (void)tao;\n    const int32_t r = %s(msg, buffer, 0%s);\n    return r < 0 ? r : (r + 7) / 8;\n' % (w, targ)
+                if not part_of(t, pname).fields:
+                    body = '    (void)msg;\n    (void)buffer;\n    (void)tao;\n    return 0;\n'
+                else:
+                    w = self.worker('e', t, pname, 0, tao)
+                    if self.can_fail_encode(t, pname):
+                        body = '    (void)tao;\n    const int32_t r = %s(msg, buffer, 0%s);\n    return r < 0 ? r : (r + 7) / 8;\n' % (w, targ)
+                    else:
+                        body = '    (void)tao;\n    return (%s(msg, buffer, 0%s) + 7) / 8;\n' % (w, targ)
             else:
                 s = 'int32_t dc_%s_%s(const uint8_t* payload, size_t length, %s* msg, bool tao)' % (mode, p, mtype)
                 if interp:
@@ -401,9 +501,12 @@ class FastPath:
                     decl.append('static inline %s {\n    (void)tao;\n    return dc_interp_decode(%s, payload, length, msg);\n}'
                                 % (s, packed))
                     continue
-                w = self.worker('d' if mode == 'decode' else 'v', t, pname, 0, tao)
-                body = ('    (void)tao;\n    const int32_t nbits = length > 0x0FFFFFFFU ? 0x7FFFFFF8 : (int32_t)(length * 8U);\n'
-                        '    const int32_t r = %s(payload, nbits, 0, msg%s);\n    return r < 0 ? r : (r + 7) / 8;\n' % (w, targ))
+                if not self.can_fail_decode(t, pname):
+                    body = '    (void)payload;\n    (void)length;\n    (void)msg;\n    (void)tao;\n    return 0;\n'
+                else:
+                    w = self.worker('d' if mode == 'decode' else 'v', t, pname, 0, tao)
+                    body = ('    (void)tao;\n    const int32_t nbits = length > 0x0FFFFFFFU ? 0x7FFFFFF8 : (int32_t)(length * 8U);\n'
+                            '    const int32_t r = %s(payload, nbits, 0, msg%s);\n    return r < 0 ? r : (r + 7) / 8;\n' % (w, targ))
             decl.append(s + ';')
             defs.append('%s {\n%s}\n' % (s, body))
         head, hdefs = [], []
@@ -440,8 +543,9 @@ class FastPath:
 class Emitter:
     """Builds one worker body."""
 
-    def __init__(self, fp, kind, reps):
+    def __init__(self, fp, kind, reps, avail=0):
         self.fp, self.kind, self.reps = fp, kind, reps
+        self.avail = avail
         self.lines = []
         self.depth = 1
         self.tmp = 0
@@ -460,6 +564,15 @@ class Emitter:
     def var(self, base):
         self.tmp += 1
         return '%s%d_' % (base, self.tmp)
+
+    def need(self, k, a):
+        """Ensure k bits remain on decode; because nbits is a multiple of 8, passing a check
+        at known alignment a guarantees (8 - (a + k) % 8) % 8 remaining bits in the byte."""
+        if k > self.avail:
+            self.line('if (nbits - bit < %d) return DC_ERR_SHORT;' % k)
+            self.avail = (8 - ((a + k) % 8)) % 8 if a is not None else 0
+        else:
+            self.avail -= k
 
     @property
     def enc(self):
@@ -519,7 +632,7 @@ class Emitter:
             self.line('bit += %d;' % total)
             self.close()
             return a
-        self.line('if (nbits - bit < %d) return DC_ERR_SHORT;' % total)
+        self.need(total, a)
         self.open('{')
         parts = ['((uint32_t)b[(bit >> 3) + %d] << %d)' % (k, total - 8 * (k + 1)) for k in range(nbytes)]
         self.line('const uint32_t %s = %s;' % (g, ' | '.join(parts)))
@@ -543,23 +656,28 @@ class Emitter:
             self.line('if (%s >= %dU) return DC_ERR_UNION_TAG;' % (tg, n))
             self.write_raw(tg, tb, a)
         else:
-            self.line('if (nbits - bit < %d) return DC_ERR_SHORT;' % tb)
+            self.need(tb, a)
+            arm_avail = self.avail
             self.line('const uint32_t %s = dc_rd_u32(b, bit, %d);' % (tg, tb))
-            self.line('if (%s >= %dU) return DC_ERR_UNION_TAG;' % (tg, n))
+            if n < (1 << tb):
+                self.line('if (%s >= %dU) return DC_ERR_UNION_TAG;' % (tg, n))
             self.line('%sunion_tag = (enum %s_type_t)%s;' % (acc, prefix(t, pname), tg))
             self.line('bit += %d;' % tb)
         a = add(a, tb)
         ends = set()
         self.open('switch (%s) {' % tg)
         for i, f in enumerate(part.fields):
-            self.open('case %d: {' % i)
+            if not self.enc:
+                self.avail = arm_avail
+            self.open('default: {' if i == n - 1 else 'case %d: {' % i)
             ends.add(self.field(f, i, a, tao, acc))
             self.line('break;')
             self.close()
-        self.line('default: break;')
         self.close()
         self.close()
-        return ends.pop() if len(ends) == 1 else None
+        a_out = ends.pop() if len(ends) == 1 else None
+        self.avail = (8 - a_out) % 8 if (not self.enc and a_out is not None) else 0
+        return a_out
 
     # ---- fields --------------------------------------------------------------------------
 
@@ -569,7 +687,7 @@ class Emitter:
             if self.enc:
                 self.write_raw('0U', ft.bitlen, a)
             else:
-                self.line('if (nbits - bit < %d) return DC_ERR_SHORT;' % ft.bitlen)
+                self.need(ft.bitlen, a)
                 self.line('bit += %d;' % ft.bitlen)
             return add(a, ft.bitlen)
         lv = acc + cname(f.name)
@@ -586,32 +704,46 @@ class Emitter:
         targ = ', tao' if self.fp.eff_tao(ft, 'message', tao) is None else ''
         if self.enc:
             self.line('bit = %s(%s, b, bit%s);' % (w, ptr, targ))
+            if self.fp.can_fail_encode(ft, 'message'):
+                self.line('if (bit < 0) return bit;')
         else:
             self.line('bit = %s(b, nbits, bit, %s%s);' % (w, ptr, targ))
-        self.line('if (bit < 0) return bit;')
-        return add(a, both(lambda x: residue(ft, x), tao))
+            if self.fp.can_fail_decode(ft, 'message'):
+                self.line('if (bit < 0) return bit;')
+        a_out = add(a, both(lambda x: residue(ft, x), tao))
+        self.avail = (8 - a_out) % 8 if (not self.enc and a_out is not None) else 0
+        return a_out
 
     def array(self, ft, lv, a, tao, rep):
         if ft.mode == 'static':
+            self.avail = 0
             self.elements(ft, lv, a, tao, rep, str(ft.max_size), elided=False)
-            return add(a, both(lambda x: residue(ft, x), tao))
+            a_out = add(a, both(lambda x: residue(ft, x), tao))
+            self.avail = (8 - a_out) % 8 if (not self.enc and a_out is not None) else 0
+            return a_out
         n = self.var('n')
         self.open('{')
         eligible = ft.tao_eligible()
         if self.enc:
             self.line('const uint32_t %s = (uint32_t)%s.len;' % (n, lv))
-            self.line('if (%s > %dU) return DC_ERR_ARRAY_LENGTH;' % (n, ft.max_size))
+            if ft.max_size < (1 << storage_bits(ft.length_bits())) - 1:
+                self.line('if (%s > %dU) return DC_ERR_ARRAY_LENGTH;' % (n, ft.max_size))
+        saved_avail = self.avail
         if eligible and tao is None:
             self.open('if (tao) {')
+            self.avail = saved_avail
             self.dynamic_body(ft, lv, a, True, rep, n, True)
             self.close('} else {')
             self.depth += 1
+            self.avail = saved_avail
             self.dynamic_body(ft, lv, a, False, rep, n, False)
             self.close()
         else:
             self.dynamic_body(ft, lv, a, bool(tao) and eligible, rep, n, tao)
         self.close()
-        return add(a, both(lambda x: residue(ft, x), tao))
+        a_out = add(a, both(lambda x: residue(ft, x), tao))
+        self.avail = (8 - a_out) % 8 if (not self.enc and a_out is not None) else 0
+        return a_out
 
     def dynamic_body(self, ft, lv, a, elided, rep, n, tao):
         """One branch of a dynamic array: length field unless elided, then the items."""
@@ -622,14 +754,16 @@ class Emitter:
             if self.enc:
                 self.write_raw(n, lb, a)
             else:
-                self.line('if (nbits - bit < %d) return DC_ERR_SHORT;' % lb)
+                self.need(lb, a)
                 self.line('const uint32_t %s = dc_rd_u32(b, bit, %d);' % (n, lb))
                 self.line('bit += %d;' % lb)
-                self.line('if (%s > %dU) return DC_ERR_ARRAY_LENGTH;' % (n, ft.max_size))
+                if ft.max_size < (1 << lb) - 1:
+                    self.line('if (%s > %dU) return DC_ERR_ARRAY_LENGTH;' % (n, ft.max_size))
             a = add(a, lb)
         elif not self.enc and el.category != 'compound':
             self.line('const uint32_t %s = (uint32_t)(nbits - bit) / %dU;' % (n, el.bitlen))
             self.line('if (%s > %dU) return DC_ERR_ARRAY_LENGTH;' % (n, ft.max_size))
+        self.avail = 0
         if not self.enc and not (elided and el.category == 'compound'):
             self.line('%s.len = (%s)%s;' % (lv, 'uint16_t' if rep == 'ptr' else lt, n))
         if elided and not self.enc and el.category == 'compound':
@@ -642,19 +776,29 @@ class Emitter:
     def skip_part(self, part):
         if part.union:
             tg = self.var('t')
+            tb = part.tag_bits()
+            full_tags = len(part.fields) == (1 << tb)
             self.open('{')
-            self.line('if (nbits - bit < %d) return DC_ERR_SHORT;' % part.tag_bits())
-            self.line('const uint32_t %s = dc_rd_u32(b, bit, %d);' % (tg, part.tag_bits()))
-            self.line('bit += %d;' % part.tag_bits())
+            if tb > self.avail:
+                self.line('if (nbits - bit < %d) return DC_ERR_SHORT;' % tb)
+                self.avail = 0
+            else:
+                self.avail -= tb
+            arm_avail = self.avail
+            self.line('const uint32_t %s = dc_rd_u32(b, bit, %d);' % (tg, tb))
+            self.line('bit += %d;' % tb)
             self.open('switch (%s) {' % tg)
             for i, f in enumerate(part.fields):
-                self.open('case %d:' % i)
+                self.avail = arm_avail
+                self.open('default:' if (full_tags and i == len(part.fields) - 1) else 'case %d:' % i)
                 self.skip_fields([f])
                 self.line('break;')
                 self.depth -= 1
-            self.line('default: return DC_ERR_UNION_TAG;')
+            if not full_tags:
+                self.line('default: return DC_ERR_UNION_TAG;')
             self.close()
             self.close()
+            self.avail = 0
             return
         self.skip_fields(part.fields)
 
@@ -673,26 +817,38 @@ class Emitter:
 
     def skip_run(self, n):
         if n:
-            self.line('if (nbits - bit < %d) return DC_ERR_SHORT;' % n)
+            if n > self.avail:
+                self.line('if (nbits - bit < %d) return DC_ERR_SHORT;' % n)
+                self.avail = 0
+            else:
+                self.avail -= n
             self.line('bit += %d;' % n)
 
     def skip_variable(self, ft):
         if ft.category == 'compound':
-            self.line('bit = %s(b, nbits, bit);' % self.fp.skip_worker(ft))
-            self.line('if (bit < 0) return bit;')
+            self.line('bit = %s(b, nbits, bit);' % self.fp.skip_worker(ft, top=False))
+            if self.fp.can_fail_decode(ft, 'message'):
+                self.line('if (bit < 0) return bit;')
+            self.avail = 0
             return
         el = ft.element
         n = self.var('n')
         self.open('{')
         if ft.mode == 'dynamic':
             lb = ft.length_bits()
-            self.line('if (nbits - bit < %d) return DC_ERR_SHORT;' % lb)
+            if lb > self.avail:
+                self.line('if (nbits - bit < %d) return DC_ERR_SHORT;' % lb)
+                self.avail = 0
+            else:
+                self.avail -= lb
             self.line('const uint32_t %s = dc_rd_u32(b, bit, %d);' % (n, lb))
             self.line('bit += %d;' % lb)
-            self.line('if (%s > %dU) return DC_ERR_ARRAY_LENGTH;' % (n, ft.max_size))
+            if ft.max_size < (1 << lb) - 1:
+                self.line('if (%s > %dU) return DC_ERR_ARRAY_LENGTH;' % (n, ft.max_size))
         else:
             self.line('const uint32_t %s = %dU;' % (n, ft.max_size))
         eb = fixed_bits(el)
+        self.avail = 0
         if eb is not None and ft.max_size * eb < (1 << 31):
             self.line('if ((uint32_t)(nbits - bit) < %s * %dU) return DC_ERR_SHORT;' % (n, eb))
             self.line('bit += (int32_t)(%s * %dU);' % (n, eb))
@@ -711,20 +867,31 @@ class Emitter:
         el = ft.element
         kind = 'v' if (self.kind == 'v' and rep == 'view') else 'd'
         ea = a if residue(el, False) == 0 else None
-        w = self.fp.worker(kind, el, 'message', ea, False)
+        can_short = el.max_bitlen(False) > 8
+        can_non_short = self.fp.can_fail_decode_non_short(el, 'message', False)
+        w = self.fp.worker(kind, el, 'message', ea, False, avail=0 if can_short else 8)
         r = self.var('r')
         self.line('uint32_t %s = 0U;' % n)
         self.open('while (nbits - bit >= 8) {')
         # Full: check one more item without storing it.  If it is complete there are too many
         # items; if the payload ends inside it, it is a partial item to drop (receive policy).
         self.open('if (%s == %dU) {' % (n, ft.max_size))
-        self.line('const int32_t rp = %s(b, nbits, bit);' % self.fp.skip_worker(el))
-        self.line('if (rp == DC_ERR_SHORT) break;')
-        self.line('return rp < 0 ? rp : DC_ERR_ARRAY_LENGTH;')
+        if not can_short and not can_non_short:
+            self.line('return DC_ERR_ARRAY_LENGTH;')
+        else:
+            self.line('const int32_t rp = %s(b, nbits, bit);' % self.fp.skip_worker(el, top=True))
+            if can_short:
+                self.line('if (rp == DC_ERR_SHORT) break;')
+            if can_non_short:
+                self.line('return rp < 0 ? rp : DC_ERR_ARRAY_LENGTH;')
+            else:
+                self.line('return DC_ERR_ARRAY_LENGTH;')
         self.close()
         self.line('const int32_t %s = %s(b, nbits, bit, &%s.data[%s]);' % (r, w, lv, n))
-        self.line('if (%s == DC_ERR_SHORT) break;' % r)
-        self.line('if (%s < 0) return %s;' % (r, r))
+        if can_short:
+            self.line('if (%s == DC_ERR_SHORT) break;' % r)
+        if can_non_short:
+            self.line('if (%s < 0) return %s;' % (r, r))
         self.line('bit = %s;' % r)
         self.line('%s++;' % n)
         self.close()
@@ -739,7 +906,8 @@ class Emitter:
                 if self.enc:
                     self.line('dc_copy(&b[bit >> 3], %s, (size_t)%s);' % (data, n))
                 else:
-                    self.line('if ((uint32_t)(nbits - bit) < (uint32_t)%s * 8U) return DC_ERR_SHORT;' % n)
+                    if not elided:
+                        self.line('if ((uint32_t)(nbits - bit) < (uint32_t)%s * 8U) return DC_ERR_SHORT;' % n)
                     if rep == 'ptr':
                         cast = '(const int8_t*)' if el.kind == 'int' else ''
                         self.line('%s = %s&b[bit >> 3];' % (data, cast))
@@ -749,34 +917,44 @@ class Emitter:
                 return
             i = self.var('i')
             self.open('for (uint32_t %s = 0U; %s < (uint32_t)%s; %s++) {' % (i, i, n, i))
-            self.scalar(el, '%s[%s]' % (data, i), a if el.bitlen % 8 == 0 else None)
+            self.scalar(el, '%s[%s]' % (data, i), a if el.bitlen % 8 == 0 else None, checked=elided)
             self.close()
             return
         # Structures: every item but the last has TAO off; the last gets last_tao.
         kind = 'v' if (self.kind == 'v' and rep == 'view') else ('e' if self.enc else 'd')
         ea = a if residue(el, False) == 0 else None
+        can_fail = self.fp.can_fail_encode(el, 'message') if self.enc else self.fp.can_fail_decode(el, 'message')
         i = self.var('i')
         wf = self.fp.worker(kind, el, 'message', ea, False)
         if not self.fp.tao_dependent(el, 'message'):      # one worker serves every item
             self.open('for (uint32_t %s = 0U; %s < (uint32_t)%s; %s++) {' % (i, i, n, i))
-            self.call(wf, '&%s[%s]' % (data, i), None)
+            self.call(wf, '&%s[%s]' % (data, i), None, can_fail)
             self.close()
             return
-        self.open('for (uint32_t %s = 0U; %s + 1U < (uint32_t)%s; %s++) {' % (i, i, n, i))
-        self.call(wf, '&%s[%s]' % (data, i), None)
-        self.close()
         wl = self.fp.worker(kind, el, 'message', ea, last_tao)
+        if ft.mode == 'static':
+            if ft.max_size > 1:
+                self.open('for (uint32_t %s = 0U; %s < %dU; %s++) {' % (i, i, ft.max_size - 1, i))
+                self.call(wf, '&%s[%s]' % (data, i), None, can_fail)
+                self.close()
+            if ft.max_size > 0:
+                self.call(wl, '&%s[%d]' % (data, ft.max_size - 1), 'tao' if last_tao is None else None, can_fail)
+            return
+        self.open('for (uint32_t %s = 0U; %s + 1U < (uint32_t)%s; %s++) {' % (i, i, n, i))
+        self.call(wf, '&%s[%s]' % (data, i), None, can_fail)
+        self.close()
         self.open('if ((uint32_t)%s > 0U) {' % n)
-        self.call(wl, '&%s[(uint32_t)%s - 1U]' % (data, n), 'tao' if last_tao is None else None)
+        self.call(wl, '&%s[(uint32_t)%s - 1U]' % (data, n), 'tao' if last_tao is None else None, can_fail)
         self.close()
 
-    def call(self, w, ptr, targ):
+    def call(self, w, ptr, targ, can_fail=True):
         extra = ', %s' % targ if targ else ''
         if self.enc:
             self.line('bit = %s(%s, b, bit%s);' % (w, ptr, extra))
         else:
             self.line('bit = %s(b, nbits, bit, %s%s);' % (w, ptr, extra))
-        self.line('if (bit < 0) return bit;')
+        if can_fail:
+            self.line('if (bit < 0) return bit;')
 
     # ---- scalars -------------------------------------------------------------------------
 
@@ -810,12 +988,13 @@ class Emitter:
         return '((%s)(%s < (%s)(%d%s) ? (%s)(%d%s) : %s > (%s)%d%s ? (%s)%d%s : (%s)%s) & %s)' % (
             ut, lv, st, lo, suf, st, lo, suf, lv, st, hi, suf, st, hi, suf, st, lv, mask)
 
-    def scalar(self, ft, lv, a):
+    def scalar(self, ft, lv, a, checked=False):
         n = ft.bitlen
         if self.enc:
             self.write_raw(self.enc_value(ft, lv), n, a)
             return
-        self.line('if (nbits - bit < %d) return DC_ERR_SHORT;' % n)
+        if not checked:
+            self.need(n, a)
         if a == 0 and n % 8 == 0:
             ut = 'uint64_t' if n > 32 else 'uint32_t'
             parts = ['((%s)b[(bit >> 3) + %d] << %d)' % (ut, k, 8 * k) for k in range(n // 8)]

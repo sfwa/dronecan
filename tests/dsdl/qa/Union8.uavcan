@@ -1,0 +1,5 @@
+# Exact 8-bit non-power-of-2 union (2-bit tag + 6-bit arms: max_bitlen == 8, can fail DC_ERR_UNION_TAG, never DC_ERR_SHORT in open TAO).
+@union
+uint6 a
+uint6 b
+uint6 c

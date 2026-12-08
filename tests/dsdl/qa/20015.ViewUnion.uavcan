@@ -1,0 +1,4 @@
+# Union view message (top-level view struct with union layout).
+@union
+uint8[3] a
+uint16 b

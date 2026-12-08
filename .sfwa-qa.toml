@@ -1,0 +1,213 @@
+schema_version = 1
+
+[project]
+name = "sfwa/dronecan"
+languages = ["c11"]
+sources = [
+  "c/core/*.h",
+  "c/core/*.c",
+]
+exclude = []
+
+[build]
+cmake_args = []
+
+[coverage]
+enabled = true
+mode = "strict"
+toolchain = "clang"
+runner = "ctest"
+mcdc = true
+min_region = 100.0
+min_line = 100.0
+min_branch = 100.0
+min_mcdc = 100.0
+baseline = "docs/coverage_baseline.json"
+baseline_md = "docs/coverage_baseline.md"
+cmake_args = ["-DDRONECAN_ENABLE_TEST_HOOKS=ON"]
+require_all_sources_mapped = true
+check_uninstantiated_templates = false
+
+[[coverage.configs]]
+name = "default"
+description = "Full on-device feature set (CAN 2.0B + CAN FD, value-list tier, 1-byte schema indices, full libcanard shim, plus bootloader profile)"
+cmake_args = [
+  "-DDRONECAN_FRAME_CLASSIC=ON",
+  "-DDRONECAN_FRAME_FD=ON",
+  "-DDRONECAN_FEATURE_VALUES=ON",
+  "-DDRONECAN_SCHEMA_INDEX_BYTES=1",
+  "-DDRONECAN_CANARD_MULTI_IFACE=ON",
+  "-DDRONECAN_CANARD_DEADLINE=ON",
+  "-DDRONECAN_CANARD_TAO_OPTION=ON",
+]
+
+[[coverage.configs]]
+name = "classic-wide"
+description = "Classic CAN only, 2-byte schema indices, minimal libcanard shim, plus bootloader profile"
+cmake_args = [
+  "-DDRONECAN_FRAME_CLASSIC=ON",
+  "-DDRONECAN_FRAME_FD=OFF",
+  "-DDRONECAN_FEATURE_VALUES=ON",
+  "-DDRONECAN_SCHEMA_INDEX_BYTES=2",
+  "-DDRONECAN_CANARD_MULTI_IFACE=OFF",
+  "-DDRONECAN_CANARD_DEADLINE=OFF",
+  "-DDRONECAN_CANARD_TAO_OPTION=OFF",
+]
+
+[misra]
+enabled = true
+mode = "ratchet"
+c_standard = "c2012"
+cpp_standard = "none"
+deviations = "docs/misra_deviations.toml"
+baseline = "docs/misra_baseline.json"
+sync_clang_tidy = ".clang-tidy"
+fail_on_stale_deviations = true
+require_all_sources_analyzed = true
+cppcheck_platform = "arm32-wchar_t4"
+
+[host_tests]
+[[host_tests.matrix]]
+name = "gcc-debug-default"
+compiler = "gcc"
+build_type = "Debug"
+cmake_args = ["-DDRONECAN_ENABLE_TEST_HOOKS=ON"]
+
+[[host_tests.matrix]]
+name = "clang-release-default"
+compiler = "clang"
+build_type = "Release"
+cmake_args = ["-DDRONECAN_ENABLE_TEST_HOOKS=ON"]
+
+[[host_tests.matrix]]
+name = "clang-debug-classic-wide"
+compiler = "clang"
+build_type = "Debug"
+cmake_args = [
+  "-DDRONECAN_ENABLE_TEST_HOOKS=ON",
+  "-DDRONECAN_FRAME_FD=OFF",
+  "-DDRONECAN_FEATURE_VALUES=OFF",
+  "-DDRONECAN_SCHEMA_INDEX_BYTES=2",
+  "-DDRONECAN_CANARD_MULTI_IFACE=OFF",
+  "-DDRONECAN_CANARD_DEADLINE=OFF",
+  "-DDRONECAN_CANARD_TAO_OPTION=OFF",
+]
+
+[embedded]
+enabled = true
+name = "cortex-m7"
+c_compiler = "arm-none-eabi-gcc"
+cxx_compiler = "arm-none-eabi-g++"
+nm_tool = "arm-none-eabi-nm"
+c_flags = "-mcpu=cortex-m7 -mthumb -mfpu=fpv5-sp-d16 -mfloat-abi=hard -ffreestanding -O2"
+cmake_args = ["-DDRONECAN_BUILD_TESTS=OFF", "-DDRONECAN_FEATURE_VALUES=OFF"]
+build_targets = ["dronecan_core", "dronecan_bootloader"]
+artifacts = ["libdronecan_core.a", "libdronecan_bootloader.a"]
+forbidden_profiles = ["zero-heap", "no-double-softfloat", "no-libm"]
+
+[resources]
+enabled = true
+size_tool = "arm-none-eabi-size"
+readelf_tool = "arm-none-eabi-readelf"
+forbid_dynamic_stack = true
+forbid_recursion = true
+forbid_unbounded_calls = true
+max_function_stack_bytes = 2048
+max_call_path_stack_bytes = 4096
+max_data_bytes = 0
+max_bss_bytes = 0
+max_flash_bytes = 65536
+max_ram_bytes = 0
+
+[resources.external_stack_bounds]
+memcpy = 64
+memset = 64
+memcmp = 64
+__aeabi_uldivmod = 64
+dc_frame_send = 128
+dc_handler_fn = 512
+dc_accept_fn = 128
+dc_random_fn = 128
+dc_allocator_change_cb = 128
+dc_node_status_cb = 128
+canard_should_accept_cb = 256
+canard_on_reception_cb = 512
+dc_encode_uavcan_protocol_NodeStatus = 128
+dc_decode_uavcan_protocol_NodeStatus = 128
+dc_encode_uavcan_protocol_GetNodeInfoResponse = 128
+dc_decode_uavcan_protocol_GetNodeInfoResponse = 128
+dc_encode_uavcan_protocol_dynamic_node_id_Allocation = 128
+dc_decode_uavcan_protocol_dynamic_node_id_Allocation = 128
+
+[resources.indirect_call_targets]
+shim_accept = ["canard_should_accept_cb"]
+shim_deliver = ["canard_on_reception_cb"]
+deliver = ["dc_handler_fn"]
+"deliver.isra" = ["dc_handler_fn"]
+dc_rx_frame = ["dc_accept_fn", "dc_handler_fn"]
+dc_node_tick = ["dc_handler_fn"]
+alloc_store_entry = ["dc_allocator_change_cb"]
+alloc_notify = ["dc_allocator_change_cb"]
+dc_services_init = ["dc_random_fn"]
+dc_services_on_allocation = ["dc_random_fn"]
+dc_services_on_node_status = ["dc_node_status_cb"]
+dc_services_tick = ["dc_random_fn"]
+rand_range = ["dc_random_fn"]
+
+[prequal]
+spdx_license = "MIT"
+safety_manual = "docs/safety_manual.md"
+spec_files = ["spec/**", "conformance/SPECIFICATION.md"]
+test_files = ["tests/c/**", "tests/support/**"]
+opr_safety_labels = ["safety-impact", "bug", "defect", "critical"]
+
+[trace]
+enabled = true
+specs = ["spec/reqs/*.toml"]
+test_files = ["tests/c/*.c"]
+require_robustness_tests = true
+require_all_sources_traced = true
+require_all_tests_traced = true
+
+[target_test]
+enabled = true
+mode = "qemu_cortex_m"
+machine = "mps2-an500"
+cpu = "cortex-m7"
+c_flags = "-mcpu=cortex-m7 -mthumb -mfpu=fpv5-sp-d16 -mfloat-abi=hard -O2 -DSFWA_QA_TARGET_TEST=1 -DDC_PROFILE_BOOTLOADER=0 -DDC_FRAME_CLASSIC=1 -DDC_FRAME_FD=1 -DDC_FEATURE_WIDE=1 -DDC_FEATURE_FLOAT16=1 -DDC_FEATURE_UNION=1 -DDC_FEATURE_STRUCT_ARRAYS=1 -DDC_FEATURE_TAO_OPEN=1 -DDC_FEATURE_INTERPRETER=1 -DDC_FEATURE_ENCODE=1 -DDC_FEATURE_DECODE=1 -DDC_FEATURE_VALUES=0 -DDC_FEATURE_DYNAMIC=1 -DDC_FEATURE_SERVICES=1 -DDC_FEATURE_ALLOCATION=1 -DDC_FEATURE_ALLOCATOR=1 -DDC_FEATURE_CANARD_SHIM=1 -DDC_SCHEMA_INDEX_BYTES=1 -DCANARD_ENABLE_CANFD=1 -DCANARD_MULTI_IFACE=1 -DCANARD_ENABLE_DEADLINE=1 -DCANARD_ENABLE_TAO_OPTION=1 -DDC_ENABLE_TEST_HOOKS=0"
+cmake_args = ["-DDRONECAN_BUILD_TESTS=OFF", "-DDRONECAN_FEATURE_VALUES=OFF"]
+library_targets = ["dronecan_core"]
+include_dirs = ["c/core", "tests/support"]
+test_sources = [
+  "tests/c/test_bits_float16.c",
+  "tests/c/test_schema_interp.c",
+  "tests/c/test_node.c",
+  "tests/c/test_services.c",
+  "tests/c/test_canard.c",
+]
+trap_div_zero = true
+trap_unaligned = true
+use_rdimon = true
+max_stack_hwm_bytes = 8192
+timeout_seconds = 60
+
+[coupling]
+enabled = true
+require_all_controls_covered = true
+forbid_mutable_globals = true
+cmake_args = []
+
+[do332]
+enabled = true
+deactivated_code = "docs/deactivated_code.toml"
+forbid_rtti = true
+forbid_exceptions = true
+forbid_dynamic_cast = true
+forbid_multiple_inheritance = true
+forbid_init_array = true
+max_inheritance_depth = 1
+fail_on_undocumented_ifdefs = true
+fail_on_stale_deactivated = true
+
+[scorecard]
+default_dal = "A"

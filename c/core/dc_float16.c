@@ -10,6 +10,7 @@
 
 #if DC_FEATURE_FLOAT16
 
+/* @implements REQ-CORE-HLR-003, REQ-CORE-LLR-006, REQ-CORE-LLR-007, CON-CORE-001 */
 uint16_t dc_float_to_half(float value, bool saturate)
 {
     const uint32_t bits = dc_f32_bits(value);
@@ -52,6 +53,7 @@ uint16_t dc_float_to_half(float value, bool saturate)
     return (uint16_t)(sign | q);
 }
 
+/* @implements REQ-CORE-HLR-003, REQ-CORE-LLR-008 */
 float dc_half_to_float(uint16_t half)
 {
     const uint32_t sign = ((uint32_t)half & 0x8000U) << 16;

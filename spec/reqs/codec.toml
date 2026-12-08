@@ -1,0 +1,178 @@
+# DCSB v4 binary schema validation, metadata accessors, and iterative DSDL interpreter
+# requirements for sfwa/dronecan on-device code (c/core/dc_schema.c, c/core/dc_interp.c,
+# c/core/dc_internal.h).
+schema_version = 1
+
+# ==============================================================================
+# HLR-001: DCSB v4 Binary Schema Validation and Type Metadata Accessors
+# ==============================================================================
+
+[[requirement]]
+id = "REQ-CODEC-HLR-001"
+level = "HLR"
+title = "DCSB v4 binary schema integrity, structural validation, and metadata access"
+text = "The on-device library shall validate DCSB v4 binary schema blobs for header integrity, CRC-64-WE checksum, section bounds, descriptor well-formedness, acyclic nesting bounded by DC_MAX_DEPTH, sorted index consistency, and compile-time feature compatibility prior to execution, and shall provide alignment-safe type and metadata lookup accessors."
+rationale = "Prevents malformed or untrusted schema blobs from causing out-of-bounds reads, stack overflow, or infinite nesting in the iterative interpreter."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_schema.c"
+
+[[requirement]]
+id = "REQ-CODEC-LLR-001"
+level = "LLR"
+parent = "REQ-CODEC-HLR-001"
+title = "Schema header, CRC-64-WE integrity, flags, index width, and DC_MAX_DEPTH validation (dc_schema_check)"
+text = "dc_schema_check(blob, size) shall return DC_ERR_SCHEMA on NULL blob, size < 64, magic != 'DCSB', format version != 4, header total_size != size, unknown flag bits outside (DC_FLAG_METADATA | DC_FLAG_WIDE_INDEX), incompatible field-index width when DC_SCHEMA_INDEX_BYTES is fixed (1 or 2), or CRC-64-WE mismatch over bytes [64, size); and shall return DC_ERR_DEPTH when header max_depth > DC_MAX_DEPTH."
+rationale = "Establishes blob authenticity, ABI format compatibility, and stack-depth safety before inspecting internal tables."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_schema.c"
+
+[[requirement]]
+id = "REQ-CODEC-LLR-002"
+level = "LLR"
+parent = "REQ-CODEC-HLR-001"
+title = "Section offset/length bounds, descriptor capacity, and metadata string-table validation (dc_schema_check)"
+text = "dc_schema_check shall verify via overflow-safe range checks (offset <= size and count <= (size - offset) / elem_size) that the types, index, fields, and descriptors sections all lie within [64, size), that desc_count fits within the configured field-index width (<= 256 for 1-byte indices, <= 65536 for 2-byte indices), and when DC_FLAG_METADATA is set that the type-meta, field-meta, and non-empty strings tables fit within [64, size), the strings section ends with a NUL terminator, and every type/field name offset is either 0xFFFFFFFF (absent) or < strings_size."
+rationale = "Guarantees that every table lookup and C string pointer returned by dc_type_name stays strictly within the validated blob and is NUL-terminated."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_schema.c"
+
+[[requirement]]
+id = "REQ-CODEC-LLR-003"
+level = "LLR"
+parent = "REQ-CODEC-HLR-001"
+title = "Field descriptor primitive, void, array flag, length-bits, and struct target validation (dc_schema_check)"
+text = "dc_schema_check shall validate every descriptor in the descriptor table, rejecting unknown field codes, bool with bits != 1, uint with bits outside 1..64 (or > 32 when !DC_FEATURE_WIDE), int with bits outside 2..64 (or > 32 when !DC_FEATURE_WIDE), float with bits not in {16, 32, 64} (or disabled by DC_FEATURE_FLOAT16/DC_FEATURE_WIDE), void with bits outside 1..64 or any static/dynamic array flag, struct descriptors with target >= type_count, descriptors with both DC_FF_STATIC and DC_FF_DYNAMIC set, static or dynamic arrays with max == 0, and dynamic arrays whose lbits does not equal bits_for(max); and shall reject any field table entry >= desc_count."
+rationale = "Enforces invariants assumed by dc_interp (non-zero array maxima, valid bit widths, valid nested targets) so runtime checks stay minimal and deterministic."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_schema.c"
+
+[[requirement]]
+id = "REQ-CODEC-LLR-004"
+level = "LLR"
+parent = "REQ-CODEC-HLR-001"
+title = "Type table, union tag width, strict depth acyclicity, and sorted index validation (dc_schema_check)"
+text = "dc_schema_check shall validate every type entry, rejecting kind > DC_KIND_SERVICE, unknown type flags, depth == 0 or depth > header.max_depth, message types with non-zero response field count or response union flag, field slices overflowing field_count, union parts with < 2 fields or tag_bits != bits_for(count - 1), non-union parts with non-zero tag_bits, nested fields referencing a service type, and nested struct fields whose child depth + (is_array ? 2 : 1) > parent depth (proving acyclicity and bounding stack frames to header.max_depth). It shall validate every index entry for target < type_count, matching kind, absence of DC_TF_NO_ID, matching data_type_id, and strictly ascending (kind, dtid) sort order."
+rationale = "Guarantees cycle-free termination of the interpreter stack and O(log N) binary search soundness in dc_type_find."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_schema.c"
+
+[[requirement]]
+id = "REQ-CODEC-LLR-005"
+level = "LLR"
+parent = "REQ-CODEC-HLR-001"
+title = "Alignment-safe type lookup and metadata accessors (dc_type_*)"
+text = "dc_type_count, dc_type_find, dc_type_signature, dc_type_crc_seed, dc_type_id, dc_type_kind, dc_type_max_size, and dc_type_name shall read little-endian fields via byte-wise accessors (safe under UNALIGN_TRP=1); dc_type_find shall locate types by (kind, data_type_id) via binary search returning DC_ERR_ARGUMENT when absent; dc_type_id shall return -1 when DC_TF_NO_ID is set; and dc_type_signature / dc_type_name shall return 0 / NULL when optional metadata or an individual name (0xFFFFFFFF) is absent."
+rationale = "Provides alignment-safe runtime type inspection for both stripped firmware blobs and metadata-bearing schemas."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_schema.c"
+
+# ==============================================================================
+# HLR-002: Iterative Bounded-Depth DSDL Struct Codec
+# ==============================================================================
+
+[[requirement]]
+id = "REQ-CODEC-HLR-002"
+level = "HLR"
+title = "Iterative bounded-depth DSDL struct codec"
+text = "The on-device library shall encode and decode arbitrary validated DSDL messages and service request/response parts directly between C structs and DroneCAN wire payloads using an iterative stack bounded by DC_MAX_DEPTH without recursion or double-precision arithmetic."
+rationale = "Delivers compact flash-efficient serialization for large DSDL catalogs while remaining bit-exact with generated fast-path codecs."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#3-data-structure-description-language-dsdl"
+
+[[requirement]]
+id = "REQ-CODEC-LLR-006"
+level = "LLR"
+parent = "REQ-CODEC-HLR-002"
+title = "Struct-tier scalar encoding, decoding, saturation/truncation casts, sign extension, and void fields (enc_scalar, dec_scalar, cast_int, sign_extend)"
+text = "dc_encode and dc_decode shall serialize and deserialize bool, uint1..64, int2..64, float16 (via dc_float_to_half/dc_half_to_float with saturate = !truncated), float32, float64 (direct 64-bit copy without double math), and void1..64 fields in C structs using alignment-safe dc_copy loads/stores sized to 1/2/4/8 bytes; cast_int shall clamp out-of-range integers to [0, 2^N - 1] or [-2^(N-1), 2^(N-1) - 1] in saturated mode and mask low N bits in truncated mode; sign_extend shall extend negative N-bit signed integers on decode; and void fields shall write zero bits on encode and skip bits on decode (returning DC_ERR_SHORT if fewer than bits remain)."
+rationale = "Matches Chapter 3 scalar wire layout and cast-mode semantics while keeping the struct tier free of soft-float double helpers."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#34-cast-modes-and-floating-point-conversion"
+
+[[requirement]]
+id = "REQ-CODEC-LLR-007"
+level = "LLR"
+parent = "REQ-CODEC-HLR-002"
+title = "Static arrays, dynamic arrays, byte-aligned 8-bit fast path, and scalar TAO arrays (do_field)"
+text = "do_field shall encode and decode static arrays (count = max) and dynamic arrays (1-byte length member for lbits <= 8, 2-byte for lbits <= 16), validating count <= max on encode and decode (returning DC_ERR_ARRAY_LENGTH when exceeded), omitting the length prefix when TAO applies (dynamic && DC_FF_TAO_ELIGIBLE && last field of TAO-active parent) and computing scalar TAO decode counts via (in_bits - bit) / bits (dropping any trailing partial element). When encoding or decoding byte-aligned 8-bit integer arrays with unit stride (data != NULL && bits == 8 && stride == 1 && (bit & 7) == 0), do_field shall bulk-copy count bytes directly (skipping the store while probing) and fall back to per-element scalar processing for non-unit strides or unaligned bit offsets."
+rationale = "Implements Chapter 3 array and TAO rules while optimizing strings and byte blobs without skipping bounds checks."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#38-serialization-and-deserialization-semantics"
+
+[[requirement]]
+id = "REQ-CODEC-LLR-008"
+level = "LLR"
+parent = "REQ-CODEC-HLR-002"
+title = "Nested structs, tagged @union dispatch, and compound struct arrays (push_part, step_array)"
+text = "push_part shall push a FRAME_PART frame bounded by DC_MAX_DEPTH, propagate parent TAO to the final field only (and across compound struct arrays to the final element only when the array itself is not TAO-optimized), and for @union parts encode or decode the tag_bits-wide tag validating tag < field_count (returning DC_ERR_UNION_TAG when out of range) and restricting execution to the selected field index. step_array shall iterate fixed and length-prefixed struct arrays by pushing each element's FRAME_PART at base + i * stride."
+rationale = "Implements recursive TAO propagation (including Examples X and Z) and union tag semantics without C call-stack recursion."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#91-summary-of-upstream-specification-omissions--clarifications"
+
+[[requirement]]
+id = "REQ-CODEC-LLR-009"
+level = "LLR"
+parent = "REQ-CODEC-HLR-002"
+title = "Open-TAO compound array decoding, post-maximum probing, and partial-element rollback (step_array, recover_short)"
+text = "When decoding a TAO-eligible dynamic array of compound structs (open == true), step_array shall decode elements while in_bits - bit >= 8, saving restart_bit and restart_value before each element; upon reaching idx == max with >= 8 bits remaining, it shall enter probing mode (c->probing = true) to decode one trial element without modifying output storage, returning DC_ERR_ARRAY_LENGTH if the trial element completes. Whenever DC_ERR_SHORT occurs during decoding, recover_short shall search the active stack top-down for an open FRAME_ARRAY frame (ignoring closed FRAME_ARRAY frames), roll back bit, vpos, probing, and idx to drop the incomplete trailing element, stop the open array, and write the final element count; if no open array exists, recover_short shall return DC_ERR_SHORT."
+rationale = "Satisfies Chapter 3/9 lenient partial-element receive policy for variable-length compound TAO arrays while rejecting over-capacity arrays."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#91-summary-of-upstream-specification-omissions--clarifications"
+
+[[requirement]]
+id = "REQ-CODEC-LLR-010"
+level = "LLR"
+parent = "REQ-CODEC-HLR-002"
+title = "Struct-tier argument/layout validation, bit-count overflow saturation, depth guard, and error reporting (dc_encode, dc_decode, run)"
+text = "dc_encode and dc_decode shall return DC_ERR_ARGUMENT on NULL msg, NULL out/in with non-zero capacity/length, NULL schema/blob, type >= dc_type_count, invalid part, or DC_PART_RESPONSE on a message type; return DC_ERR_NO_LAYOUT when s->fields == NULL; return DC_ERR_DEPTH if either push_part or FRAME_ARRAY push reaches c->sp >= DC_MAX_DEPTH; saturate byte-to-bit conversions via to_bits without size_t overflow; return DC_ERR_BUFFER on output exhaustion and DC_ERR_SHORT on truncated input; and return ceil(bit / 8) on success."
+rationale = "Guarantees deterministic error handling and zero undefined behavior on malformed inputs or unchecked schemas."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_interp.c"
+
+# ==============================================================================
+# HLR-003: Dynamic Value-List DSDL Codec
+# ==============================================================================
+
+[[requirement]]
+id = "REQ-CODEC-HLR-003"
+level = "HLR"
+title = "Dynamic value-list DSDL codec"
+text = "When DC_FEATURE_VALUES is enabled, the on-device library shall encode and decode validated DSDL types to and from flat dc_value_t value arrays without requiring generated C struct layout tables, and shall report exact wire bit lengths and decoded value counts."
+rationale = "Supports generic runtime DSDL inspection, serialization, and protocol bridging using only a validated DCSB v4 schema blob."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_interp.c"
+
+[[requirement]]
+id = "REQ-CODEC-LLR-011"
+level = "LLR"
+parent = "REQ-CODEC-HLR-003"
+title = "Value-list encoding, decoding, and exact bit/count reporting (dc_encode_values*, dc_decode_values*)"
+text = "dc_encode_values_bits, dc_encode_values, dc_decode_values_bits, and dc_decode_values shall serialize and deserialize bool (accepting BOOL, UINT, and signed/non-negative INT on encode), uint1..64, int2..64 (sign-extended to int64_t), float16/32/64 (accepting FLOAT, INT, and UINT on encode), union tags (DC_VALUE_TAG), and dynamic/open-TAO array counts (DC_VALUE_COUNT, back-patching count_slot for open-TAO arrays), writing exact wire bit length to *bits (or 0 on error) when bits != NULL and value count to *out_count (or 0 on error) when out_count != NULL."
+rationale = "Provides complete schema-driven round-trip fidelity for every DSDL construct without compiled C struct bindings."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_interp.c"
+
+[[requirement]]
+id = "REQ-CODEC-LLR-012"
+level = "LLR"
+parent = "REQ-CODEC-HLR-003"
+title = "Value-list double-to-float32 narrowing and stream validation errors (f32_from_double, enc_scalar_value, dc_*_values_bits)"
+text = "f32_from_double(d, truncated) shall preserve NaN as canonical quiet NaN (0x7FC00000), preserve +/-Inf as +/-Inf, and map finite magnitudes at or above the FLT_MAX + 0.5 ulp threshold (0x47EFFFFFF0000000) to +/-Inf when truncated is true or +/-FLT_MAX (0x7F7FFFFF) when truncated is false. Value-list entry points shall reject NULL values with non-zero count/capacity or NULL out/in with non-zero capacity/length with DC_ERR_ARGUMENT, return DC_ERR_VALUE on exhausted input values, wrong value kinds, or trailing unconsumed input values, return DC_ERR_BUFFER when output value capacity or wire capacity is exceeded, and return DC_ERR_UNION_TAG / DC_ERR_ARRAY_LENGTH / DC_ERR_SHORT on invalid tags, lengths, or truncated wire payloads."
+rationale = "Enforces Chapter 3 float32 saturation/truncation semantics and catches every caller/wire mismatch cleanly."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#34-cast-modes-and-floating-point-conversion"

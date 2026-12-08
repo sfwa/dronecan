@@ -1,0 +1,4 @@
+# Power-of-2 union whose first arm is exact 8 bits total (1+7) and second is 17 bits total (1+16).
+@union
+uint7 a
+uint16 b

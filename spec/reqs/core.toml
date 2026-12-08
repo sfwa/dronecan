@@ -1,0 +1,164 @@
+# Core bit I/O, CRC-16, float16, inline helpers, and component constraints for sfwa/dronecan
+# on-device code (c/core/dronecan_core.h, c/core/dc_bits.c, c/core/dc_float16.c).
+schema_version = 1
+
+# ==============================================================================
+# HLR-001: Bit-Level DSDL Wire Serialization and Scalar Bit Helpers
+# ==============================================================================
+
+[[requirement]]
+id = "REQ-CORE-HLR-001"
+level = "HLR"
+title = "Bit-level DSDL wire serialization and scalar bit helpers"
+text = "The on-device library shall serialize and deserialize 1-bit through 64-bit DroneCAN wire fields using little-endian byte order and MSB-first intra-byte bit packing, and shall provide UB-free two's-complement sign extension and IEEE-754 float32/float64 bit-reinterpretation helpers."
+rationale = "Implements Chapter 3 DSDL bit layout across the schema interpreter, generated fast-path codecs, and libcanard compatibility shim without strict-aliasing or signed-shift undefined behavior."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#3-data-structure-description-language-dsdl"
+
+[[requirement]]
+id = "REQ-CORE-LLR-001"
+level = "LLR"
+parent = "REQ-CORE-HLR-001"
+title = "1-to-32-bit wire encoding across byte-aligned and unaligned bit offsets (dc_wr_u32)"
+text = "Under DC_PROFILE_BOOTLOADER=0, dc_wr_u32(buf, bit, value, n) shall serialize 1..32-bit unsigned values into buf using little-endian byte order and MSB-first intra-byte bit packing, dispatching byte-aligned offsets (bit & 7 == 0) through the direct byte-store fast path (left-justifying any final sub-byte remainder into the high bits) and arbitrary unaligned offsets through bit-masked multi-byte writes without corrupting adjacent bits."
+rationale = "Core write primitive for all DSDL scalars up to 32 bits wide, union tags, and dynamic array length prefixes."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#33-serialization-and-bit-level-layout"
+
+[[requirement]]
+id = "REQ-CORE-LLR-002"
+level = "LLR"
+parent = "REQ-CORE-HLR-001"
+title = "1-to-32-bit wire decoding at arbitrary bit offsets (dc_rd_u32)"
+text = "dc_rd_u32(buf, bit, n) shall deserialize 1..32-bit unsigned values from arbitrary bit offsets in buf using DroneCAN little-endian byte order and MSB-first intra-byte extraction, assembling whole 8-bit chunks followed by any trailing sub-byte chunk shifted into the proper byte position."
+rationale = "Core read primitive shared across full-profile and bootloader-profile decoders and the libcanard compatibility shim."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#33-serialization-and-bit-level-layout"
+
+[[requirement]]
+id = "REQ-CORE-LLR-003"
+level = "LLR"
+parent = "REQ-CORE-HLR-001"
+title = "33-to-64-bit wide scalar wire encoding and decoding (dc_wr, dc_rd)"
+text = "When DC_FEATURE_WIDE is enabled, dc_wr(buf, bit, value, n) and dc_rd(buf, bit, n) shall handle widths 1..32 by delegating directly to dc_wr_u32/dc_rd_u32, and handle widths 33..64 by encoding or decoding the low 32 bits at offset bit followed by the upper (n - 32) bits at offset bit + 32."
+rationale = "Supports 33..64-bit integers and IEEE-754 float64 fields without 64-bit variable shifts in hot loops on 32-bit microcontrollers."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#33-serialization-and-bit-level-layout"
+
+[[requirement]]
+id = "REQ-CORE-LLR-004"
+level = "LLR"
+parent = "REQ-CORE-HLR-001"
+title = "UB-free two's-complement sign extension and IEEE-754 bit casts (dc_sext32, dc_sext64, dc_f32_*, dc_f64_*)"
+text = "dc_sext32(v, n) (1 <= n <= 32) and dc_sext64(v, n) (1 <= n <= 64) shall sign-extend n-bit two's-complement bit patterns using unsigned XOR-subtract arithmetic without signed left-shift undefined behavior. dc_f32_bits, dc_f32_from_bits, dc_f64_bits, and dc_f64_from_bits shall reinterpret IEEE-754 binary32 and binary64 values via C11 union type-punning preserving exact bit patterns including signed zero, subnormals, infinities, and NaN payloads."
+rationale = "Ensures portable, strict-aliasing-compliant signed decoding and exact float bit reinterpretation across compilers."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dronecan_core.h"
+
+# ==============================================================================
+# HLR-002: Transfer CRC-16-CCITT-FALSE Checksum Computation
+# ==============================================================================
+
+[[requirement]]
+id = "REQ-CORE-HLR-002"
+level = "HLR"
+title = "Transfer CRC-16-CCITT-FALSE checksum computation"
+text = "The on-device library shall compute incremental CRC-16-CCITT-FALSE (polynomial 0x1021, initial value 0xFFFF, non-reflected, no final XOR) identically across both full and bootloader profiles."
+rationale = "Required for multi-frame transfer integrity checking, anonymous frame discriminators, and 64-bit data type signature CRC seeding."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#415-single-frame-vs-multi-frame-decomposition-and-transfer-crc"
+
+[[requirement]]
+id = "REQ-CORE-LLR-005"
+level = "LLR"
+parent = "REQ-CORE-HLR-002"
+title = "Incremental nibble-table CRC-16-CCITT-FALSE (dc_crc16 full profile)"
+text = "Under DC_PROFILE_BOOTLOADER=0, dc_crc16(crc, data, n) shall return crc unchanged when n == 0, process arbitrary byte sequences incrementally across split chunks identically to a single contiguous call using a 16-entry nibble lookup table, and produce the standard check value 0x29B1 on ASCII '123456789' starting from 0xFFFF."
+rationale = "Provides fast, small-ROM CRC-16 computation for full-profile multi-frame transport and libcanard signature seeding."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_bits.c"
+
+# ==============================================================================
+# HLR-003: Integer-Only IEEE-754 Binary16 Conversion
+# ==============================================================================
+
+[[requirement]]
+id = "REQ-CORE-HLR-003"
+level = "HLR"
+title = "Integer-only IEEE-754 binary16 conversion"
+text = "The on-device library shall convert between IEEE-754 binary32 (float) and binary16 (uint16_t) using integer bit manipulation only, with round-to-nearest ties away from zero, post-rounding overflow detection, and cast-mode-specific saturation vs truncation."
+rationale = "Eliminates hardware half-precision or libm dependencies while matching the consolidated DroneCAN float16 rules."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#34-cast-modes-and-floating-point-conversion"
+
+[[requirement]]
+id = "REQ-CORE-LLR-006"
+level = "LLR"
+parent = "REQ-CORE-HLR-003"
+title = "Float32-to-float16 special values, subnormal rounding, and ties-away-from-zero encoding (dc_float_to_half)"
+text = "dc_float_to_half(value, saturate) shall preserve +/-Inf (0x7C00/0xFC00) and NaN (preserving sign and payload bits while forcing quiet bit 0x0200) regardless of saturate; map +/-0.0f and float32 subnormals to signed binary16 zero; encode binary16 subnormal range (exponent -25..-15) with round-to-nearest ties away from zero (including carry promotion from largest subnormal to smallest normal 0x0400 and flush to signed zero below 2^-25); and round normal binary16 significands to nearest with ties away from zero."
+rationale = "Guarantees deterministic cross-implementation bit patterns across NaN, signed zero, subnormal boundaries, and halfway rounding ties."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#34-cast-modes-and-floating-point-conversion"
+
+[[requirement]]
+id = "REQ-CORE-LLR-007"
+level = "LLR"
+parent = "REQ-CORE-HLR-003"
+title = "Float32-to-float16 post-rounding overflow boundary and saturation vs truncation (dc_float_to_half)"
+text = "dc_float_to_half(value, saturate) shall evaluate finite binary16 overflow after rounding (so values in (65504.0, 65520.0) such as 65519.0 round to 65504.0 = 0x7BFF, while >= 65520.0 overflows), mapping finite overflow to +/-65504 (0x7BFF/0xFBFF) when saturate is true and to +/-Inf (0x7C00/0xFC00) when saturate is false."
+rationale = "Resolves the upstream float16 overflow-order ambiguity per Specification Section 3.4 and Chapter 9 Gap #3."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#34-cast-modes-and-floating-point-conversion"
+
+[[requirement]]
+id = "REQ-CORE-LLR-008"
+level = "LLR"
+parent = "REQ-CORE-HLR-003"
+title = "Lossless float16-to-float32 decoding across all 65536 bit patterns (dc_half_to_float)"
+text = "dc_half_to_float(half) shall decode all 65536 binary16 patterns into exact IEEE-754 binary32 values: preserving sign on +/-0.0f and +/-Inf, re-biasing normal exponents (+112) and shifting the 10-bit significand left by 13 bits, normalizing all 2046 binary16 subnormals via leading-bit shift loop, and preserving sign and non-zero payload bits on NaN."
+rationale = "Provides lossless, integer-only decoding of every possible received DSDL float16 wire pattern."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_float16.c"
+
+# ==============================================================================
+# Component Architectural Constraints (CON)
+# ==============================================================================
+
+[[requirement]]
+id = "CON-CORE-001"
+level = "CON"
+title = "Zero heap, zero mutable global RAM, zero double soft-float in flight builds, and acyclic call graph"
+text = "All on-device library translation units under c/core/ shall contain zero heap allocations, zero mutable global/static RAM (.data == 0, .bss == 0, .noinit == 0), zero dynamic stack allocations, zero recursion, and zero double-precision soft-float calls when built with DC_FEATURE_VALUES=0."
+rationale = "Required for deterministic bare-metal flight software memory budgeting, reentrancy across independent instances, and DO-178C 6.3.4 resource verification."
+verification = ["analysis", "inspection"]
+spec_ref = "docs/safety_manual.md"
+
+[[requirement]]
+id = "CON-CORE-002"
+level = "CON"
+title = "Flight build configuration, target hardware verification, and DO-330 tool qualification"
+text = "The certification applicant shall compile flight builds with DC_ENABLE_TEST_HOOKS=0, execute requirements-based verification on the target flight processor under flight compiler flags, and satisfy DO-330 tool qualification or independent review of structural coverage and static analysis outputs."
+rationale = "Defines the FAA AC 20-148 pre-qualification boundary between upstream artifacts and applicant certification credit."
+verification = ["inspection"]
+spec_ref = "docs/safety_manual.md"
+
+[[requirement]]
+id = "CON-CORE-003"
+level = "CON"
+title = "Integrator callback stack bounds, generated DSDL codecs, and instance concurrency serialization"
+text = "Integrators shall bound caller-supplied callbacks and generated DSDL codecs within the stack limits declared in .sfwa-qa.toml (or re-verify system call-path stack depth), validate untrusted DCSB v4 schema blobs with dc_schema_check prior to use, and serialize concurrent task/ISR access to any shared dc_node_t, dc_services_t, CanardInstance, or dc_tiny_t instance."
+rationale = "Closes indirect-call stack analysis and ensures deterministic memory safety across ISR and task contexts."
+verification = ["inspection"]
+spec_ref = "docs/safety_manual.md"

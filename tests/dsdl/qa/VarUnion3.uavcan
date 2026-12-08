@@ -1,0 +1,5 @@
+# Non-power-of-2 union with a variable arm (min_bitlen = 2 + 6 = 8 -> TAO-eligible in OpenTaoUnion3).
+@union
+uint8 a
+uint16 b
+VarArm c

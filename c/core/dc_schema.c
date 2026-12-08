@@ -78,10 +78,11 @@ static uint64_t crc64we(const uint8_t* data, size_t len)
     return crc ^ 0xFFFFFFFFFFFFFFFFULL;
 }
 
+/* Minimum bit width to represent values 0 .. n-1; all callers pass n <= 65536. */
 static unsigned bits_for(uint32_t n)
 {
     unsigned b = 0;
-    while (b < 32 && ((uint64_t)1 << b) < n) {
+    while (((uint32_t)1U << b) < n) {
         b++;
     }
     return b;
@@ -121,6 +122,7 @@ static bool field_ok(const uint8_t* f, uint16_t type_count)
 
 static bool name_ok(uint32_t name, uint32_t strings_size) { return name == 0xFFFFFFFFU || name < strings_size; }
 
+/* @implements REQ-CODEC-HLR-001, REQ-CODEC-LLR-001, REQ-CODEC-LLR-002, REQ-CODEC-LLR-003, REQ-CODEC-LLR-004, CON-CORE-001 */
 int dc_schema_check(const uint8_t* blob, size_t size)
 {
     if (blob == NULL || size < DC_HDR_SIZE || memcmp(blob, "DCSB", 4) != 0) return DC_ERR_SCHEMA;
@@ -144,7 +146,7 @@ int dc_schema_check(const uint8_t* blob, size_t size)
     if (!range_ok(off_types, (uint64_t)types * DC_TYPE_SIZE, size)) return DC_ERR_SCHEMA;
     if (!range_ok(off_index, (uint64_t)index_count * DC_INDEX_SIZE, size)) return DC_ERR_SCHEMA;
     if (!range_ok(off_fields, (uint64_t)field_count * width, size)) return DC_ERR_SCHEMA;
-    if (desc_count > (width == 1U ? 0x100U : 0x10000U) ||
+    if (desc_count > ((uint32_t)1U << (8U * width)) ||
         !range_ok(off_descs, (uint64_t)desc_count * DC_FIELD_SIZE, size)) {
         return DC_ERR_SCHEMA;
     }
@@ -166,13 +168,13 @@ int dc_schema_check(const uint8_t* blob, size_t size)
     }
     for (uint32_t t = 0; t < types; t++) {
         const uint8_t* e = blob + off_types + t * DC_TYPE_SIZE;
-        const uint8_t kind = e[DC_T_KIND], flags = e[DC_T_UNION], depth = e[DC_T_DEPTH];
-        if (kind > 1 || (flags & ~(3U | DC_TF_NO_ID)) != 0 || depth == 0 || depth > max_depth) return DC_ERR_SCHEMA;
+        const uint8_t kind = e[DC_T_KIND], tflags = e[DC_T_UNION], depth = e[DC_T_DEPTH];
+        if (kind > 1 || (tflags & ~(3U | DC_TF_NO_ID)) != 0 || depth == 0 || depth > max_depth) return DC_ERR_SCHEMA;
         uint32_t first = dc_rd16(e + DC_T_FIRST);
         for (unsigned p = 0; p < 2; p++) {
             const uint8_t count = e[DC_T_COUNT + p];
             const unsigned tag_bits = (e[DC_T_TAGS] >> (4U * p)) & 0xFU;
-            const bool is_union = (flags & (1U << p)) != 0;
+            const bool is_union = (tflags & (1U << p)) != 0;
             if (kind == DC_KIND_MESSAGE && p == 1 && (count != 0 || is_union)) return DC_ERR_SCHEMA;
             if (!range_ok(first, count, field_count)) return DC_ERR_SCHEMA;
             if (is_union && (count < 2 || tag_bits != bits_for(count))) return DC_ERR_SCHEMA;
@@ -210,6 +212,7 @@ int dc_schema_check(const uint8_t* blob, size_t size)
     return DC_OK;
 }
 
+/* @implements REQ-CODEC-HLR-001, REQ-CODEC-LLR-005 */
 uint16_t dc_type_count(const dc_schema_t* s) { return dc_rd16(s->blob + DC_HDR_TYPE_COUNT); }
 
 int32_t dc_type_find(const dc_schema_t* s, dc_kind_t kind, uint16_t data_type_id)

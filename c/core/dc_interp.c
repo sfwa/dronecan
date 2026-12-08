@@ -92,62 +92,59 @@ static int get(ctx_t* c, unsigned n, dc_raw_t* out)
 
 /* ---- Native storage --------------------------------------------------------------------------- */
 
-static unsigned storage_size(uint8_t code, uint8_t bits)
+static unsigned storage_size(uint8_t bits)
 {
-    if (code == DC_CODE_BOOL) {
-        return (unsigned)sizeof(bool);
-    }
-    if (code == DC_CODE_FLOAT) {
-        return bits == 64U ? 8U : 4U;
-    }
     return bits <= 8U ? 1U : bits <= 16U ? 2U : bits <= 32U ? 4U : 8U;
 }
 
 static dc_raw_t load_u(const uint8_t* p, unsigned size)
 {
-    switch (size) {
-    case 1: { uint8_t v; dc_copy(&v, p, 1); return v; }
-    case 2: { uint16_t v; dc_copy(&v, p, 2); return v; }
+    if (size == 1U) { uint8_t v; dc_copy(&v, p, 1); return v; }
+    if (size == 2U) { uint16_t v; dc_copy(&v, p, 2); return v; }
 #if DC_FEATURE_WIDE
-    case 4: { uint32_t v; dc_copy(&v, p, 4); return v; }
-    default: { uint64_t v; dc_copy(&v, p, 8); return v; }
+    if (size == 4U) { uint32_t v; dc_copy(&v, p, 4); return v; }
+    uint64_t v;
+    dc_copy(&v, p, 8);
+    return v;
 #else
-    default: { uint32_t v; dc_copy(&v, p, 4); return v; }
+    uint32_t v;
+    dc_copy(&v, p, 4);
+    return v;
 #endif
-    }
 }
 
 #if DC_FEATURE_ENCODE
 static dc_sraw_t load_i(const uint8_t* p, unsigned size)
 {
-    switch (size) {
-    case 1: { int8_t v; dc_copy(&v, p, 1); return v; }
-    case 2: { int16_t v; dc_copy(&v, p, 2); return v; }
+    if (size == 1U) { int8_t v; dc_copy(&v, p, 1); return v; }
+    if (size == 2U) { int16_t v; dc_copy(&v, p, 2); return v; }
 #if DC_FEATURE_WIDE
-    case 4: { int32_t v; dc_copy(&v, p, 4); return v; }
-    default: { int64_t v; dc_copy(&v, p, 8); return v; }
+    if (size == 4U) { int32_t v; dc_copy(&v, p, 4); return v; }
+    int64_t v;
+    dc_copy(&v, p, 8);
+    return v;
 #else
-    default: { int32_t v; dc_copy(&v, p, 4); return v; }
+    int32_t v;
+    dc_copy(&v, p, 4);
+    return v;
 #endif
-    }
 }
 #endif
 
 static void store_u(uint8_t* p, unsigned size, dc_raw_t x)
 {
-    switch (size) {
-    case 1: { uint8_t v = (uint8_t)x; dc_copy(p, &v, 1); break; }
-    case 2: { uint16_t v = (uint16_t)x; dc_copy(p, &v, 2); break; }
+    if (size == 1U) { uint8_t v = (uint8_t)x; dc_copy(p, &v, 1); return; }
+    if (size == 2U) { uint16_t v = (uint16_t)x; dc_copy(p, &v, 2); return; }
 #if DC_FEATURE_WIDE
-    case 4: { uint32_t v = (uint32_t)x; dc_copy(p, &v, 4); break; }
-    default: dc_copy(p, &x, 8); break;
+    if (size == 4U) { uint32_t v = (uint32_t)x; dc_copy(p, &v, 4); return; }
+    dc_copy(p, &x, 8);
 #else
-    default: { uint32_t v = (uint32_t)x; dc_copy(p, &v, 4); break; }
+    uint32_t v = (uint32_t)x;
+    dc_copy(p, &v, 4);
 #endif
-    }
 }
 
-static unsigned len_size(unsigned length_bits) { return length_bits <= 8U ? 1U : length_bits <= 16U ? 2U : 4U; }
+static unsigned len_size(unsigned length_bits) { return length_bits <= 8U ? 1U : 2U; }
 
 /* ---- Casts ---------------------------------------------------------------------------------- */
 
@@ -156,17 +153,16 @@ static dc_raw_t cast_int(uint8_t code, unsigned bits, bool truncated, bool is_si
 {
     const dc_raw_t mask = bits >= sizeof(dc_raw_t) * 8U ? ~(dc_raw_t)0 : (((dc_raw_t)1 << bits) - 1U);
     if (code == DC_CODE_BOOL) {
-        return (is_signed ? i != 0 : u != 0) ? 1U : 0U;
+        return (is_signed || u != 0) ? 1U : 0U;
     }
     if (truncated) {
         return (is_signed ? (dc_raw_t)i : u) & mask;
     }
     if (code == DC_CODE_UINT) {
-        if (is_signed && i < 0) {
+        if (is_signed) {
             return 0;
         }
-        const dc_raw_t x = is_signed ? (dc_raw_t)i : u;
-        return x > mask ? mask : x;
+        return u > mask ? mask : u;
     }
     const dc_sraw_t max = (dc_sraw_t)(mask >> 1);
     const dc_sraw_t min = -max - 1;
@@ -193,6 +189,7 @@ static dc_raw_t sign_extend(dc_raw_t raw, unsigned bits)
 /* Struct tier scalars: no double arithmetic, so firmware that never uses the value-list tier
  * does not link a soft-float double library. */
 #if DC_FEATURE_ENCODE
+/* @implements REQ-CODEC-HLR-002, REQ-CODEC-LLR-006, CON-CORE-001 */
 static int enc_scalar(ctx_t* c, const uint8_t* f, const uint8_t* p)
 {
 #if DC_FEATURE_VALUES
@@ -223,9 +220,9 @@ static int enc_scalar(ctx_t* c, const uint8_t* f, const uint8_t* p)
         return put(c, b ? 1U : 0U, 1);
     }
     if (code == DC_CODE_UINT) {
-        return put(c, cast_int(code, bits, truncated, false, load_u(p, storage_size(code, bits)), 0), bits);
+        return put(c, cast_int(code, bits, truncated, false, load_u(p, storage_size(bits)), 0), bits);
     }
-    return put(c, cast_int(code, bits, truncated, true, 0, load_i(p, storage_size(code, bits))), bits);
+    return put(c, cast_int(code, bits, truncated, true, 0, load_i(p, storage_size(bits))), bits);
 }
 #endif
 
@@ -239,35 +236,32 @@ static int dec_scalar(ctx_t* c, const uint8_t* f, uint8_t* p)
 #if DC_FEATURE_VALUES
     if (c->values) return c->vdec(c, f, raw);
 #endif
-    switch (code) {
-    case DC_CODE_BOOL: {
+    if (code == DC_CODE_BOOL) {
         const bool b = (raw & 1U) != 0;
         dc_copy(p, &b, sizeof b);
         return DC_OK;
     }
-    case DC_CODE_UINT:
-        store_u(p, storage_size(code, bits), raw);
-        return DC_OK;
-    case DC_CODE_INT:
-        store_u(p, storage_size(code, bits), sign_extend(raw, bits));
-        return DC_OK;
-    default:
-#if DC_FEATURE_WIDE
-        if (bits == 64U) {
-            dc_copy(p, &raw, 8);
-            return DC_OK;
-        }
-#endif
-        {
-#if DC_FEATURE_FLOAT16
-            const float fl = bits == 16U ? dc_half_to_float((uint16_t)raw) : dc_f32_from_bits((uint32_t)raw);
-#else
-            const float fl = dc_f32_from_bits((uint32_t)raw);
-#endif
-            dc_copy(p, &fl, 4);
-        }
+    if (code == DC_CODE_UINT) {
+        store_u(p, storage_size(bits), raw);
         return DC_OK;
     }
+    if (code == DC_CODE_INT) {
+        store_u(p, storage_size(bits), sign_extend(raw, bits));
+        return DC_OK;
+    }
+#if DC_FEATURE_WIDE
+    if (bits == 64U) {
+        dc_copy(p, &raw, 8);
+        return DC_OK;
+    }
+#endif
+#if DC_FEATURE_FLOAT16
+    const float fl = bits == 16U ? dc_half_to_float((uint16_t)raw) : dc_f32_from_bits((uint32_t)raw);
+#else
+    const float fl = dc_f32_from_bits((uint32_t)raw);
+#endif
+    dc_copy(p, &fl, 4);
+    return DC_OK;
 }
 #endif
 
@@ -470,6 +464,7 @@ static int push_part(ctx_t* c, uint16_t type, unsigned part, bool tao, uint8_t* 
 #endif
 }
 
+/* @implements REQ-CODEC-HLR-002, REQ-CODEC-LLR-007, REQ-CODEC-LLR-008, REQ-CODEC-LLR-009 */
 static int do_field(ctx_t* c, frame_t* fr, uint16_t fi)
 {
     const uint8_t* f = dc_field_entry(c->s, fr->first + fi);
@@ -541,10 +536,9 @@ static int do_field(ctx_t* c, frame_t* fr, uint16_t fi)
 
     if (code != DC_CODE_STRUCT) {
         /* Struct tier, 8-bit integers stored a byte each at a byte boundary (strings, byte
-         * blobs): copy the run whole.  8-bit storage holds exactly the field's range, so no
-         * cast applies; the bounds checks are put()'s and get()'s. */
-        if (data != NULL && bits == 8U && stride == 1U && (code == DC_CODE_UINT || code == DC_CODE_INT) &&
-            (c->bit & 7U) == 0U) {
+         * blobs): copy the run whole.  Only UINT/INT have bits == 8 (BOOL is 1, FLOAT is 16/32/64);
+         * 8-bit storage holds the field's range, so no cast applies. */
+        if (data != NULL && bits == 8U && stride == 1U && (c->bit & 7U) == 0U) {
             const size_t n = (size_t)count * 8U;
             if (c->encode) {
                 if (n > c->cap_bits - c->bit) return DC_ERR_BUFFER;
@@ -656,7 +650,7 @@ static int recover_short(ctx_t* c)
 static int32_t run(ctx_t* c, uint16_t type, dc_part_t part, bool tao, uint8_t* base)
 {
     if (c->s == NULL || c->s->blob == NULL || type >= dc_type_count(c->s)) return DC_ERR_ARGUMENT;
-    if (part != DC_PART_REQUEST && !(part == DC_PART_RESPONSE && dc_type_kind(c->s, type) == DC_KIND_SERVICE)) {
+    if (part != DC_PART_REQUEST && (part != DC_PART_RESPONSE || dc_type_kind(c->s, type) != DC_KIND_SERVICE)) {
         return DC_ERR_ARGUMENT;
     }
     if (!c->values && c->s->fields == NULL) return DC_ERR_NO_LAYOUT;
@@ -686,6 +680,7 @@ static int32_t run(ctx_t* c, uint16_t type, dc_part_t part, bool tao, uint8_t* b
 static size_t to_bits(size_t bytes) { return bytes > (SIZE_MAX >> 3) ? (SIZE_MAX & ~(size_t)7) : bytes << 3; }
 
 #if DC_FEATURE_ENCODE
+/* @implements REQ-CODEC-HLR-002, REQ-CODEC-LLR-010 */
 int32_t dc_encode(const dc_schema_t* s, uint16_t type, dc_part_t part, const void* msg,
                   uint8_t* out, size_t capacity, bool tao)
 {
@@ -716,6 +711,7 @@ int32_t dc_decode(const dc_schema_t* s, uint16_t type, dc_part_t part, const uin
 
 #if DC_FEATURE_VALUES
 #if DC_FEATURE_ENCODE
+/* @implements REQ-CODEC-HLR-003, REQ-CODEC-LLR-011, REQ-CODEC-LLR-012 */
 int32_t dc_encode_values_bits(const dc_schema_t* s, uint16_t type, dc_part_t part,
                               const dc_value_t* values, size_t count,
                               uint8_t* out, size_t capacity, bool tao, size_t* bits)

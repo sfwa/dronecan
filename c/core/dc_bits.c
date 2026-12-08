@@ -33,6 +33,7 @@ static uint32_t get8(const uint8_t* b, uint32_t bit, unsigned n)
  * remaining high bits, each byte's bits most significant first.  The 32-bit versions do the
  * work; 64-bit values are two 32-bit halves, since the layout goes a byte at a time from the
  * least significant end.  (On a Cortex-M0 every 64-bit shift is a library call.) */
+/* @implements REQ-CORE-HLR-001, REQ-CORE-LLR-001, REQ-BOOT-HLR-001, REQ-BOOT-LLR-002, CON-CORE-001 */
 void dc_wr_u32(uint8_t* b, int32_t bit, uint32_t v, unsigned n)
 {
     uint32_t pos = (uint32_t)bit;
@@ -59,6 +60,7 @@ void dc_wr_u32(uint8_t* b, int32_t bit, uint32_t v, unsigned n)
     }
 }
 
+/* @implements REQ-CORE-HLR-001, REQ-CORE-LLR-002 */
 uint32_t dc_rd_u32(const uint8_t* b, int32_t bit, unsigned n)
 {
     uint32_t pos = (uint32_t)bit;
@@ -75,6 +77,7 @@ uint32_t dc_rd_u32(const uint8_t* b, int32_t bit, unsigned n)
 }
 
 #if DC_FEATURE_WIDE
+/* @implements REQ-CORE-HLR-001, REQ-CORE-LLR-003 */
 void dc_wr(uint8_t* b, int32_t bit, dc_raw_t v, unsigned n)
 {
     if (n <= 32U) {
@@ -95,6 +98,7 @@ dc_raw_t dc_rd(const uint8_t* b, int32_t bit, unsigned n)
 /* CRC-16-CCITT-FALSE.  The full profile goes four bits at a time from a 32-byte table (a
  * quarter of the bitwise loop's work); the bootloader profile keeps the smaller bitwise loop. */
 #if DC_PROFILE_BOOTLOADER
+/* @implements REQ-CORE-HLR-002, REQ-BOOT-HLR-001, REQ-BOOT-LLR-003 */
 uint16_t dc_crc16(uint16_t crc, const uint8_t* data, size_t n)
 {
     while (n-- > 0U) {
@@ -107,6 +111,7 @@ uint16_t dc_crc16(uint16_t crc, const uint8_t* data, size_t n)
     return crc;
 }
 #else
+/* @implements REQ-CORE-HLR-002, REQ-CORE-LLR-005 */
 uint16_t dc_crc16(uint16_t crc, const uint8_t* data, size_t n)
 {
     static const uint16_t nibble[16] = {0x0000U, 0x1021U, 0x2042U, 0x3063U, 0x4084U, 0x50A5U, 0x60C6U, 0x70E7U,
@@ -129,6 +134,7 @@ uint16_t dc_crc16(uint16_t crc, const uint8_t* data, size_t n)
 #define DC_LOOP_BARRIER() ((void)0)
 #endif
 
+/* @implements REQ-BOOT-HLR-001, REQ-BOOT-LLR-001 */
 void dc_copy(void* dst, const void* src, size_t n)
 {
     uint8_t* d = (uint8_t*)dst;

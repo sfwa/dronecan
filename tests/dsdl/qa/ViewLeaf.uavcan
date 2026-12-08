@@ -1,0 +1,3 @@
+# Leaf struct containing a byte-aligned byte array (generates a view struct).
+uint8 a
+uint8[3] bytes

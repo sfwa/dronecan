@@ -1,0 +1,3 @@
+# Open TAO struct array with power-of-2 union elements (void6 aligns explicit-length tao=false start to byte boundary).
+void6
+VarUnion2[<=2] items

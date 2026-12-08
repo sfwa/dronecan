@@ -1,0 +1,3 @@
+# 8-bit prefix + variable byte array (min_bitlen == 8 -> TAO-eligible in OpenTaoUnion3).
+uint8 p
+uint8[<=3] c

@@ -1,4 +1,6 @@
-/* Internal definitions shared by the core's source files.  MIT licence. */
+/* Internal definitions shared by the core's source files.  MIT licence.
+ * @implements REQ-CODEC-HLR-001, REQ-CODEC-LLR-001, REQ-CODEC-LLR-002, REQ-CODEC-LLR-003, REQ-CODEC-LLR-004, REQ-CODEC-LLR-005, CON-CORE-001
+ */
 #ifndef DC_INTERNAL_H
 #define DC_INTERNAL_H
 

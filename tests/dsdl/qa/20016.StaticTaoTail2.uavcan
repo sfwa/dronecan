@@ -1,0 +1,2 @@
+# Static array (len 2) of TAO-dependent structs in tail position (propagates runtime/constant TAO to last element).
+TaoItem[2] tail

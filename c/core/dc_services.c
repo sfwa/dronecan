@@ -18,6 +18,7 @@
 /* The format dc_publish sends in, so payloads are encoded for the frames that carry them. */
 static bool node_fd(const dc_services_t* s) { return dc_node_sends_fd(s->node); }
 
+/* @implements REQ-SVC-HLR-001, REQ-SVC-LLR-002, CON-CORE-001 */
 static void update_status(dc_services_t* s, uint64_t now)
 {
     /* Whole seconds since init, counted up so no 64-bit division is linked.  A timestamp from
@@ -29,17 +30,17 @@ static void update_status(dc_services_t* s, uint64_t now)
     }
 }
 
+/* @implements REQ-SVC-HLR-001, REQ-SVC-LLR-003 */
 static void publish_status(dc_services_t* s, uint64_t now)
 {
     uint8_t buf[UAVCAN_PROTOCOL_NODESTATUS_MAX_SIZE];
     update_status(s, now);
     const int32_t n = dc_encode_uavcan_protocol_NodeStatus(&s->info.status, buf, !node_fd(s));
-    if (n >= 0) {
-        (void)dc_publish(s->node, UAVCAN_PROTOCOL_NODESTATUS_ID, UAVCAN_PROTOCOL_NODESTATUS_CRC_SEED,
-                         DC_NODE_STATUS_PRIORITY, buf, (uint16_t)n, now);
-    }
+    (void)dc_publish(s->node, UAVCAN_PROTOCOL_NODESTATUS_ID, UAVCAN_PROTOCOL_NODESTATUS_CRC_SEED,
+                     DC_NODE_STATUS_PRIORITY, buf, (uint16_t)n, now);
 }
 
+/* @implements REQ-SVC-HLR-002, REQ-SVC-LLR-004, CON-CORE-001 */
 void dc_services_on_get_node_info(dc_node_t* node, const dc_transfer_t* t, void* user)
 {
     dc_services_t* s = (dc_services_t*)user;
@@ -67,35 +68,40 @@ static void restart_request_timer(dc_services_t* s, uint64_t now)
                                        UAVCAN_PROTOCOL_DYNAMIC_NODE_ID_ALLOCATION_MAX_REQUEST_PERIOD_MS);
 }
 
+/* @implements REQ-SVC-HLR-003, REQ-SVC-LLR-005 */
 static void send_request(dc_services_t* s, uint8_t offset, uint64_t now)
 {
     struct uavcan_protocol_dynamic_node_id_Allocation m;
     dc_zero(&m, sizeof m);
+#if DC_FRAME_FD
     const bool fd = node_fd(s);
     const uint8_t per = fd ? 16U : ALLOC_UID_PER_REQUEST;
+#else
+    const bool fd = false;
+    const uint8_t per = ALLOC_UID_PER_REQUEST;
+#endif
     m.node_id = s->preferred_node_id;
     m.first_part_of_unique_id = offset == 0U;
     m.unique_id.len = (uint8_t)(16U - offset < per ? 16U - offset : per);
     dc_copy(m.unique_id.data, &s->info.hardware_version.unique_id[offset], m.unique_id.len);
     uint8_t buf[UAVCAN_PROTOCOL_DYNAMIC_NODE_ID_ALLOCATION_MAX_SIZE];
     const int32_t n = dc_encode_uavcan_protocol_dynamic_node_id_Allocation(&m, buf, !fd);
-    if (n >= 0) {
-        (void)dc_publish(s->node, UAVCAN_PROTOCOL_DYNAMIC_NODE_ID_ALLOCATION_ID,
-                         UAVCAN_PROTOCOL_DYNAMIC_NODE_ID_ALLOCATION_CRC_SEED, DC_NODE_STATUS_PRIORITY, buf,
-                         (uint16_t)n, now);
-    }
+    (void)dc_publish(s->node, UAVCAN_PROTOCOL_DYNAMIC_NODE_ID_ALLOCATION_ID,
+                     UAVCAN_PROTOCOL_DYNAMIC_NODE_ID_ALLOCATION_CRC_SEED, DC_NODE_STATUS_PRIORITY, buf,
+                     (uint16_t)n, now);
 }
 
+/* @implements REQ-SVC-HLR-003, REQ-SVC-LLR-006, REQ-SVC-LLR-007 */
 static void allocation_client_rx(dc_node_t* node, const dc_transfer_t* t, dc_services_t* s)
 {
-    if (node->node_id != 0U || s->random == NULL) return;
+    if (s->random == NULL) return;
     /* Rule C: any Allocation message restarts the request timer and ends a pending follow-up. */
     restart_request_timer(s, t->timestamp_us);
     s->followup_pending = false;
     if (t->source == 0U) return;      /* another allocatee's request */
     struct uavcan_protocol_dynamic_node_id_Allocation m;
     if (dc_decode_uavcan_protocol_dynamic_node_id_Allocation(t->payload, t->length, &m, !t->canfd) < 0) return;
-    if (m.unique_id.len == 0U || m.unique_id.len > 16U) return;
+    if (m.unique_id.len == 0U) return;
     for (uint8_t i = 0; i < m.unique_id.len; i++) {
         if (m.unique_id.data[i] != s->info.hardware_version.unique_id[i]) return;   /* not for us */
     }
@@ -122,12 +128,12 @@ static bool mask_get(const uint8_t mask[16], uint8_t id)
 
 static void mask_set(uint8_t mask[16], uint8_t id)
 {
-    if (id >= 1U && id <= 127U) mask[id >> 3] |= (uint8_t)(1U << (id & 7U));
+    mask[id >> 3] |= (uint8_t)(1U << (id & 7U));
 }
 
 static void mask_clear(uint8_t mask[16], uint8_t id)
 {
-    if (id >= 1U && id <= 127U) mask[id >> 3] &= (uint8_t)~(1U << (id & 7U));
+    mask[id >> 3] &= (uint8_t)~(1U << (id & 7U));
 }
 
 static bool uid_is_zero(const uint8_t uid[16])
@@ -207,7 +213,6 @@ static bool alloc_store_entry(dc_services_t* s, uint8_t node_id, const uint8_t u
     if (vacated != 0U) alloc_notify(s, vacated, none, notify);
     return true;
 }
-
 static void alloc_register_self(dc_services_t* s)
 {
     if (s->node == NULL || s->node->node_id == 0U) return;
@@ -225,12 +230,12 @@ static uint8_t alloc_find_free(const dc_services_t* s, uint8_t preferred)
 {
     const uint8_t lo = s->allocator_min_id != 0U ? s->allocator_min_id : (uint8_t)DC_ALLOCATOR_MIN_NODE_ID;
     const uint8_t hi = s->allocator_max_id != 0U ? s->allocator_max_id : (uint8_t)DC_ALLOCATOR_MAX_NODE_ID;
-    if (lo == 0U || hi > 125U || lo > hi) return 0U;
+    if (hi > 125U || lo > hi) return 0U;
     if (preferred >= lo && preferred <= hi) {
         for (uint8_t id = preferred; id <= hi; id++) {
             if (!mask_get(s->alloc_occupied, id)) return id;
         }
-        for (uint8_t id = preferred; id >= lo; id--) {
+        for (uint8_t id = preferred;; id--) {
             if (!mask_get(s->alloc_occupied, id)) return id;
             if (id == lo) break;
         }
@@ -242,7 +247,7 @@ static uint8_t alloc_find_free(const dc_services_t* s, uint8_t preferred)
         }
         return 0U;
     }
-    for (uint8_t id = hi; id >= lo; id--) {
+    for (uint8_t id = hi;; id--) {
         if (!mask_get(s->alloc_occupied, id)) return id;
         if (id == lo) break;
     }
@@ -259,16 +264,19 @@ static void allocator_publish(dc_services_t* s, uint8_t node_id, const uint8_t* 
     dc_copy(r.unique_id.data, uid, uid_len);
     uint8_t buf[UAVCAN_PROTOCOL_DYNAMIC_NODE_ID_ALLOCATION_MAX_SIZE];
     const int32_t n = dc_encode_uavcan_protocol_dynamic_node_id_Allocation(&r, buf, !node_fd(s));
-    if (n >= 0) {
-        (void)dc_publish(s->node, UAVCAN_PROTOCOL_DYNAMIC_NODE_ID_ALLOCATION_ID,
-                         UAVCAN_PROTOCOL_DYNAMIC_NODE_ID_ALLOCATION_CRC_SEED, DC_NODE_STATUS_PRIORITY, buf,
-                         (uint16_t)n, now);
-    }
+    (void)dc_publish(s->node, UAVCAN_PROTOCOL_DYNAMIC_NODE_ID_ALLOCATION_ID,
+                     UAVCAN_PROTOCOL_DYNAMIC_NODE_ID_ALLOCATION_CRC_SEED, DC_NODE_STATUS_PRIORITY, buf,
+                     (uint16_t)n, now);
 }
 
+/* @implements REQ-SVC-HLR-004, REQ-SVC-LLR-008, REQ-SVC-LLR-009, REQ-SVC-LLR-010 */
 static void allocator_server_rx(dc_node_t* node, const dc_transfer_t* t, dc_services_t* s)
 {
-    if (!s->allocator_enabled || node->node_id == 0U) return;
+#if !DC_FEATURE_ALLOCATION
+    if (node->node_id == 0U) return;
+#else
+    (void)node;
+#endif
     if (!s->alloc_self_registered) alloc_register_self(s);
 
     /* Non-anonymous Allocation transfers come from another allocator: reset our in-flight query. */
@@ -310,9 +318,7 @@ static void allocator_server_rx(dc_node_t* node, const dc_transfer_t* t, dc_serv
 
     /* An all-zero unique ID names no device ("not available"): granting it would record no
      * binding, so every restart of an unprogrammed node would take another ID. */
-    bool uid_set = false;
-    for (uint8_t i = 0U; i < 16U; i++) uid_set = uid_set || s->alloc_query_uid[i] != 0U;
-    if (!uid_set) {
+    if (uid_is_zero(s->alloc_query_uid)) {
         s->alloc_query_len = 0;
         return;
     }
@@ -342,6 +348,7 @@ static void allocator_server_rx(dc_node_t* node, const dc_transfer_t* t, dc_serv
     s->alloc_query_len = 0;
 }
 
+/* @implements REQ-SVC-HLR-005, REQ-SVC-LLR-012 */
 void dc_services_on_node_status(dc_node_t* node, const dc_transfer_t* t, void* user)
 {
     dc_services_t* s = (dc_services_t*)user;
@@ -374,7 +381,8 @@ void dc_services_on_node_status(dc_node_t* node, const dc_transfer_t* t, void* u
 }
 
 /* Only through the allocator's own request (see dc_services.h): the response matched to it, or its
- * timeout. */
+ * timeout.
+ * @implements REQ-SVC-HLR-005, REQ-SVC-LLR-014 */
 void dc_services_on_get_node_info_response(dc_node_t* node, const dc_transfer_t* t, void* user)
 {
     (void)node;
@@ -413,9 +421,10 @@ void dc_services_on_get_node_info_response(dc_node_t* node, const dc_transfer_t*
     }
 }
 
+/* @implements REQ-SVC-HLR-004, REQ-SVC-HLR-005, REQ-SVC-LLR-008, REQ-SVC-LLR-009, REQ-SVC-LLR-013 */
 static void allocator_tick(dc_services_t* s, uint64_t now)
 {
-    if (!s->allocator_enabled || s->node == NULL || s->node->node_id == 0U) return;
+    if (!s->allocator_enabled || s->node->node_id == 0U) return;
     if (!s->alloc_self_registered) alloc_register_self(s);
 
     const uint64_t timeout_us = (uint64_t)UAVCAN_PROTOCOL_DYNAMIC_NODE_ID_ALLOCATION_FOLLOWUP_TIMEOUT_MS * 1000ULL;
@@ -448,6 +457,7 @@ static void allocator_tick(dc_services_t* s, uint64_t now)
     }
 }
 
+/* @implements REQ-SVC-HLR-004, REQ-SVC-LLR-008, REQ-SVC-LLR-011 */
 void dc_allocator_enable(dc_services_t* s, bool enabled)
 {
     s->allocator_enabled = enabled;
@@ -465,7 +475,6 @@ bool dc_allocator_seed(dc_services_t* s, uint8_t node_id, const uint8_t unique_i
 {
     /* A seed reserves its ID for its unique ID but is not checked: when a node announces on that
      * ID, it is asked who it is before the binding is granted again. */
-    if (node_id == 0U || node_id > 127U) return false;
     return alloc_store_entry(s, node_id, unique_id, false);
 }
 
@@ -522,6 +531,7 @@ bool dc_allocator_is_occupied(const dc_services_t* s, uint8_t node_id)
 #endif
 
 #if DC_FEATURE_ALLOCATION || DC_FEATURE_ALLOCATOR
+/* @implements REQ-SVC-HLR-003, REQ-SVC-LLR-006, REQ-SVC-HLR-004, REQ-SVC-LLR-009 */
 void dc_services_on_allocation(dc_node_t* node, const dc_transfer_t* t, void* user)
 {
     dc_services_t* s = (dc_services_t*)user;
@@ -539,6 +549,7 @@ void dc_services_on_allocation(dc_node_t* node, const dc_transfer_t* t, void* us
 }
 #endif
 
+/* @implements REQ-SVC-HLR-001, REQ-SVC-LLR-001, REQ-SVC-LLR-003, REQ-SVC-HLR-003, REQ-SVC-LLR-005, REQ-SVC-LLR-007 */
 void dc_services_init(dc_services_t* s, dc_node_t* node, uint64_t now)
 {
     s->node = node;

@@ -1,0 +1,2 @@
+# Exact 8-bit fixed struct (max_bitlen == 8).
+uint8 v

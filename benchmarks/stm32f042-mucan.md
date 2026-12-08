@@ -1,20 +1,33 @@
-# DroneCAN libraries on a Cortex-M0: speed, flash and RAM
+# DroneCAN Libraries on Cortex-M0: CPU Cycles, Flash, and RAM
 
-Measured on a µCAN USB-CAN adapter (STM32F042, Cortex-M0 at 48 MHz from HSI48, one flash wait state, `-Os`), comparing sfwa-dronecan (generated fast path, and the interpreter), dronecan_dsdlc + libcanard, sfwa-dronecan's drop-in replacement for both (its dsdlc API over its libcanard shim), and libuavcan on the same four reference messages. The adapter firmware, the throwaway harness and the raw output are on mucan's `bench/dronecan-timing` branch; the raw output is also in `stm32f042-mucan/` next to this file.
+This benchmark compares five DroneCAN configurations on a µCAN USB-CAN adapter (STM32F042, ARM Cortex-M0 at 48 MHz from HSI48, 1 flash wait state, compiled with `-Os`):
 
-## Method
+- `sfwa-dronecan` generated fast path
+- `sfwa-dronecan` table-driven interpreter
+- `dronecan_dsdlc` + `libcanard`
+- `sfwa-dronecan` compatibility mode (`--dsdlc --canard-shim`)
+- `libuavcan`
 
-- **Real frames.** bxCAN runs in silent loopback, so every frame goes through a transmit mailbox and receive FIFO 0, and the driver steps are mucan's own register code.
-- **Cycles.** TIM2 runs at the core clock (the Cortex-M0 has no DWT cycle counter). Interrupts are off inside each timed region; the 4-cycle cost of a timer read is subtracted; time on the wire is not counted. Medians of 8 runs. Most steps take exactly the same cycles every run; the first run of a message can be slower on receive (up to 2x for libcanard's single frame) while the receiver sets up its session.
-- **Receive** runs from reading a frame out of the FIFO to the decoded struct in the application's callback; **latency** is the part after the last frame arrives. **Transmit** runs from the application's struct to every frame loaded into a mailbox.
-- **Correctness.** Every run re-encodes the received message and compares it with the bytes sent; all runs of all libraries pass.
-- **Configurations.** sfwa-dronecan generated for classic CAN (frame format fixed at build time), `-std=gnu11`. libcanard with its defaults (no CAN FD, deadlines or multiple interfaces) and dsdlc's generated code. The shim image is the libcanard image's adaptor, unchanged, built against sfwa-dronecan generated with `--dsdlc --canard-shim` instead of libcanard and dsdlc, with 1,024-byte arenas. libuavcan with `UAVCAN_TINY`, no exceptions or RTTI, driven as `Node` drives it (`TransferSender` with automatic transfer IDs, `TransferListener` decoding through `ScalarCodec`) without `Node` itself, which does not fit. One image per library; mucan's USB transmit and CAN receive rings were shrunk in every image to make room (the bench uses neither).
+All five configurations were measured on the same four reference messages. The adapter firmware, benchmark harness, and raw logs are committed on `mucan`'s `bench/dronecan-timing` branch; copies of the raw logs are stored in `stm32f042-mucan/`.
 
-Messages: NodeStatus (7 bytes, 1 frame), esc.RawCommand with 8 commands (14 bytes, 3 frames), gnss.Fix2 (62 bytes, 10 frames), debug.LogMessage with 90 characters (91 bytes, 14 frames).
+## Measurement Methodology
 
-## Speed
+- **Loopback hardware path.** The bxCAN peripheral operated in silent loopback mode so every frame traversed a hardware transmit mailbox and receive FIFO 0 via `mucan`'s register-level CAN driver.
+- **Cycle accounting.** Because the Cortex-M0 lacks a DWT cycle counter, `TIM2` was clocked at the 48 MHz core frequency. Interrupts were disabled during each timed section, the 4-cycle timer-read overhead was subtracted, and CAN bus propagation time was excluded. Reported values are medians of 8 runs. Execution time was deterministic across iterations except on the first receive iteration of a transfer, where receiver session initialization can increase latency (up to 2x for single-frame transfers in `libcanard`).
+- **Metric definitions.** **Receive** spans reading frames from FIFO 0 through delivering the decoded struct to the application callback. **Receive latency** measures only the interval from reading the final frame from FIFO 0 to delivering the decoded struct. **Transmit** spans encoding the application struct through loading all frames into bxCAN transmit mailboxes.
+- **Correctness check.** Every iteration re-encoded the received message and verified byte equality against the transmitted payload. All runs passed across all libraries.
+- **Build configurations.**
+  - `sfwa-dronecan` (fast path and interpreter): generated for classic CAN (frame format fixed at compile time), compiled with `-std=gnu11`.
+  - `dronecan_dsdlc` + `libcanard`: default `libcanard` build (no CAN FD, transmit deadlines, or redundant interfaces) with `dronecan_dsdlc` generated codecs.
+  - `sfwa-dronecan` `libcanard` shim: identical adapter source to the `libcanard` build, linked against `sfwa-dronecan` generated with `--dsdlc --canard-shim` and 1,024-byte arenas.
+  - `libuavcan`: built with `UAVCAN_TINY`, exceptions disabled, and RTTI disabled. Because `uavcan::Node` exceeds STM32F042 memory limits, messages were driven directly via `TransferSender` (with automatic transfer IDs) and `TransferListener` (decoding through `ScalarCodec`).
+  - Each library was built as a standalone firmware image. Unused USB TX and CAN RX ring buffers in `mucan` were reduced identically across all images to fit within STM32F042 SRAM.
 
-### Receive: FIFO read to decoded struct, total CPU (cycles, µs at 48 MHz)
+Reference messages: `uavcan.protocol.NodeStatus` (7 bytes, 1 frame), `uavcan.equipment.esc.RawCommand` with 8 commands (14 bytes, 3 frames), `uavcan.equipment.gnss.Fix2` (62 bytes, 10 frames), and `uavcan.protocol.debug.LogMessage` with 90 characters (91 bytes, 14 frames).
+
+## CPU Execution Time
+
+### Receive: FIFO Read to Decoded Struct, Total CPU (cycles, µs at 48 MHz)
 
 | Message | sfwa-dronecan fast path | sfwa-dronecan interpreter | dsdlc + libcanard | sfwa-dronecan libcanard shim | libuavcan |
 | --- | --- | --- | --- | --- | --- |
@@ -23,7 +36,7 @@ Messages: NodeStatus (7 bytes, 1 frame), esc.RawCommand with 8 commands (14 byte
 | gnss.Fix2 | 13,263 (276 µs) | 27,752 (578 µs) | 37,388 (779 µs) | 17,773 (370 µs) | 107,451 (2239 µs) |
 | LogMessage 90ch | 17,436 (363 µs) | 44,489 (927 µs) | 76,064 (1585 µs) | 23,419 (488 µs) | 241,420 (5030 µs) |
 
-### Receive latency: last frame in FIFO to decoded struct (cycles, µs at 48 MHz)
+### Receive Latency: Final Frame in FIFO to Decoded Struct (cycles, µs at 48 MHz)
 
 | Message | sfwa-dronecan fast path | sfwa-dronecan interpreter | dsdlc + libcanard | sfwa-dronecan libcanard shim | libuavcan |
 | --- | --- | --- | --- | --- | --- |
@@ -32,7 +45,7 @@ Messages: NodeStatus (7 bytes, 1 frame), esc.RawCommand with 8 commands (14 byte
 | gnss.Fix2 | 3,306 (69 µs) | 17,796 (371 µs) | 18,992 (396 µs) | 4,987 (104 µs) | 57,283 (1193 µs) |
 | LogMessage 90ch | 2,694 (56 µs) | 29,748 (620 µs) | 49,715 (1036 µs) | 4,932 (103 µs) | 166,115 (3461 µs) |
 
-### Transmit: struct to frames in mailboxes, total CPU (cycles, µs at 48 MHz)
+### Transmit: Struct to Mailboxes Loaded, Total CPU (cycles, µs at 48 MHz)
 
 | Message | sfwa-dronecan fast path | sfwa-dronecan interpreter | dsdlc + libcanard | sfwa-dronecan libcanard shim | libuavcan |
 | --- | --- | --- | --- | --- | --- |
@@ -41,7 +54,7 @@ Messages: NodeStatus (7 bytes, 1 frame), esc.RawCommand with 8 commands (14 byte
 | gnss.Fix2 | 13,540 (282 µs) | 28,314 (590 µs) | 36,260 (755 µs) | 16,247 (338 µs) | 56,007 (1167 µs) |
 | LogMessage 90ch | 16,760 (349 µs) | 50,047 (1043 µs) | 60,687 (1264 µs) | 20,306 (423 µs) | 85,123 (1773 µs) |
 
-### Breakdown (median cycles)
+### Stage Breakdown (median cycles)
 
 | Message | Library | Encode | Enqueue | Dequeue | Mailbox load | FIFO read | Transport receive | Decode |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -66,11 +79,17 @@ Messages: NodeStatus (7 bytes, 1 frame), esc.RawCommand with 8 commands (14 byte
 | LogMessage 90ch | sfwa-dronecan libcanard shim | 1,588 | 8,694 | 9,366 | 658 | 1,162 | 20,693 | 1,564 |
 | LogMessage 90ch | libuavcan | 28,945 | 52,720 | 2,800 | 658 | 1,162 | 101,102 | 139,156 |
 
-## Flash
+## Flash Footprint
 
-Each library's cost is its image minus a baseline image (mucan plus the harness, with a do-nothing adaptor), split by the link map: every section the linker kept is assigned to the transport (frames to transfers and back), the codecs (encoders, decoders, bit I/O, float16), sfwa-dronecan's interpreter (interpreter, schema blob, layout tables), or C runtime helpers the library pulled in (soft-float, division, `memcpy`), measured as the increase over the baseline. The adaptor is the bench's glue. The shim's transport column includes its libcanard API layer (960 bytes: `canard*` over the transport, and the gather that hands dsdlc-style decoders a contiguous payload).
+Flash cost is computed by subtracting a baseline image (`mucan` plus the benchmark harness and a no-op adapter) and attributing retained ELF sections from the linker map to four categories:
 
-| Library | Transport | Codecs | Interpreter | C runtime added | **Library total** | Adaptor glue | Image | Image − baseline |
+- **Transport**: frame segmentation, transfer reassembly, and queue management. For the compatibility shim, this includes the 960-byte `libcanard` API layer (`canard*` wrappers and payload gather logic).
+- **Codecs**: per-type encoders and decoders, bit-level I/O, and IEEE 754 binary16 conversion. In the interpreter build, this column contains only the shared bit I/O and binary16 routines.
+- **Interpreter**: `sfwa-dronecan`'s bytecode/table interpreter, schema blob, and struct offset tables.
+- **C runtime added**: `libgcc` and `libc` helper functions linked beyond the baseline (software floating-point, integer division, `memcpy`/`memset`).
+- **Adapter glue**: benchmark-specific integration code between the harness and each library API.
+
+| Library | Transport | Codecs | Interpreter | C runtime added | **Library total** | Adapter glue | Image | Image − baseline |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | sfwa-dronecan fast path | 3,064 | 2,740 | — | 128 | **5,932** | 904 | 21,372 | 6,876 |
 | sfwa-dronecan interpreter | 3,064 | 558 | 3,262 | 176 | **7,060** | 876 | 22,468 | 7,972 |
@@ -78,15 +97,16 @@ Each library's cost is its image minus a baseline image (mucan plus the harness,
 | sfwa-dronecan libcanard shim | 4,736 | 2,771 | — | 152 | **7,659** | 989 | 23,188 | 8,692 |
 | libuavcan | 8,222 | 2,878 | — | 2,228 | **13,328** | 3,583 | 31,436 | 16,940 |
 
-Baseline image: 14,496 bytes of the STM32F042's 32,768. Columns are bytes.
+All values are in bytes. The baseline image occupies 14,496 bytes of the STM32F042's 32,768 bytes of flash.
 
-- C runtime: sfwa-dronecan adds only 64-bit shift and multiply helpers (Fix2 has 64-bit fields) and `memcpy`/`memset`; its float16 conversion is integer code. libcanard adds soft-float (its float16 conversion) and signed division; libuavcan adds soft-float and 64-bit division.
-- libuavcan's adaptor includes the CAN driver and clock classes every libuavcan port must provide, and decode code the compiler inlined into the listeners, so its codec column is understated; library plus adaptor is the fairer comparison there. Its type-name strings are merged into another object's string section by the linker, which leaves the image difference about 130 bytes below the sum of the columns.
-- In the interpreter build the "Codecs" column is the bit I/O and float16 conversion it shares with generated code.
+- **C runtime helpers.** `sfwa-dronecan` links only 64-bit shift/multiply helpers (for 64-bit fields in `gnss.Fix2`) and `memcpy`/`memset`; its binary16 conversion uses integer arithmetic only. `libcanard` links software floating-point helpers (for binary16 conversion) and signed division. `libuavcan` links software floating-point helpers and 64-bit division.
+- **`libuavcan` attribution.** `libuavcan`'s adapter includes the mandatory `ICanDriver` and `ISystemClock` port classes, as well as decode logic inlined into listener instantiations. Its codec column is therefore understated; **Library total + Adapter glue** is the appropriate comparison. Linker string-table merging also folds `libuavcan`'s type-name strings into another object's `.rodata` section, reducing the total image delta by approximately 130 bytes relative to the column sum.
 
-## RAM
+## RAM and Stack Usage
 
-Static RAM is split into the library's own state (nodes or instances, arenas or pools, transfer ID variables, listeners, dispatchers, driver objects) and the application's message structs and payload buffers, which the harness keeps the same for every library. Pools were sized generously for the benchmark, so the table also gives the peak actually used, measured on the board, and the state the workload needs with each pool cut to that peak. Stack is the deepest point the library reached below the harness's run frame, found by painting the stack before each run; the baseline's 48 bytes are the harness itself, the register-level driver code and the SysTick interrupt.
+Static RAM is divided into library-owned state (node instances, arenas/pools, transfer ID tables, listeners, dispatchers, and driver objects) and application message structs/buffers (held constant by the harness across libraries). Because dynamic pools were provisioned with headroom for benchmarking, the table reports both configured pool sizes and measured on-target peak utilization, along with the minimum library RAM required when pools are sized to that peak.
+
+Stack depth was measured via stack watermark painting prior to each run, reporting the maximum stack extent below the harness's run frame. The baseline stack depth of 48 bytes accounts for the harness, register-level driver routines, and the `SysTick` interrupt handler.
 
 | Library | Library state, as configured | Pool peak / configured | **Library state needed** | Library stack | Application message buffers |
 | --- | --- | --- | --- | --- | --- |
@@ -96,9 +116,8 @@ Static RAM is split into the library's own state (nodes or instances, arenas or 
 | sfwa-dronecan libcanard shim | 2,484 | 1,368 / 2,048 | **1,804** | 404 | 1,280 |
 | libuavcan | 2,295 | 504 / 1,120 | **1,679** | 872 | 1,180 |
 
-Bytes. The STM32F042 has 6,144 bytes of RAM; mucan itself uses 1,181 (with the shrunk rings) and the harness 356.
+All values are in bytes. The STM32F042 provides 6,144 bytes of SRAM; `mucan` occupies 1,181 bytes (with reduced rings) and the harness occupies 356 bytes.
 
-- sfwa-dronecan reserves each subscription's reassembly buffer and every transmit-queue entry at initialisation (`dc_node_arena_size` gives the exact figure, so there is no pool to tune): here the four messages' maximum sizes plus 14 queued frames. libcanard and libuavcan share a block pool dynamically, which needs less memory for this workload but can run out under load. The shim does the same as libcanard: its arena becomes one shared pool of blocks (transmit frames, receive sessions and reassembly chains) plus one delivery buffer that a completed transfer is gathered into, so it accepts whatever `should_accept` admits; its blocks are larger than libcanard's 32 bytes, hence the higher peak.
-- libuavcan's state includes its driver object with a 16-frame transmit ring: libuavcan hands frames straight to the driver, so a port needs one.
-- The interpreter's deeper stack is its frame stack (one frame per nesting level of the message).
-
+- **Static arena vs. dynamic block pool.** Native `sfwa-dronecan` pre-allocates each subscription's reassembly buffer and every transmit-queue entry at initialization (`dc_node_arena_size()` computes the exact byte count), eliminating pool sizing and runtime exhaustion under burst traffic. In this benchmark, the arena holds the maximum payload sizes of the four subscribed messages plus 14 queued transmit frames. `libcanard` and `libuavcan` share a dynamic block pool, which uses less SRAM for sequential workloads but can exhaust memory under concurrent load. The `sfwa-dronecan` `libcanard` shim adopts `libcanard`'s shared-pool model (storing transmit frames, receive sessions, and reassembly chains in fixed-size blocks plus a single contiguous delivery buffer), accepting any transfer admitted by `should_accept`; its larger block size relative to `libcanard`'s 32-byte blocks explains its higher peak RAM.
+- **`libuavcan` driver transmit ring.** `libuavcan` passes frames directly to the CAN driver interface without an internal transmit queue, so its driver object includes a 16-frame transmit ring.
+- **Interpreter stack depth.** The interpreter's larger stack footprint reflects its explicit nesting-frame stack (one stack frame entry per compound nesting level).

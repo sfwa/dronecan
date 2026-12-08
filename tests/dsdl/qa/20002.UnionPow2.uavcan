@@ -1,0 +1,4 @@
+# Power-of-2 union (2 arms, 1-bit tag: every tag value is valid on decode).
+@union
+uint8 a
+uint16 b

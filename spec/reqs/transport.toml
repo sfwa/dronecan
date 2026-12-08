@@ -1,0 +1,202 @@
+# Full-profile CAN 2.0B / CAN FD transport (dc_node) requirements for sfwa/dronecan
+# on-device code (c/core/dc_node.c, c/core/dronecan_core.h).
+schema_version = 1
+
+# ==============================================================================
+# HLR-001: Deterministic Arena Planning and Node Initialization
+# ==============================================================================
+
+[[requirement]]
+id = "REQ-XPORT-HLR-001"
+level = "HLR"
+title = "Deterministic caller-allocated arena planning and node initialization"
+text = "The full-profile transport shall compute exact 8-byte-aligned caller arena requirements with address-space overflow detection, validate all node configuration parameters, and partition static subscription pools, shared block pools, dynamic session hash buckets, delivery buffers, transfer-ID slots, and pending-request slots from a single caller buffer with zero heap allocation."
+rationale = "Guarantees static RAM sizing and memory safety across 32-bit and 64-bit embedded avionics targets."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_node.c"
+
+[[requirement]]
+id = "REQ-XPORT-LLR-001"
+level = "LLR"
+parent = "REQ-XPORT-HLR-001"
+title = "Arena size computation and address-space overflow protection (dc_node_arena_size, plan_with_limit, reserve)"
+text = "dc_node_arena_size(config) shall return 0 when config is NULL, compute the 8-byte-aligned total byte size of all configured pools, static sessions, static reassembly buffers (adding 63 bytes per buffer when DC_FRAME_FD=1), shared blocks (sized to max(sizeof(dc_session_t), sizeof(dc_tx_entry_t)) when dynamic acceptance is active), dynamic hash buckets, delivery buffer, TID slots, and pending request slots, and return SIZE_MAX whenever any buffer accumulation, alignment rounding (n > limit - 7), or section reservation (n > limit - at) would overflow size_t."
+rationale = "Prevents integer wrap-around on 32-bit targets from approving an undersized arena that would later cause buffer overruns."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_node.c"
+
+[[requirement]]
+id = "REQ-XPORT-LLR-002"
+level = "LLR"
+parent = "REQ-XPORT-HLR-001"
+title = "Node initialization validation, zero-arena NULL safety, node ID update, and TX framing query (dc_node_init, dc_node_set_id, dc_node_sends_fd)"
+text = "dc_node_init(n, c, arena, arena_size) shall return DC_ERR_ARGUMENT on NULL n or c, NULL arena with arena_size != 0, arena not 8-byte aligned, interfaces > DC_MAX_IFACES, node_id > 127, accept != NULL when !DC_FEATURE_DYNAMIC, subscription_count != 0 with subscriptions == NULL, tx_capacity + dynamic_blocks >= 0xFFFF, or subscription max_payload > 65472 under DC_FRAME_FD=1; shall return DC_ERR_ARENA if planned total == SIZE_MAX or total > arena_size; shall zero-initialize *n, default interfaces == 0 to 1, default subscription senders == 0 to 1, link all free blocks and initialize buckets to NONE without performing NULL + 0 pointer arithmetic on zero-arena configs; dc_node_set_id shall store node_id if <= 127 else 0; and dc_node_sends_fd shall return cfg.fd when both classic and FD are compiled in, else the sole compiled frame format."
+rationale = "Eliminates undefined behavior from invalid configurations and ensures codecs encode payloads matching the build's supported frame formats."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_node.c"
+
+# ==============================================================================
+# HLR-002: Priority-Ordered Transmit Queuing and CAN 2.0B / CAN FD Framing
+# ==============================================================================
+
+[[requirement]]
+id = "REQ-XPORT-HLR-002"
+level = "HLR"
+title = "Priority-ordered transmit queuing and CAN 2.0B / CAN FD transfer framing"
+text = "The full-profile transport shall segment message, anonymous, request, and response transfers into classic CAN or CAN FD frames with compliant 29-bit CAN IDs, tail bytes, multi-frame CRC-16 prefixes, and CAN FD zero-padding, enqueue all frames atomically in CAN-ID priority order with FIFO tie-breaking, manage per-interface draining and deadlines, and track per-stream broadcast transfer IDs."
+rationale = "Implements Chapter 4.1/4.4 transmission while preventing CAN priority inversion and partial-transfer corruption under queue saturation."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#41-can-bus-transport-layer"
+
+[[requirement]]
+id = "REQ-XPORT-LLR-003"
+level = "LLR"
+parent = "REQ-XPORT-HLR-002"
+title = "Transmit argument validation, build-format check, CAN ID encoding, and interface mask validation (dc_send)"
+text = "dc_send(n, x, now) shall return DC_ERR_ARGUMENT on NULL n or x, payload == NULL with length != 0, priority > 31, transfer > DC_TRANSFER_MESSAGE, requesting a frame format excluded at build time (x->fd when !DC_FRAME_FD or !x->fd when !DC_FRAME_CLASSIC), anonymous message with data_type_id > 3, service with data_type_id > 255 or destination outside 1..127, or iface_mask naming no configured interface (mask == 0); shall return DC_ERR_ANONYMOUS on anonymous multi-frame messages (length > cap) or any service transfer while node_id == 0; and shall encode compliant 29-bit CAN IDs (including 14-bit payload CRC-16 discriminator and DC_FRAME_FLAG_ANONYMOUS when anonymous)."
+rationale = "Enforces all Chapter 4.1 CAN ID, anonymous, and multi-interface addressing constraints prior to allocating transmit blocks."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#412-can-id-bit-allocation"
+
+[[requirement]]
+id = "REQ-XPORT-LLR-004"
+level = "LLR"
+parent = "REQ-XPORT-HLR-002"
+title = "Multi-frame segmentation, CAN FD DLC padding + CRC, atomic queuing, and priority/FIFO ordering (dc_send, fd_round, tx_insert_point)"
+text = "dc_send shall compute frame count without hardware division (cap = 7 classic, 63 FD; stream = length + (multi ? 2 : 0)), return DC_ERR_FULL while incrementing stats.tx_full without modifying the TX queue if frames > n->free_count, compute multi-frame CRC-16 over (crc_seed, payload, length) plus CAN FD last-frame zero-padding bytes (pad = fd_round(last + 1) - 1 - last), emit all frames with LE16(crc) leading frame 0, zero-padded final CAN FD frame, SOT/EOT/alternating toggle/5-bit TID tail bytes, and deadline (x->deadline_us, else now + DC_TX_TIMEOUT_US if now != 0, else 0), insert the entire sequence after all queued frames with CAN ID <= id (strict priority order, FIFO among equal IDs), increment stats.tx_frames and tx_seq, and return the frame count."
+rationale = "Guarantees atomic all-or-nothing queuing, wire-compliant CAN FD padding/CRC, and zero priority inversion."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#44-can-fd-bus-transport-layer"
+
+[[requirement]]
+id = "REQ-XPORT-LLR-005"
+level = "LLR"
+parent = "REQ-XPORT-HLR-002"
+title = "Per-interface TX peek, lazy deadline expiration, bitmask pop, and block release (dc_tx_peek, dc_tx_pop, tx_find, tx_release)"
+text = "dc_tx_peek(n, iface, now) shall walk the TX queue dropping any entry where now != 0 && deadline_us != 0 && now > deadline_us (incrementing stats.tx_expired, freeing its block, and bumping tx_seq) and return the first frame matching iface == DC_IFACE_ALL or (iface < 8 && (frame.iface & (1U << iface)) != 0), or NULL if none. dc_tx_pop(n, iface) shall locate the front frame for iface without expiring deadlines, clear bit (1U << iface) when iface != DC_IFACE_ALL, and release the block back to the free list (decrementing tx_used and bumping tx_seq) when iface == DC_IFACE_ALL or frame.iface becomes 0."
+rationale = "Enables zero-copy multi-interface redundant transmission and automatic stale-frame eviction."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_node.c"
+
+[[requirement]]
+id = "REQ-XPORT-LLR-006"
+level = "LLR"
+parent = "REQ-XPORT-HLR-002"
+title = "Managed broadcast transfer IDs, LRU idle eviction, and send-failure rollback (dc_publish, next_tid)"
+text = "dc_publish(n, dtid, seed, priority, payload, length, now) shall look up or allocate a per-stream slot in n->tids[0..tid_slots-1] via next_tid (preferring a free slot, then the least recently used slot strictly older by used_us, returning NULL / DC_ERR_FULL if tid_slots == 0 or the LRU slot is busy with now < used_us or now - used_us < DC_TID_TIMEOUT_US), invoke dc_send using dc_node_sends_fd(n) and slot->tid, increment slot->tid modulo 32 on r > 0, and restore the saved undo slot verbatim if dc_send fails."
+rationale = "Maintains monotonic per-stream transfer IDs without prematurely resetting an active stream's TID to 0 or leaking slots on failed sends."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_node.c"
+
+# ==============================================================================
+# HLR-003: Multi-Session Frame Reception, Redundancy, and Dynamic Pooling
+# ==============================================================================
+
+[[requirement]]
+id = "REQ-XPORT-HLR-003"
+level = "HLR"
+title = "Multi-session frame reception, reassembly, redundant-interface failover, and dynamic pooling"
+text = "The full-profile transport shall validate incoming CAN 2.0B and CAN FD frames, execute the Chapter 4.1 receiver state machine across static subscription pools and optional dynamic block pools, enforce CRC-16 integrity and 2 s TID timeouts, fail over across redundant CAN interfaces without duplicate delivery, and reap stale dynamic sessions."
+rationale = "Provides deterministic multi-sender, multi-bus DroneCAN reception for both statically configured flight nodes and dynamic libcanard-compatible workloads."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#418-reception-state-machine"
+
+[[requirement]]
+id = "REQ-XPORT-LLR-007"
+level = "LLR"
+parent = "REQ-XPORT-HLR-003"
+title = "RX frame validation, build-format gating, service addressing/promiscuity, and anonymous delivery (dc_rx_frame)"
+text = "dc_rx_frame(n, f, now) shall increment stats.rx_frames and return DC_RX_BAD_FRAME (incrementing stats.rx_errors) on f->len == 0, f->len > DC_FRAME_MAX, non-29-bit CAN ID bits set, f->iface >= n->cfg.interfaces, service frame with source == 0, or a frame in a format excluded at build time (FD frame when !DC_FRAME_FD or classic frame when !DC_FRAME_CLASSIC). For service frames where n->node_id == 0 or destination != n->node_id, it shall return DC_RX_WRONG_ADDRESS unless n->cfg.promiscuous && DYN(&n->cfg) (routing foreign service transfers only to the accept hook, bypassing static subscriptions and pending request matching). For anonymous messages (source == 0), it shall reject any frame with !sot, !eot, or toggle != 0 with DC_RX_BAD_FRAME and deliver valid single-frame messages statelessly."
+rationale = "Blocks malformed, foreign, format-incompatible, and protocol-illegal anonymous frames before touching session state."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#418-reception-state-machine"
+
+[[requirement]]
+id = "REQ-XPORT-LLR-008"
+level = "LLR"
+parent = "REQ-XPORT-HLR-003"
+title = "Static session lookup, idle eviction, timestamp-rollback guard, and 4.1 reassembly state machine (dc_rx_frame, static_session, idle_past, append)"
+text = "For subscribed transfers, static_session shall locate an existing session by (transfer, destination, dtid, source) or, when sot is true, allocate an empty slot or evict a slot idle past DC_TID_TIMEOUT_US (2 s) as checked by wrap-safe idle_past(now >= since && now - since > timeout), returning DC_RX_MISSED_START if !sot and DC_RX_NO_MEMORY if full. On an initialized session, dc_rx_frame shall return DC_RX_BAD_FRAME if now < s->ts_us; restart state on not_init, timed_out (> 2 s), same_iface && sot && not_previous (tid_distance(m.tid, s->tid) > 1), or allowed interface switch (returning DC_RX_MISSED_START if restarted by a !sot frame); reject multi-frame SOT with len < 3 (DC_RX_BAD_FRAME), toggle != s->toggle or sot && toggle != 0 (DC_RX_WRONG_TOGGLE), m.tid != s->tid (DC_RX_UNEXPECTED_TID), and !sot while !ST_ACTIVE (DC_RX_MISSED_START); reassemble chunks into the subscription's contiguous buffer returning DC_RX_TOO_LONG on overflow; track ST_FD if any frame was CAN FD; and verify CRC-16 on EOT (returning DC_RX_BAD_CRC on mismatch) before invoking the handler."
+rationale = "Implements the normative Chapter 4.1 state machine and guarantees single-delivery, CRC-checked reassembly."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#418-reception-state-machine"
+
+[[requirement]]
+id = "REQ-XPORT-LLR-009"
+level = "LLR"
+parent = "REQ-XPORT-HLR-003"
+title = "Redundant CAN interface locking, clamped EMA interval estimation, and failover (dc_rx_frame, update_timings)"
+text = "On multi-interface nodes, each session shall lock to its active interface s->iface, initialize interval_us = 1,000,000 us (1 s), and on each completed transfer update interval_us = (7 * interval_us + clamp(dt, 1000 us, 10000000 us)) / 8 via bit shifts without division (update_timings). Frames arriving on a non-active interface shall return DC_RX_OTHER_IFACE unless silence since s->ts_us exceeds s->interval_us AND sot is true AND tid_distance(s->tid, m.tid) < 16 (non-wrapped newer TID), in which case the session shall switch to the new interface cleanly."
+rationale = "Provides deterministic bus failover on redundant avionics CAN buses without duplicate transfer delivery."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#418-reception-state-machine"
+
+[[requirement]]
+id = "REQ-XPORT-LLR-010"
+level = "LLR"
+parent = "REQ-XPORT-HLR-003"
+title = "Dynamic accept hook, hash-bucketed sessions, block-chained reassembly, contiguous gather, and stale reaping (dc_rx_frame, dynamic_session, gather, reap_dynamic, dc_node_tick)"
+text = "When no static subscription matches and DC_FEATURE_DYNAMIC is enabled with cfg.accept != NULL, dc_rx_frame shall look up existing sessions without creating on !sot (returning DC_RX_NOT_WANTED if unseen) and invoke cfg.accept on SOT (returning DC_RX_NOT_WANTED if declined); dynamic_session shall index sessions across DC_DYNAMIC_BUCKETS hash chains and, on pool exhaustion, invoke reap_dynamic(n, now, true) to reclaim one stale (> 2 s) session before retrying block_alloc; multi-frame payloads shall chain blocks of (block_size - 2) payload bytes bounded by dynamic_buffer_size (returning DC_RX_TOO_LONG or DC_RX_NO_MEMORY and freeing partial chains cleanly on failure), gather into n->delivery and return all chain blocks to the free pool before invoking accept_handler; and dc_node_tick shall reap all stale dynamic sessions and sweep expired TX frames."
+rationale = "Supports libcanard-style dynamic subscriptions from a fixed bounded pool with zero block leaks and reentrant callback safety."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_node.c"
+
+# ==============================================================================
+# HLR-004: Service Request/Response Correlation and Timeouts
+# ==============================================================================
+
+[[requirement]]
+id = "REQ-XPORT-HLR-004"
+level = "HLR"
+title = "Service request/response correlation and timeout management"
+text = "The full-profile transport shall track outgoing service requests by (server, data_type_id, transfer_id), reject transfer-ID collisions across active pending requests, match incoming responses to their registered handlers, format service replies matching the requester's metadata, and invoke handlers with timed_out = true after DC_REQUEST_TIMEOUT_US."
+rationale = "Provides bounded-lifetime RPC correlation for GetNodeInfo, parameter services, and firmware updates."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "conformance/SPECIFICATION.md#41-can-bus-transport-layer"
+
+[[requirement]]
+id = "REQ-XPORT-LLR-011"
+level = "LLR"
+parent = "REQ-XPORT-HLR-004"
+title = "Outgoing service request slot allocation, TID collision rejection, and send rollback (dc_request)"
+text = "dc_request(n, server, dtid, seed, priority, payload, length, now, handler, user) shall find a free slot in n->pending[0..pending_requests-1] (returning DC_ERR_FULL if none), obtain a per-(server, dtid) TID slot via next_tid (returning DC_ERR_FULL if unavailable), scan all used pending slots and refuse with DC_ERR_FULL (restoring the TID slot) if an active request already matches (server, dtid, slot->tid), invoke dc_send using dc_node_sends_fd(n) (restoring the TID slot and leaving the pending slot unused on r < 0), and on success populate the pending slot with deadline_us = now + DC_REQUEST_TIMEOUT_US, increment slot->tid modulo 32, and return the transmitted transfer ID (0..31)."
+rationale = "Prevents response aliasing when 32 requests to the same service/server wrap and avoids leaking pending slots on send failure."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_node.c"
+
+[[requirement]]
+id = "REQ-XPORT-LLR-012"
+level = "LLR"
+parent = "REQ-XPORT-HLR-004"
+title = "Incoming service response matching, unmatched accounting, and timeout dispatch (match_pending, deliver, dc_node_tick)"
+text = "When deliver processes a DC_TRANSFER_RESPONSE addressed to the local node (n->node_id != 0 && t.destination == n->node_id), match_pending shall search n->pending for a used entry matching (server == t.source, data_type_id == t.data_type_id, transfer_id == t.transfer_id), clear q->used = 0, and override the subscription handler/user with q->handler/q->user (incrementing stats.responses_unmatched if no pending slot matches). dc_node_tick(n, now) shall expire every used pending slot where now > q->deadline_us by clearing q->used = 0, incrementing stats.request_timeouts, and invoking q->handler (if non-NULL) with a synthetic DC_TRANSFER_RESPONSE descriptor having timed_out = true, payload = NULL, length = 0, and matching server/dtid/tid/priority."
+rationale = "Guarantees every registered request handler is invoked at most once with either a correlated response or a bounded timeout notification."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_node.c"
+
+[[requirement]]
+id = "REQ-XPORT-LLR-013"
+level = "LLR"
+parent = "REQ-XPORT-HLR-004"
+title = "Service response transmission preserving request metadata and framing (dc_respond)"
+text = "dc_respond(n, req, seed, payload, length, now) shall return DC_ERR_ARGUMENT if req == NULL or req->transfer != DC_TRANSFER_REQUEST, and otherwise call dc_send with transfer = DC_TRANSFER_RESPONSE, data_type_id = req->data_type_id, destination = req->source, priority = req->priority, transfer_id = req->transfer_id, and fd = req->canfd."
+rationale = "Ensures service replies mirror the requester's address, priority, transfer ID, and classic/FD frame format automatically."
+verification = ["test"]
+test_types = ["normal", "robustness"]
+spec_ref = "c/core/dc_node.c"

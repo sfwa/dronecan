@@ -1,0 +1,3 @@
+# Non-byte TAO-eligible primitive array and non-TAO-eligible small-bitlen array.
+uint4[<=6] small_dyn
+uint16[<=4] u16_tail

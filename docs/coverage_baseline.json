@@ -1,0 +1,1200 @@
+{
+  "schema_version": 1,
+  "counting_rules_version": 2,
+  "counting_rules": "per-instantiation-v2",
+  "project": "sfwa/dronecan",
+  "suite": "unit",
+  "toolchain": "clang",
+  "mcdc_enabled": true,
+  "statement_policy": "per-instantiation",
+  "branch_policy": "per-instantiation",
+  "mcdc_policy": "per-instantiation",
+  "git_commit": "9b13c5c",
+  "compiler": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
+  "llvm_cov": "Apple LLVM version 21.0.0",
+  "primary_config": "default",
+  "configs": {
+    "default": {
+      "description": "Full on-device feature set (CAN 2.0B + CAN FD, value-list tier, 1-byte schema indices, full libcanard shim, plus bootloader profile)",
+      "defines": [],
+      "ldflags": [],
+      "totals": {
+        "regions": {
+          "count": 3175,
+          "covered": 3175,
+          "missed": 0,
+          "percent": 100.0
+        },
+        "functions": {
+          "count": 188,
+          "covered": 188,
+          "missed": 0,
+          "percent": 100.0
+        },
+        "instantiations": {
+          "count": 188,
+          "covered": 188,
+          "missed": 0,
+          "percent": 100.0
+        },
+        "lines": {
+          "count": 2544,
+          "covered": 2544,
+          "missed": 0,
+          "percent": 100.0
+        },
+        "branches": {
+          "count": 1766,
+          "covered": 1766,
+          "missed": 0,
+          "percent": 100.0
+        },
+        "mcdc": {
+          "count": 365,
+          "covered": 365,
+          "missed": 0,
+          "percent": 100.0
+        }
+      },
+      "files": [
+        {
+          "file": "c/core/dc_bits.c",
+          "regions": {
+            "count": 46,
+            "covered": 46,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "functions": {
+            "count": 9,
+            "covered": 9,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "instantiations": {
+            "count": 9,
+            "covered": 9,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "lines": {
+            "count": 96,
+            "covered": 96,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "branches": {
+            "count": 30,
+            "covered": 30,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "mcdc": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "mcdc_decisions": {
+            "total": 0,
+            "fully_covered": 0,
+            "partially_covered": 0,
+            "uncovered": 0
+          }
+        },
+        {
+          "file": "c/core/dc_canard.c",
+          "regions": {
+            "count": 265,
+            "covered": 265,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "functions": {
+            "count": 28,
+            "covered": 28,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "instantiations": {
+            "count": 28,
+            "covered": 28,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "lines": {
+            "count": 316,
+            "covered": 316,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "branches": {
+            "count": 178,
+            "covered": 178,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "mcdc": {
+            "count": 34,
+            "covered": 34,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "mcdc_decisions": {
+            "total": 11,
+            "fully_covered": 11,
+            "partially_covered": 0,
+            "uncovered": 0
+          }
+        },
+        {
+          "file": "c/core/dc_canard.h",
+          "regions": {
+            "count": 31,
+            "covered": 31,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "functions": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "instantiations": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "lines": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "branches": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "mcdc": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "mcdc_decisions": {
+            "total": 0,
+            "fully_covered": 0,
+            "partially_covered": 0,
+            "uncovered": 0
+          }
+        },
+        {
+          "file": "c/core/dc_float16.c",
+          "regions": {
+            "count": 41,
+            "covered": 41,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "functions": {
+            "count": 2,
+            "covered": 2,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "instantiations": {
+            "count": 2,
+            "covered": 2,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "lines": {
+            "count": 61,
+            "covered": 61,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "branches": {
+            "count": 28,
+            "covered": 28,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "mcdc": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "mcdc_decisions": {
+            "total": 0,
+            "fully_covered": 0,
+            "partially_covered": 0,
+            "uncovered": 0
+          }
+        },
+        {
+          "file": "c/core/dc_internal.h",
+          "regions": {
+            "count": 116,
+            "covered": 116,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "functions": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "instantiations": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "lines": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "branches": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "mcdc": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "mcdc_decisions": {
+            "total": 0,
+            "fully_covered": 0,
+            "partially_covered": 0,
+            "uncovered": 0
+          }
+        },
+        {
+          "file": "c/core/dc_interp.c",
+          "regions": {
+            "count": 603,
+            "covered": 603,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "functions": {
+            "count": 30,
+            "covered": 30,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "instantiations": {
+            "count": 30,
+            "covered": 30,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "lines": {
+            "count": 517,
+            "covered": 517,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "branches": {
+            "count": 396,
+            "covered": 396,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "mcdc": {
+            "count": 69,
+            "covered": 69,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "mcdc_decisions": {
+            "total": 27,
+            "fully_covered": 27,
+            "partially_covered": 0,
+            "uncovered": 0
+          }
+        },
+        {
+          "file": "c/core/dc_node.c",
+          "regions": {
+            "count": 838,
+            "covered": 838,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "functions": {
+            "count": 54,
+            "covered": 54,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "instantiations": {
+            "count": 54,
+            "covered": 54,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "lines": {
+            "count": 755,
+            "covered": 755,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "branches": {
+            "count": 504,
+            "covered": 504,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "mcdc": {
+            "count": 115,
+            "covered": 115,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "mcdc_decisions": {
+            "total": 41,
+            "fully_covered": 41,
+            "partially_covered": 0,
+            "uncovered": 0
+          }
+        },
+        {
+          "file": "c/core/dc_schema.c",
+          "regions": {
+            "count": 283,
+            "covered": 283,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "functions": {
+            "count": 21,
+            "covered": 21,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "instantiations": {
+            "count": 21,
+            "covered": 21,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "lines": {
+            "count": 177,
+            "covered": 177,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "branches": {
+            "count": 198,
+            "covered": 198,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "mcdc": {
+            "count": 53,
+            "covered": 53,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "mcdc_decisions": {
+            "total": 20,
+            "fully_covered": 20,
+            "partially_covered": 0,
+            "uncovered": 0
+          }
+        },
+        {
+          "file": "c/core/dc_services.c",
+          "regions": {
+            "count": 424,
+            "covered": 424,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "functions": {
+            "count": 33,
+            "covered": 33,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "instantiations": {
+            "count": 33,
+            "covered": 33,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "lines": {
+            "count": 430,
+            "covered": 430,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "branches": {
+            "count": 278,
+            "covered": 278,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "mcdc": {
+            "count": 59,
+            "covered": 59,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "mcdc_decisions": {
+            "total": 27,
+            "fully_covered": 27,
+            "partially_covered": 0,
+            "uncovered": 0
+          }
+        },
+        {
+          "file": "c/core/dc_services.h",
+          "regions": {
+            "count": 24,
+            "covered": 24,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "functions": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "instantiations": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "lines": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "branches": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "mcdc": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "mcdc_decisions": {
+            "total": 0,
+            "fully_covered": 0,
+            "partially_covered": 0,
+            "uncovered": 0
+          }
+        },
+        {
+          "file": "c/core/dc_tiny.c",
+          "regions": {
+            "count": 235,
+            "covered": 235,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "functions": {
+            "count": 5,
+            "covered": 5,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "instantiations": {
+            "count": 5,
+            "covered": 5,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "lines": {
+            "count": 180,
+            "covered": 180,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "branches": {
+            "count": 154,
+            "covered": 154,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "mcdc": {
+            "count": 35,
+            "covered": 35,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "mcdc_decisions": {
+            "total": 13,
+            "fully_covered": 13,
+            "partially_covered": 0,
+            "uncovered": 0
+          }
+        },
+        {
+          "file": "c/core/dronecan_core.h",
+          "regions": {
+            "count": 269,
+            "covered": 269,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "functions": {
+            "count": 6,
+            "covered": 6,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "instantiations": {
+            "count": 6,
+            "covered": 6,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "lines": {
+            "count": 12,
+            "covered": 12,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "branches": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "mcdc": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "mcdc_decisions": {
+            "total": 0,
+            "fully_covered": 0,
+            "partially_covered": 0,
+            "uncovered": 0
+          }
+        }
+      ],
+      "mcdc_decisions_summary": {
+        "total": 139,
+        "fully_covered": 139,
+        "partially_covered": 0,
+        "uncovered": 0
+      }
+    },
+    "classic-wide": {
+      "description": "Classic CAN only, 2-byte schema indices, minimal libcanard shim, plus bootloader profile",
+      "defines": [],
+      "ldflags": [],
+      "totals": {
+        "regions": {
+          "count": 3061,
+          "covered": 3061,
+          "missed": 0,
+          "percent": 100.0
+        },
+        "functions": {
+          "count": 185,
+          "covered": 185,
+          "missed": 0,
+          "percent": 100.0
+        },
+        "instantiations": {
+          "count": 185,
+          "covered": 185,
+          "missed": 0,
+          "percent": 100.0
+        },
+        "lines": {
+          "count": 2421,
+          "covered": 2421,
+          "missed": 0,
+          "percent": 100.0
+        },
+        "branches": {
+          "count": 1694,
+          "covered": 1694,
+          "missed": 0,
+          "percent": 100.0
+        },
+        "mcdc": {
+          "count": 353,
+          "covered": 353,
+          "missed": 0,
+          "percent": 100.0
+        }
+      },
+      "files": [
+        {
+          "file": "c/core/dc_bits.c",
+          "regions": {
+            "count": 46,
+            "covered": 46,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "functions": {
+            "count": 9,
+            "covered": 9,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "instantiations": {
+            "count": 9,
+            "covered": 9,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "lines": {
+            "count": 96,
+            "covered": 96,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "branches": {
+            "count": 30,
+            "covered": 30,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "mcdc": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "mcdc_decisions": {
+            "total": 0,
+            "fully_covered": 0,
+            "partially_covered": 0,
+            "uncovered": 0
+          }
+        },
+        {
+          "file": "c/core/dc_canard.c",
+          "regions": {
+            "count": 239,
+            "covered": 239,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "functions": {
+            "count": 27,
+            "covered": 27,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "instantiations": {
+            "count": 27,
+            "covered": 27,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "lines": {
+            "count": 261,
+            "covered": 261,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "branches": {
+            "count": 160,
+            "covered": 160,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "mcdc": {
+            "count": 30,
+            "covered": 30,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "mcdc_decisions": {
+            "total": 9,
+            "fully_covered": 9,
+            "partially_covered": 0,
+            "uncovered": 0
+          }
+        },
+        {
+          "file": "c/core/dc_canard.h",
+          "regions": {
+            "count": 30,
+            "covered": 30,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "functions": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "instantiations": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "lines": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "branches": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "mcdc": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "mcdc_decisions": {
+            "total": 0,
+            "fully_covered": 0,
+            "partially_covered": 0,
+            "uncovered": 0
+          }
+        },
+        {
+          "file": "c/core/dc_float16.c",
+          "regions": {
+            "count": 41,
+            "covered": 41,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "functions": {
+            "count": 2,
+            "covered": 2,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "instantiations": {
+            "count": 2,
+            "covered": 2,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "lines": {
+            "count": 61,
+            "covered": 61,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "branches": {
+            "count": 28,
+            "covered": 28,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "mcdc": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "mcdc_decisions": {
+            "total": 0,
+            "fully_covered": 0,
+            "partially_covered": 0,
+            "uncovered": 0
+          }
+        },
+        {
+          "file": "c/core/dc_internal.h",
+          "regions": {
+            "count": 116,
+            "covered": 116,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "functions": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "instantiations": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "lines": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "branches": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "mcdc": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "mcdc_decisions": {
+            "total": 0,
+            "fully_covered": 0,
+            "partially_covered": 0,
+            "uncovered": 0
+          }
+        },
+        {
+          "file": "c/core/dc_interp.c",
+          "regions": {
+            "count": 603,
+            "covered": 603,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "functions": {
+            "count": 30,
+            "covered": 30,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "instantiations": {
+            "count": 30,
+            "covered": 30,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "lines": {
+            "count": 517,
+            "covered": 517,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "branches": {
+            "count": 396,
+            "covered": 396,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "mcdc": {
+            "count": 69,
+            "covered": 69,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "mcdc_decisions": {
+            "total": 27,
+            "fully_covered": 27,
+            "partially_covered": 0,
+            "uncovered": 0
+          }
+        },
+        {
+          "file": "c/core/dc_node.c",
+          "regions": {
+            "count": 799,
+            "covered": 799,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "functions": {
+            "count": 53,
+            "covered": 53,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "instantiations": {
+            "count": 53,
+            "covered": 53,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "lines": {
+            "count": 724,
+            "covered": 724,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "branches": {
+            "count": 474,
+            "covered": 474,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "mcdc": {
+            "count": 109,
+            "covered": 109,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "mcdc_decisions": {
+            "total": 38,
+            "fully_covered": 38,
+            "partially_covered": 0,
+            "uncovered": 0
+          }
+        },
+        {
+          "file": "c/core/dc_schema.c",
+          "regions": {
+            "count": 283,
+            "covered": 283,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "functions": {
+            "count": 21,
+            "covered": 21,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "instantiations": {
+            "count": 21,
+            "covered": 21,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "lines": {
+            "count": 175,
+            "covered": 175,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "branches": {
+            "count": 198,
+            "covered": 198,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "mcdc": {
+            "count": 53,
+            "covered": 53,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "mcdc_decisions": {
+            "total": 20,
+            "fully_covered": 20,
+            "partially_covered": 0,
+            "uncovered": 0
+          }
+        },
+        {
+          "file": "c/core/dc_services.c",
+          "regions": {
+            "count": 422,
+            "covered": 422,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "functions": {
+            "count": 33,
+            "covered": 33,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "instantiations": {
+            "count": 33,
+            "covered": 33,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "lines": {
+            "count": 430,
+            "covered": 430,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "branches": {
+            "count": 276,
+            "covered": 276,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "mcdc": {
+            "count": 59,
+            "covered": 59,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "mcdc_decisions": {
+            "total": 27,
+            "fully_covered": 27,
+            "partially_covered": 0,
+            "uncovered": 0
+          }
+        },
+        {
+          "file": "c/core/dc_services.h",
+          "regions": {
+            "count": 24,
+            "covered": 24,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "functions": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "instantiations": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "lines": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "branches": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "mcdc": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "mcdc_decisions": {
+            "total": 0,
+            "fully_covered": 0,
+            "partially_covered": 0,
+            "uncovered": 0
+          }
+        },
+        {
+          "file": "c/core/dc_tiny.c",
+          "regions": {
+            "count": 200,
+            "covered": 200,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "functions": {
+            "count": 4,
+            "covered": 4,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "instantiations": {
+            "count": 4,
+            "covered": 4,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "lines": {
+            "count": 145,
+            "covered": 145,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "branches": {
+            "count": 132,
+            "covered": 132,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "mcdc": {
+            "count": 33,
+            "covered": 33,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "mcdc_decisions": {
+            "total": 12,
+            "fully_covered": 12,
+            "partially_covered": 0,
+            "uncovered": 0
+          }
+        },
+        {
+          "file": "c/core/dronecan_core.h",
+          "regions": {
+            "count": 258,
+            "covered": 258,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "functions": {
+            "count": 6,
+            "covered": 6,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "instantiations": {
+            "count": 6,
+            "covered": 6,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "lines": {
+            "count": 12,
+            "covered": 12,
+            "missed": 0,
+            "percent": 100.0
+          },
+          "branches": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "mcdc": {
+            "count": 0,
+            "covered": 0,
+            "missed": 0,
+            "percent": null
+          },
+          "mcdc_decisions": {
+            "total": 0,
+            "fully_covered": 0,
+            "partially_covered": 0,
+            "uncovered": 0
+          }
+        }
+      ],
+      "mcdc_decisions_summary": {
+        "total": 133,
+        "fully_covered": 133,
+        "partially_covered": 0,
+        "uncovered": 0
+      }
+    }
+  }
+}

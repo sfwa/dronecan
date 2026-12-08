@@ -1,0 +1,5 @@
+# Variable struct combining 8-bit leading run, nested variable compound, and static/dynamic arrays of variable compounds.
+uint8 h
+InnerVar sub
+InnerVar[2] stat_sub
+InnerVar[<=2] dyn_sub

@@ -1,0 +1,299 @@
+# DO-178C 6.4.4.3.d Deactivated Code & Compile-Time Configuration Registry for sfwa/dronecan.
+# Every non-guard #if/#ifdef/#elif directive in c/core/ is documented and audited here.
+schema_version = 1
+
+[[entry]]
+id = "DEACT-001"
+kind = "compile_option"
+symbol = "DC_PROFILE_BOOTLOADER"
+files = ["c/core/dc_bits.c", "c/core/dc_node.c", "c/core/dc_tiny.c", "c/core/dronecan_core.h"]
+rationale = "Selects between full-profile node build (0: nibble-table CRC-16, aligned dc_wr_u32 fast path, dc_node multi-session transport) and minimal bootloader build (1: bitwise CRC-16, zero-libc dc_copy/dc_zero, dc_tiny single-buffer transport)."
+verification = "Both profiles compiled and verified at 100% region/line/branch/MC/DC in coverage configs 'default' and 'classic-wide', and cross-compiled for Cortex-M7."
+
+[[entry]]
+id = "DEACT-002"
+kind = "compile_option"
+symbol = "DC_FRAME_CLASSIC"
+files = ["c/core/dc_node.c", "c/core/dronecan_core.h"]
+rationale = "Enables classic 8-byte CAN 2.0B framing support; disabling reduces code size in CAN FD-only builds."
+verification = "Active (=1) in all coverage, host-test, and embedded builds; FD-only deactivation verified by inspection and Python transport build tests."
+
+[[entry]]
+id = "DEACT-003"
+kind = "compile_option"
+symbol = "DC_FRAME_FD"
+files = ["c/core/dc_canard.c", "c/core/dc_canard.h", "c/core/dc_node.c", "c/core/dc_services.c", "c/core/dc_tiny.c", "c/core/dronecan_core.h"]
+rationale = "Enables 64-byte CAN FD frame storage, DLC rounding/padding, and CAN FD allocation/shim behavior."
+verification = "Both enabled (=1 in 'default') and disabled (=0 in 'classic-wide') branches verified at 100% region/line/branch/MC/DC."
+
+[[entry]]
+id = "DEACT-004"
+kind = "compile_option"
+symbol = "DC_FEATURE_WIDE"
+files = ["c/core/dc_bits.c", "c/core/dc_interp.c", "c/core/dc_schema.c", "c/core/dronecan_core.h"]
+rationale = "Enables 33-bit to 64-bit scalar fields, dc_wr/dc_rd 64-bit accessors, and 64-bit interpreter raw registers; disabling shrinks code on 32-bit-only schemas."
+verification = "Active (=1) and verified at 100% MC/DC in 'default' and 'classic-wide'; 32-bit-only deactivation verified by schema validation tests."
+
+[[entry]]
+id = "DEACT-005"
+kind = "compile_option"
+symbol = "DC_FEATURE_FLOAT16"
+files = ["c/core/dc_float16.c", "c/core/dc_interp.c", "c/core/dc_schema.c", "c/core/dronecan_core.h"]
+rationale = "Enables IEEE-754 binary16 conversion (dc_float_to_half, dc_half_to_float) and schema float16 field handling."
+verification = "Active (=1) and verified at 100% MC/DC across all coverage configs."
+
+[[entry]]
+id = "DEACT-006"
+kind = "compile_option"
+symbol = "DC_FEATURE_UNION"
+files = ["c/core/dc_interp.c", "c/core/dc_schema.c", "c/core/dronecan_core.h"]
+rationale = "Enables DSDL @union tagged-union validation and encoding/decoding in the schema interpreter."
+verification = "Active (=1) and verified at 100% MC/DC across all coverage configs."
+
+[[entry]]
+id = "DEACT-007"
+kind = "compile_option"
+symbol = "DC_FEATURE_STRUCT_ARRAYS"
+files = ["c/core/dc_interp.c", "c/core/dc_schema.c", "c/core/dronecan_core.h"]
+rationale = "Enables arrays of nested compound structs in the schema validator and interpreter."
+verification = "Active (=1) and verified at 100% MC/DC across all coverage configs."
+
+[[entry]]
+id = "DEACT-008"
+kind = "compile_option"
+symbol = "DC_FEATURE_TAO_OPEN"
+files = ["c/core/dc_interp.c", "c/core/dronecan_core.h"]
+rationale = "Enables TAO decoding of variable-length compound elements via element probing and partial-item rollback."
+verification = "Active (=1) and verified at 100% MC/DC across all coverage configs."
+
+[[entry]]
+id = "DEACT-009"
+kind = "compile_option"
+symbol = "DC_FEATURE_INTERPRETER"
+files = ["c/core/dronecan_core.h"]
+rationale = "Selects whether the schema interpreter public declarations and dc_schema_t types are exposed."
+verification = "Enabled (=1) in dronecan_core and disabled (=0) in dronecan_bootloader."
+
+[[entry]]
+id = "DEACT-010"
+kind = "compile_option"
+symbol = "DC_FEATURE_ENCODE"
+files = ["c/core/dc_interp.c", "c/core/dronecan_core.h"]
+rationale = "Enables encoding paths in the schema interpreter; decode-only firmware may compile out encoder logic."
+verification = "Active (=1) and verified at 100% MC/DC across all coverage configs."
+
+[[entry]]
+id = "DEACT-011"
+kind = "compile_option"
+symbol = "DC_FEATURE_DECODE"
+files = ["c/core/dc_interp.c", "c/core/dronecan_core.h"]
+rationale = "Enables decoding paths in the schema interpreter; encode-only firmware may compile out decoder logic."
+verification = "Active (=1) and verified at 100% MC/DC across all coverage configs."
+
+[[entry]]
+id = "DEACT-012"
+kind = "compile_option"
+symbol = "DC_FEATURE_VALUES"
+files = ["c/core/dc_interp.c", "c/core/dronecan_core.h"]
+rationale = "Enables the dynamic value-list tier (dc_encode_values*, dc_decode_values*), which uses double precision; disabled on single-precision Cortex-M targets to preserve zero double soft-float."
+verification = "Enabled (=1) verified at 100% MC/DC in 'default' and 'classic-wide'; disabled (=0) verified for zero __aeabi_d* soft-float symbols in embedded Cortex-M7, resources, host-tests, and QEMU target-test builds."
+
+[[entry]]
+id = "DEACT-013"
+kind = "compile_option"
+symbol = "DC_FEATURE_DYNAMIC"
+files = ["c/core/dc_node.c", "c/core/dronecan_core.h"]
+rationale = "Enables promiscuous/dynamic RX acceptance, hash-indexed dynamic sessions, and block-chained reassembly shared with the TX pool."
+verification = "Active (=1) and verified at 100% MC/DC across all coverage configs; required when DC_FEATURE_CANARD_SHIM=1."
+
+[[entry]]
+id = "DEACT-014"
+kind = "compile_option"
+symbol = "DC_FEATURE_SERVICES"
+files = ["c/core/dc_services.c", "c/core/dc_services.h"]
+rationale = "Enables built-in NodeStatus publication and GetNodeInfo server handling."
+verification = "Active (=1) in dronecan_core and verified at 100% MC/DC; disabled (=0) in dronecan_bootloader."
+
+[[entry]]
+id = "DEACT-015"
+kind = "compile_option"
+symbol = "DC_FEATURE_ALLOCATION"
+files = ["c/core/dc_services.c", "c/core/dc_services.h"]
+rationale = "Enables dynamic node ID allocation client state machine (allocatee rules A-E)."
+verification = "Active (=1) in dronecan_core and verified at 100% MC/DC."
+
+[[entry]]
+id = "DEACT-016"
+kind = "compile_option"
+symbol = "DC_FEATURE_ALLOCATOR"
+files = ["c/core/dc_services.c", "c/core/dc_services.h"]
+rationale = "Enables centralized dynamic node ID allocator server, passive NodeStatus/GetNodeInfo discovery, and allocation table APIs."
+verification = "Active (=1) in dronecan_core and verified at 100% MC/DC."
+
+[[entry]]
+id = "DEACT-017"
+kind = "compile_option"
+symbol = "DC_FEATURE_CANARD_SHIM"
+files = ["c/core/dc_canard.c", "c/core/dc_canard.h"]
+rationale = "Enables the libcanard 0.2 compatibility API layer on top of dc_node."
+verification = "Active (=1) in dronecan_core and verified at 100% MC/DC; disabled (=0) in dronecan_bootloader."
+
+[[entry]]
+id = "DEACT-018"
+kind = "compile_option"
+symbol = "DC_SCHEMA_INDEX_BYTES"
+files = ["c/core/dc_schema.c", "c/core/dronecan_core.h"]
+rationale = "Selects schema field descriptor index width: 1 (u8), 2 (u16), or 0 (runtime selection from blob header flags)."
+verification = "Width 1 verified at 100% MC/DC in 'default' and width 2 verified at 100% MC/DC in 'classic-wide'."
+
+[[entry]]
+id = "DEACT-019"
+kind = "compile_option"
+symbol = "DC_MAX_DEPTH"
+files = ["c/core/dronecan_core.h"]
+rationale = "Sets the compile-time upper bound on interpreter nesting stack depth (default 12)."
+verification = "Default (=12) verified in schema depth validation and interpreter stack bounds tests."
+
+[[entry]]
+id = "DEACT-020"
+kind = "compile_option"
+symbol = "DC_MAX_IFACES"
+files = ["c/core/dronecan_core.h"]
+rationale = "Sets the maximum number of redundant CAN interfaces per dc_node_t instance (default 2)."
+verification = "Default (=2) verified in redundant-interface failover and configuration validation tests."
+
+[[entry]]
+id = "DEACT-021"
+kind = "compile_option"
+symbol = "DC_DYNAMIC_BUCKETS"
+files = ["c/core/dronecan_core.h"]
+rationale = "Sets the power-of-two hash table bucket count for dynamic RX sessions (default 32)."
+verification = "Default (=32) verified in dynamic pool session lookup and collision tests."
+
+[[entry]]
+id = "DEACT-022"
+kind = "compile_option"
+symbol = "DC_TX_TIMEOUT_US"
+files = ["c/core/dronecan_core.h"]
+rationale = "Sets the default transmit queue frame expiration period in microseconds (default 1000000 us)."
+verification = "Default (=1000000 us) verified in TX queue deadline expiration tests."
+
+[[entry]]
+id = "DEACT-023"
+kind = "compile_option"
+symbol = "DC_REQUEST_TIMEOUT_US"
+files = ["c/core/dronecan_core.h"]
+rationale = "Sets the default service request timeout in microseconds (default 1000000 us)."
+verification = "Default (=1000000 us) verified in pending service request timeout tests."
+
+[[entry]]
+id = "DEACT-024"
+kind = "compile_option"
+symbol = "DC_TINY_TIMEOUT_MS"
+files = ["c/core/dronecan_core.h"]
+rationale = "Sets the bootloader single-session transfer timeout in milliseconds (default 2000 ms)."
+verification = "Default (=2000 ms) verified in bootloader dc_tiny timeout tests."
+
+[[entry]]
+id = "DEACT-025"
+kind = "compile_option"
+symbol = "DC_NODE_STATUS_PRIORITY"
+files = ["c/core/dc_services.h"]
+rationale = "Configures default transfer priority for periodic uavcan.protocol.NodeStatus broadcasts (default 24)."
+verification = "Default (=24) verified in NodeStatus publication tests."
+
+[[entry]]
+id = "DEACT-026"
+kind = "compile_option"
+symbol = "DC_ALLOCATOR_MAX_ENTRIES"
+files = ["c/core/dc_services.h"]
+rationale = "Sets static allocation table entry capacity in dc_services_t (default 32)."
+verification = "Default (=32) verified in allocator table capacity, eviction, and lookup tests."
+
+[[entry]]
+id = "DEACT-027"
+kind = "compile_option"
+symbol = "DC_ALLOCATOR_MIN_NODE_ID"
+files = ["c/core/dc_services.h"]
+rationale = "Sets default lower bound for dynamic node ID assignment (default 1)."
+verification = "Default (=1) and runtime override allocator_min_id verified in allocator tests."
+
+[[entry]]
+id = "DEACT-028"
+kind = "compile_option"
+symbol = "DC_ALLOCATOR_MAX_NODE_ID"
+files = ["c/core/dc_services.h"]
+rationale = "Sets default upper bound for dynamic node ID assignment (default 125)."
+verification = "Default (=125) and runtime override allocator_max_id verified in allocator tests."
+
+[[entry]]
+id = "DEACT-029"
+kind = "compile_option"
+symbol = "CANARD_ENABLE_CANFD"
+files = ["c/core/dc_canard.c", "c/core/dc_canard.h"]
+rationale = "Selects libcanard 0.2 CAN FD function signatures and 64-byte frame support in the compatibility shim."
+verification = "Both enabled (=1 in 'default') and disabled (=0 in 'classic-wide') verified at 100% MC/DC."
+
+[[entry]]
+id = "DEACT-030"
+kind = "compile_option"
+symbol = "CANARD_MULTI_IFACE"
+files = ["c/core/dc_canard.c", "c/core/dc_canard.h"]
+rationale = "Enables iface_mask field and per-interface TX queue peek/pop in the libcanard shim."
+verification = "Both enabled (=1 in 'default') and disabled (=0 in 'classic-wide') verified at 100% MC/DC."
+
+[[entry]]
+id = "DEACT-031"
+kind = "compile_option"
+symbol = "CANARD_ENABLE_DEADLINE"
+files = ["c/core/dc_canard.c", "c/core/dc_canard.h"]
+rationale = "Enables TX frame deadline_usec parameter and canardPeekTxQueueDeadline in the libcanard shim."
+verification = "Both enabled (=1 in 'default') and disabled (=0 in 'classic-wide') verified at 100% MC/DC."
+
+[[entry]]
+id = "DEACT-032"
+kind = "compile_option"
+symbol = "CANARD_ENABLE_TAO_OPTION"
+files = ["c/core/dc_canard.c", "c/core/dc_canard.h"]
+rationale = "Enables explicit tao_disabled parameter in libcanard shim RX transfers and TX helper APIs."
+verification = "Both enabled (=1 in 'default') and disabled (=0 in 'classic-wide') verified at 100% MC/DC."
+
+[[entry]]
+id = "DEACT-033"
+kind = "compile_option"
+symbol = "CANARD_ASSERT"
+files = ["c/core/dc_canard.h"]
+rationale = "Compatibility macro required by downstream libcanard 0.2 callers; defaults to no-op ((void)0)."
+verification = "Default no-op active across all builds; never invokes libc abort()."
+
+[[entry]]
+id = "DEACT-034"
+kind = "compile_option"
+symbol = "DC_CANARD_BUFFER_SIZE"
+files = ["c/core/dc_canard.c"]
+rationale = "Configures the libcanard shim contiguous delivery buffer size (default 512 bytes; compile-time guarded against 16-bit overflow)."
+verification = "Default (=512) verified in libcanard shim single- and multi-frame RX/TX tests."
+
+[[entry]]
+id = "DEACT-035"
+kind = "compile_option"
+symbol = "DC_CANARD_SEED_CACHE"
+files = ["c/core/dc_canard.h"]
+rationale = "Sets the number of cached 64-bit signature to 16-bit CRC seed mappings in CanardInstance (default 8)."
+verification = "Default (=8) verified in seed cache hit, miss, and wrap-around eviction tests."
+
+[[entry]]
+id = "DEACT-036"
+kind = "defensive_code"
+symbol = "DC_ENABLE_TEST_HOOKS"
+files = ["c/core/dc_node.c"]
+rationale = "Exposes host-only verification wrappers (dc_test_node_arena_size_limit, dc_test_node_init_limit) to exercise 32-bit SIZE_MAX arena overflow guards on 64-bit coverage hosts; strictly omitted (=0) from production and embedded flight builds."
+verification = "Enabled (=1) in host coverage configs (100% MC/DC); disabled (=0) and absent in Cortex-M7 embedded and QEMU target-test builds."
+
+[[entry]]
+id = "DEACT-037"
+kind = "compile_option"
+symbol = "DC_ALLOCATOR_STATUS_SENDERS"
+files = ["c/core/dc_services.h"]
+rationale = "Sets the NodeStatus receive session count in DC_SERVICES_ALLOCATOR_SUBSCRIPTIONS (default 127, one per node ID; can be reduced on bounded buses)."
+verification = "Overridden (=4) in tests/c/test_services.c and default (=127) verified in Python/C allocator integration tests."

@@ -27,66 +27,67 @@ AREAS = [
 # Root causes, matched against failing cases.  Each entry: (key, impls, predicate, title, explanation, spec ref)
 FINDINGS = [
     ('int-saturation', {'libcanard'}, lambda c: c['id'].startswith(('cast.sat_u', 'cast.sat_i')),
-     'Saturated integers are masked, not clamped',
-     'dsdlc never reads the cast mode; `canardEncodeScalar` keeps the low bits, so 200 in a saturated `uint7` '
-     'encodes as 72 and 32767 in a saturated `int13` as -1.',
+     'Saturated integers are masked instead of clamped',
+     '`dronecan_dsdlc` ignores DSDL cast modes, and `canardEncodeScalar` truncates to the low bits. '
+     'Consequently, `200` in a saturated `uint7` encodes as `72`, and `32767` in a saturated `int13` encodes as `-1`.',
      'Ch. 3, Cast mode'),
     ('f16-overflow', {'libcanard'}, lambda c: c['id'].startswith('cast.sat_f16.') and c['id'].split('.')[-1] in ('65520', '70000', 'neg70000'),
      'Saturated float16 overflows to infinity',
-     '`canardConvertNativeFloatToFloat16` has no saturation, so finite values beyond the float16 range become '
-     '±inf instead of ±65504.',
+     '`canardConvertNativeFloatToFloat16` does not implement saturated mode, so finite values exceeding the '
+     'binary16 range encode as ±inf instead of ±65504.',
      'Ch. 3, Cast mode'),
     ('f-inf-clamped', {'pydronecan'}, lambda c: c['id'] in ('cast.sat_f16.inf', 'cast.sat_f16.neg_inf', 'cast.sat_f32.inf'),
      'Saturated floats clamp infinity',
-     '`transport.cast()` clamps any value above the range, including ±inf, to ±max. The spec says '
-     'infinity is preserved.',
+     '`transport.cast()` clamps any value outside the finite range, including ±inf, to ±max. '
+     'The specification requires infinities to be preserved.',
      'Ch. 3, Cast mode'),
     ('f16-trunc-early-inf', {'pydronecan', 'libuavcan'}, lambda c: c['id'] == 'cast.trunc_f16.65519',
      'Truncated float16 overflows before rounding',
-     'Values above 65504 become infinity even when they round down to 65504 (65519 encodes as +inf). '
-     'The spec says only that "overflow during downcasting" gives infinity.',
+     'Finite inputs greater than 65504 convert to infinity even when rounding yields 65504 '
+     '(for example, `65519` encodes as `+inf`). The upstream specification states only that '
+     '"overflow during downcasting" produces infinity without specifying pre- or post-rounding evaluation.',
      'Ch. 3, Cast mode (ambiguous)'),
     ('tao-last-element', {'libcanard'}, lambda c: c['id'] in ('spec.X.classic', 'tao.static_tail.classic'),
-     'No TAO for the last element of an array of structures',
-     'dsdlc passes `false` (or `tao && i==len`, which is never true inside its loop) to the last element, so the '
-     'element keeps a length field that pydronecan and libuavcan omit. Spec example X shows TAO applied. Encoding '
-     'and decoding both disagree with the other two libraries on classic CAN.',
-     'Ch. 3, Dynamic arrays (example X)'),
+     'TAO omitted on the final element of an array of structures',
+     '`dronecan_dsdlc` passes `false` (or `tao && i == len`, which is always false inside `0..len-1`) when '
+     'processing the final element of a struct array, retaining a length prefix that `pydronecan` and `libuavcan` omit. '
+     'Chapter 3 Example X requires TAO on that element. Both encoding and decoding disagree with the other libraries on classic CAN.',
+     'Ch. 3, Dynamic arrays (Example X)'),
     ('tao-empty', {'libcanard'}, lambda c: c['id'] == 'spec.Z.empty.classic',
-     'An empty payload is rejected when it is only a TAO array of structures',
-     'dsdlc bounds its TAO item loop with `(payload_len*8)-7` in unsigned arithmetic, so a zero-length payload '
-     'wraps to about 2^32 bits, the loop reads past the end and the decode fails. Zero items is a valid TAO '
-     'array. Seen in the published DSDL as an empty `uavcan.equipment.actuator.ArrayCommand` or '
-     '`uavcan.equipment.indication.LightsCommand`.',
+     'Empty payload rejected for a TAO array of structures',
+     '`dronecan_dsdlc` bounds its TAO decode loop with `(payload_len * 8) - 7` using unsigned arithmetic. '
+     'For a zero-byte payload, this underflows to `UINT32_MAX - 6`, causing out-of-bounds reads and decode failure. '
+     'Zero elements is a valid TAO array (for example, an empty `uavcan.equipment.actuator.ArrayCommand` or '
+     '`uavcan.equipment.indication.LightsCommand`).',
      'Ch. 3, Dynamic arrays (TAO rule 3)'),
     ('array-over-max', {'pydronecan'}, lambda c: c['id'] in ('dec.array_len', 'dec.tao_over_max'),
-     'Arrays longer than their maximum are accepted',
-     'pydronecan decodes a length field above the maximum, and keeps reading TAO items past the maximum.',
-     'Ch. 3 (silent); design rule 7'),
+     'Dynamic arrays exceeding DSDL max length are accepted',
+     '`pydronecan` accepts explicit length prefixes greater than the declared maximum and reads TAO elements past the maximum.',
+     'Ch. 3 (unspecified); receive policy'),
     ('strict-trailing', {'libcanard'}, lambda c: c['id'].startswith('dec.trailing.'),
-     'Trailing bytes on classic CAN are rejected',
-     'dsdlc requires the decoded length to equal the payload length exactly on classic CAN. The spec is silent; '
-     'the receive policy accepts the message.',
-     'Ch. 3 (silent); receive policy'),
+     'Trailing payload bytes on classic CAN are rejected',
+     '`dronecan_dsdlc` requires the decoded bit length to match the payload length exactly on classic CAN. '
+     'The upstream specification is silent; the receive policy accepts trailing bytes.',
+     'Ch. 3 (unspecified); receive policy'),
     ('strict-partial', {'pydronecan', 'libcanard'}, lambda c: c['id'] == 'dec.tao_partial',
-     'A TAO array ending in a partial item is rejected',
-     'Both reject the whole message; the receive policy keeps the complete items and drops the partial one, as '
-     'libuavcan does.',
-     'Ch. 3 (silent); receive policy'),
+     'TAO array with an incomplete trailing element is rejected',
+     'Both implementations reject the entire message. The receive policy retains all complete elements '
+     'and discards the incomplete trailing bits, matching `libuavcan`.',
+     'Ch. 3 (unspecified); receive policy'),
     ('rx-duplicate', {'pydronecan', 'libcanard'}, lambda c: c['id'] == 'rx.duplicate',
-     'Repeated single-frame transfers are delivered twice',
-     'libcanard delivers single-frame transfers before checking the transfer ID against the receiver state. '
-     'pydronecan keeps no receiver state at all (its TransferManager only reassembles frames).',
+     'Duplicate single-frame transfers are delivered twice',
+     '`libcanard` delivers single-frame transfers before checking transfer ID deduplication state. '
+     '`pydronecan` maintains no per-stream receiver state (`TransferManager` performs reassembly only).',
      'Ch. 4.1, Reception'),
     ('rx-mixed-fd', {'pydronecan', 'libcanard', 'libuavcan'}, lambda c: c['id'] == 'rx.fd.mixed',
-     'Transfers mixing CAN FD and classic frames are rejected',
-     'pydronecan switches TAO off for the whole transfer when any frame is CAN FD, so the classic-encoded payload '
-     'fails to decode. The receive policy accepts such transfers.',
-     'Ch. 4.4 (silent); receive policy'),
+     'Multi-frame transfers mixing CAN FD and classic CAN frames are rejected',
+     '`pydronecan` disables TAO for the entire transfer whenever any constituent frame uses CAN FD, '
+     'causing classic-encoded payloads to fail decoding. The receive policy accepts mixed-format transfers.',
+     'Ch. 4.4 (unspecified); receive policy'),
 ]
 
 NOTES = {
-    ('pydronecan', 'rx.missed_start'): 'Dropped because TransferManager ignores frames without a start; it keeps no transfer ID state.',
+    ('pydronecan', 'rx.missed_start'): 'Dropped because `TransferManager` ignores frames without SOT set; no transfer ID state is tracked.',
 }
 
 
@@ -231,25 +232,29 @@ def write(here, results, dsdl_dirs):
     nsig, sigs = signature_check(results, dsdl_dirs)
     today = datetime.date.today().isoformat()
     L = []
-    L.append('# DroneCAN conformance report (Phase 0)')
+    L.append('# DroneCAN Conformance Report')
     L.append('')
-    L.append('Generated %s by `conformance/run.py`. It measures pydronecan, libcanard with dronecan_dsdlc output, '
-             'and libuavcan against the [DroneCAN specification](https://dronecan.github.io/Specification/1._Introduction/) '
-             'and the rules adopted in the design doc where the spec is silent. Vectors are written by hand from those '
-             'rules (`make_vectors.py`); no expected value comes from an implementation under test.' % today)
+    L.append('Generated %s by `conformance/run.py`. This report evaluates `pydronecan`, `libcanard` with '
+             '`dronecan_dsdlc`, `libuavcan`, and `sfwa-dronecan` against the consolidated DroneCAN specification '
+             '([SPECIFICATION.md](SPECIFICATION.md)), including the decode and interoperability rules adopted where '
+             'the upstream [DroneCAN specification](https://dronecan.github.io/Specification/1._Introduction/) is '
+             'silent or ambiguous. Expected wire bytes are constructed directly from those rules in `make_vectors.py`; '
+             'no expected output is derived from an implementation under test.' % today)
     L.append('')
-    L.append('The last five columns are the new library: the interpreter through its struct tier and its value-list '
-             'tier, the generated fast path, and fast-path view decoding (decode only, so encode halves show n/a). '
-             'Transport cases run the libcanard transport harness unchanged against the new library\'s libcanard '
-             'shim (no libcanard sources linked), so they test its transport; every tier shares it, so the four '
-             'C columns show the same transport results. The bootloader transport profile is tested separately in '
-             'the repository tests. The Python column is the pydronecan-compatible `dronecan` package: '
-             'pydronecan\'s own harness run unchanged on it for serialization, and its Node (receiving through the C '
-             'transport) for transport.')
+    L.append('The final five columns report `sfwa-dronecan`: the interpreter via its C struct API, the interpreter '
+             'via its value-list API, the generated fast-path codecs, fast-path view decoding (decode only; encode '
+             'halves are marked `n/a`), and the `pydronecan`-compatible Python package. Transport vectors execute the '
+             '`libcanard` transport harness unmodified against `sfwa-dronecan`\'s `libcanard` shim (with no `libcanard` '
+             'sources linked). Because all four C codec tiers share the same transport implementation, their transport '
+             'columns are identical. The bootloader transport profile (`dc_tiny_*`) is verified separately in `tests/`. '
+             'The Python column runs `pydronecan`\'s serialization harness unmodified on `sfwa-dronecan`\'s `dronecan` '
+             'package and executes transport vectors through `Node` (backed by the C11 transport).')
     L.append('')
-    L.append('Receive policy: a receiver accepts a sender\'s deviation wherever the message can still be stored '
-             'faithfully (trailing bytes, a partial TAO item, a transfer mixing CAN FD and classic frames), and rejects '
-             'it otherwise (a union tag or array length out of range, a short payload). Senders never deviate.')
+    L.append('**Receive policy:** Receivers accept sender deviations whenever the decoded message remains unambiguous '
+             '(trailing payload bytes on classic CAN, an incomplete trailing TAO element, or a multi-frame transfer '
+             'mixing CAN FD and classic CAN frames). Receivers reject malformed payloads that cannot be represented '
+             'within DSDL bounds (out-of-range union tags, out-of-range array lengths, and truncated payloads). '
+             'Encoders emit strictly conforming wire representations.')
     L.append('')
     L.append('| Upstream | Commit |')
     L.append('| --- | --- |')
@@ -283,16 +288,17 @@ def write(here, results, dsdl_dirs):
     L.append('')
     decode_only = {impl: [r['case']['id'] for r in rows if r['out'][impl][1].startswith('decode only')]
                    for impl, _ in IMPLS}
-    L.append('For %d cases in libcanard and %d in libuavcan the input cannot be stored in the native field type '
-             '(for example -1 in a `uint8_t`, or 1e39 in a `float`), so only the decode half runs and counts.'
+    L.append('In %d cases for `libcanard` and %d cases for `libuavcan`, the test input cannot be represented in the '
+             'native C/C++ field type (for example, `-1` in `uint8_t` or `1e39` in `float`), so only the decode half '
+             'is executed and scored.'
              % (len(decode_only['libcanard']), len(decode_only['libuavcan'])))
     L.append('')
 
     # Deviations ----------------------------------------------------------
     L.append('## Deviations')
     L.append('')
-    L.append('Each failing case is assigned to a root cause below. A root cause lists only the libraries whose cases '
-             'actually failed in this run.')
+    L.append('Each failing test case is categorized by root cause below. Each row lists only the libraries that '
+             'failed during this run.')
     L.append('')
     L.append('| Deviation | Spec reference | Libraries | Cases |')
     L.append('| --- | --- | --- | --- |')
@@ -331,55 +337,54 @@ def write(here, results, dsdl_dirs):
         L.append('')
 
     # Spec issues -----------------------------------------------------------
-    L.append('## Spec issues the suite exposed')
+    L.append('## Specification Gaps and Ambiguities')
     L.append('')
-    L.append('| Issue | Evidence | Proposed rule |')
+    L.append('| Issue | Empirical evidence | Adopted rule |')
     L.append('| --- | --- | --- |')
-    L.append('| "Minimum bit length" is never defined. Examples E and X only work if a dynamic array counts as zero bits. | '
-             'All three libraries count it as zero; every chapter 3 example passes on that basis. | Define it: a dynamic array '
-             'counts as zero bits for the TAO test. (Replaces the design doc\'s earlier rule 5 and issue 2.) |')
-    L.append('| No float16 rounding mode. | All three libraries round ties away from zero (cases `*.tie_*`). | Settled: '
-             'ties away from zero, matching every deployed node. |')
-    L.append('| "Overflow" for truncated floats is ambiguous: before or after rounding? | pydronecan and libuavcan give +inf '
-             'for 65519 in a truncated float16; libcanard gives 65504. | Overflow means the rounded result exceeds the '
-             'range (IEEE behaviour). |')
-    L.append('| `OVERRIDE_SIGNATURE` is not in the spec, but %d types in the DSDL repository use it. | Their published '
-             'signature differs from the one their definition produces; all three libraries honour the directive. | '
-             'Document the directive in chapter 3, or fix the vendor definitions. |' % len(expo['override_signature']))
+    L.append('| "Minimum bit length" for TAO eligibility is undefined. Chapter 3 Examples E and X require dynamic arrays to contribute zero bits. | '
+             'All three upstream libraries count dynamic arrays as 0 bits; every Chapter 3 example passes under this rule. | '
+             'A dynamic array contributes 0 bits to the enclosing type\'s minimum bit length for TAO eligibility. |')
+    L.append('| No IEEE 754 binary16 rounding mode is specified. | '
+             'All three upstream libraries round halfway cases away from zero (`*.tie_*`). | '
+             'Round ties away from zero to match deployed DroneCAN nodes. |')
+    L.append('| Overflow evaluation order for truncated floats is ambiguous (before vs. after rounding). | '
+             '`pydronecan` and `libuavcan` encode `65519` as `+inf` in truncated `float16`; `libcanard` encodes `65504`. | '
+             'Evaluate overflow after rounding, matching IEEE 754 behavior. |')
+    L.append('| The `OVERRIDE_SIGNATURE` directive is omitted from the specification despite being used by %d types in `dronecan/DSDL`. | '
+             'Published wire signatures for those types differ from their normalized definitions; all three upstream libraries support the directive. | '
+             'Document `@override_signature` / `OVERRIDE_SIGNATURE` in Chapter 3 (replaces the base DSDL signature prior to nested-type extension). |' % len(expo['override_signature']))
     L.append('')
 
     # Exposure ---------------------------------------------------------------
-    L.append('## Exposure in the published DSDL')
+    L.append('## Impact on Published DSDL Types')
     L.append('')
-    L.append('Computed from the %d types with a default data type ID in the DSDL repository.' % expo['types'])
+    L.append('Computed across the %d types with default data type IDs in `dronecan/DSDL`.' % expo['types'])
     L.append('')
     tao_list = ', '.join('`%s`' % t for t in expo['dsdlc_tao']) or 'none'
-    L.append('- **dsdlc TAO deviation:** %d type(s) reach an array of structures whose last element is encoded '
-             'differently: %s.' % (len(expo['dsdlc_tao']), tao_list))
-    L.append('- **libcanard integer masking:** %d type(s) contain a saturated integer narrower than its C type; '
-             'out-of-range values in these wrap instead of clamping.' % len(expo['saturated_narrow_int']))
-    L.append('- **float16 behaviour:** %d type(s) contain float16 fields.' % len(expo['float16']))
-    L.append('- **OVERRIDE_SIGNATURE:** %s.' % ', '.join('`%s`' % t for t in expo['override_signature']))
+    L.append('- **`dronecan_dsdlc` TAO deviation:** %d type(s) contain a trailing array of structures whose final element encodes differently: %s.' % (len(expo['dsdlc_tao']), tao_list))
+    L.append('- **`libcanard` integer masking:** %d type(s) contain a saturated integer narrower than its C storage type; out-of-range inputs wrap modulo 2^N instead of clamping.' % len(expo['saturated_narrow_int']))
+    L.append('- **`float16` conversion:** %d type(s) contain `float16` fields.' % len(expo['float16']))
+    L.append('- **`OVERRIDE_SIGNATURE`:** %s.' % ', '.join('`%s`' % t for t in expo['override_signature']))
     L.append('')
 
     # Signatures --------------------------------------------------------------
-    L.append('## Signatures')
+    L.append('## Data Type Signatures')
     L.append('')
-    L.append('Every library\'s compiled-in data type signature was compared with an independent implementation of the '
-             'chapter 3 algorithm (`lib/dsdl_mini.py`). dsdlc and libuavcan both use pydronecan\'s parser to compute '
-             'signatures, so this independent check is the only one of the three that is not circular.')
+    L.append('Each library\'s compiled data type signatures were verified against an independent implementation of the '
+             'Chapter 3 signature algorithm (`lib/dsdl_mini.py`). Because `dronecan_dsdlc` and `libuavcan` reuse '
+             '`pydronecan`\'s parser to compute signatures, this reference check provides independent verification.')
     L.append('')
     for impl, label in IMPLS:
         s = sigs[impl]
         extra = ''
         if s['missing']:
-            extra = ' Not loaded: %s (pydronecan\'s default `load_dsdl` skips the `mppt` namespace).' % ', '.join(
+            extra = ' Not loaded: %s (`pydronecan`\'s default `load_dsdl` omits the `mppt` namespace).' % ', '.join(
                 '`%s`' % m for m in s['missing'])
         L.append('- %s: %d checked, %d mismatches.%s' % (label, s['checked'], len(s['mismatch']), extra))
     L.append('')
 
     # Case table ----------------------------------------------------------------
-    L.append('## All cases')
+    L.append('## Complete Vector Results')
     L.append('')
     L.append('| Case | Rule | ' + ' | '.join(label for _, label in IMPLS) + ' |')
     L.append('| --- | --- |' + ' --- |' * len(IMPLS))
@@ -404,20 +409,19 @@ def write(here, results, dsdl_dirs):
         L.append('')
 
     # Method ---------------------------------------------------------------------
-    L.append('## Method and limits')
+    L.append('## Methodology and Scope Limits')
     L.append('')
-    L.append('- **Serialization.** Each case encodes a value and decodes the expected bytes. pydronecan uses '
-             '`CompoundValue._pack/_unpack` with TAO on for classic CAN and off for CAN FD, as its `Transfer` does. '
-             'libcanard uses dsdlc\'s `_encode`/`_decode` built with `CANARD_ENABLE_CANFD=1` (which enables the TAO '
-             'option). libuavcan uses the generated `encode`/`decode` over a `BitStream`, as `GenericSubscriber` does.')
-    L.append('- **Transport.** pydronecan repeats `Node._recv_frame` (TransferManager, `Transfer.from_frames`, '
-             'destination filter) and `Transfer.to_frames`. libcanard runs `canardHandleRxFrame` and '
-             '`canardBroadcastObj`/`canardRequestOrRespondObj`. libuavcan runs its real `Dispatcher` with '
-             '`TransferListener` and `TransferSender` over a mock driver and clock, built with `UAVCAN_SUPPORT_CANFD=1`.')
-    L.append('- **CAN FD receive payloads** may include DLC padding; trailing zero bytes are allowed when comparing.')
-    L.append('- **Anonymous transmit** compares the CAN ID without the 14 discriminator bits, which each library chooses.')
-    L.append('- **Not covered yet:** redundant interfaces, transmit deadlines, abort-on-error for anonymous frames, '
-             'transfers longer than their type allows (issue 11), the allocation and time-sync protocols.')
+    L.append('- **Serialization.** Each codec vector tests both encoding from structured fields and decoding from expected wire bytes. '
+             '`pydronecan` invokes `CompoundValue._pack()` / `_unpack()` with TAO enabled for classic CAN and disabled for CAN FD, '
+             'matching `Transfer`. `libcanard` invokes `dronecan_dsdlc` `_encode()` / `_decode()` built with `CANARD_ENABLE_CANFD=1` '
+             '(enabling the runtime TAO parameter). `libuavcan` invokes generated `encode()` / `decode()` over `BitStream`, matching `GenericSubscriber`.')
+    L.append('- **Transport.** `pydronecan` executes `Node._recv_frame` (`TransferManager`, `Transfer.from_frames`, destination filtering) '
+             'and `Transfer.to_frames`. `libcanard` executes `canardHandleRxFrame` and `canardBroadcastObj` / `canardRequestOrRespondObj`. '
+             '`libuavcan` executes `Dispatcher`, `TransferListener`, and `TransferSender` over a mock CAN driver and clock with `UAVCAN_SUPPORT_CANFD=1`.')
+    L.append('- **CAN FD receive payloads.** Received CAN FD payloads may contain zero-filled DLC padding bytes; trailing zero bytes are permitted during comparison.')
+    L.append('- **Anonymous transmission.** Expected CAN IDs mask out the 14-bit discriminator field because discriminator generation is implementation-defined.')
+    L.append('- **Current coverage limits.** This vector suite does not yet exercise redundant CAN interfaces, transmit deadlines, '
+             'abort-on-error for anonymous frames, transfers exceeding the declared maximum type size, dynamic node ID allocation, or time synchronization.')
     L.append('')
 
     with open(os.path.join(here, 'REPORT.md'), 'w') as f:

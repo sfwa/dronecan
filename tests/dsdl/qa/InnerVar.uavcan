@@ -1,0 +1,2 @@
+# Nested variable compound for recursive skip_worker coverage.
+uint8[<=3] x

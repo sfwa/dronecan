@@ -530,30 +530,40 @@ def dsdlc_declarations(plan, fp):
         d = define(t, pname)
         out += ['static inline uint32_t %s_encode(struct %s* msg, uint8_t* buffer' % (p, p),
                 '#if CANARD_ENABLE_TAO_OPTION', '    , bool tao', '#endif', ') {',
-                '#if !CANARD_ENABLE_TAO_OPTION', '    const bool tao = true;', '#endif',
-                '    const int32_t n = dc_encode_%s(msg, buffer, tao);' % p,
-                '    return n < 0 ? 0U : (uint32_t)n;', '}',
-                'static inline bool %s_decode(const CanardRxTransfer* transfer, struct %s* msg) {' % (p, p)]
-        if shim:      # the shim's payloads are contiguous: decode in place
-            out += ['    return dc_decode_%s(transfer->payload_head, transfer->payload_len, msg, DC_CANARD_TAO(transfer)) < 0;'
+                '#if !CANARD_ENABLE_TAO_OPTION', '    const bool tao = true;', '#endif']
+        if fp.can_fail_encode(t, pname):
+            out += ['    const int32_t n = dc_encode_%s(msg, buffer, tao);' % p,
+                    '    return n < 0 ? 0U : (uint32_t)n;', '}']
+        else:
+            out += ['    return (uint32_t)dc_encode_%s(msg, buffer, tao);' % p, '}']
+        if not fp.can_fail_decode(t, pname):
+            if not shim:
+                out += ['static inline bool %s_decode_scratch(const CanardRxTransfer* transfer, struct %s* msg,' % (p, p),
+                        '                                     uint8_t* scratch, uint16_t cap) {',
+                        '    (void)transfer; (void)msg; (void)scratch; (void)cap;', '    return false;', '}']
+            out += ['static inline bool %s_decode(const CanardRxTransfer* transfer, struct %s* msg) {' % (p, p),
+                    '    (void)transfer;', '    (void)msg;', '    return false;', '}']
+        elif shim:      # the shim's payloads are contiguous: decode in place
+            out += ['static inline bool %s_decode(const CanardRxTransfer* transfer, struct %s* msg) {' % (p, p),
+                    '    return dc_decode_%s(transfer->payload_head, transfer->payload_len, msg, DC_CANARD_TAO(transfer)) < 0;'
                     % p, '}']
         else:
             # Gathered into bounded storage (sfwa-dronecan): the stack buffer is the part plus CAN FD
             # padding, but no more than DC_CANARD_DECODE_STACK (at most 65535, so the capacity cannot
             # wrap); a type with a larger MAX_SIZE would otherwise put it all on a task's stack.
-            out[-1:] = ['static inline bool %s_decode_scratch(const CanardRxTransfer* transfer, struct %s* msg,' % (p, p),
-                        '                                     uint8_t* scratch, uint16_t cap) {',
-                        '    if (transfer->payload_len > cap && cap < %s_MAX_SIZE + 64U) return true;   /* would be cut short */' % d,
-                        '    const uint16_t n = dc_canard_gather(transfer, scratch, cap);',
-                        '    return dc_decode_%s(scratch, n, msg, DC_CANARD_TAO(transfer)) < 0;' % p, '}',
-                        '#if %s_MAX_SIZE + 64U > DC_CANARD_DECODE_STACK' % d,
-                        '#pragma message("%s_decode() takes transfers up to DC_CANARD_DECODE_STACK bytes; '
-                        '%s_decode_scratch() takes longer ones")' % (p, p),
-                        '#endif',
-                        'static inline bool %s_decode(const CanardRxTransfer* transfer, struct %s* msg) {' % (p, p),
-                        '    uint8_t buf[%s_MAX_SIZE + 64U < DC_CANARD_DECODE_STACK ? %s_MAX_SIZE + 64U : DC_CANARD_DECODE_STACK];'
-                        % (d, d),
-                        '    return %s_decode_scratch(transfer, msg, buf, (uint16_t)sizeof buf);' % p, '}']
+            out += ['static inline bool %s_decode_scratch(const CanardRxTransfer* transfer, struct %s* msg,' % (p, p),
+                    '                                     uint8_t* scratch, uint16_t cap) {',
+                    '    if (transfer->payload_len > cap && cap < %s_MAX_SIZE + 64U) return true;   /* would be cut short */' % d,
+                    '    const uint16_t n = dc_canard_gather(transfer, scratch, cap);',
+                    '    return dc_decode_%s(scratch, n, msg, DC_CANARD_TAO(transfer)) < 0;' % p, '}',
+                    '#if %s_MAX_SIZE + 64U > DC_CANARD_DECODE_STACK' % d,
+                    '#pragma message("%s_decode() takes transfers up to DC_CANARD_DECODE_STACK bytes; '
+                    '%s_decode_scratch() takes longer ones")' % (p, p),
+                    '#endif',
+                    'static inline bool %s_decode(const CanardRxTransfer* transfer, struct %s* msg) {' % (p, p),
+                    '    uint8_t buf[%s_MAX_SIZE + 64U < DC_CANARD_DECODE_STACK ? %s_MAX_SIZE + 64U : DC_CANARD_DECODE_STACK];'
+                    % (d, d),
+                    '    return %s_decode_scratch(transfer, msg, buf, (uint16_t)sizeof buf);' % p, '}']
     services = {}
     for t, pname, p in dsdlc_parts(plan, fp):
         if t.kind == 'service':

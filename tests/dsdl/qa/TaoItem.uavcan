@@ -1,0 +1,3 @@
+# TAO-dependent struct with a dynamic byte array tail.
+uint8 tag
+uint8[<=4] data

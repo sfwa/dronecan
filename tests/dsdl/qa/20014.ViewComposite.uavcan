@@ -1,0 +1,4 @@
+# Composite view message: nested view struct, static array of view structs, dynamic array of view structs.
+ViewLeaf leaf
+ViewLeaf[2] stat_leaves
+ViewLeaf[<=2] dyn_leaves

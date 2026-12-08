@@ -1,0 +1,2 @@
+# Dynamic array of TAO-dependent structs in tail position (open TAO on tao=true, explicit length on tao=false).
+TaoItem[<=2] items
