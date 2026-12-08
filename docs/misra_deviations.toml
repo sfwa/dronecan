@@ -1,5 +1,91 @@
 # Audited MISRA-C:2012 deviations for sfwa/dronecan on-device C core (c/core/).
-# Every entry must specify an exact rule ID (no wildcards), scoped file path(s),
+# Every entry specifies an exact rule ID (no wildcards), scoped file path(s),
 # rationale, mitigation, and approved_by. Mandatory MISRA C:2012 rules cannot be deviated.
 # Every entry must match at least one finding (CI fails on stale deviations).
 schema_version = 1
+
+[[deviation]]
+id = "DEV-MISRA-001"
+rule = "misra-c2012-8.11"
+files = ["c/core/dronecan_core.h"]
+rationale = "In the bootloader profile, dc_accept_table[] is defined per-firmware alongside dc_accept_count as a link-time ABI so the shared header does not hardcode an application-specific table length."
+mitigation = "All accesses to dc_accept_table[] in dc_tiny.c are strictly bounded by dc_accept_count (checked in dc_tiny_rx_frame), and bootloader unit tests exercise empty, matching, and non-matching tables."
+approved_by = "SFWA Engineering"
+
+[[deviation]]
+id = "DEV-MISRA-002"
+rule = "misra-c2012-11.6"
+files = ["c/core/dc_node.c", "c/core/dc_canard.c"]
+rationale = "Caller-supplied void* arena pointers are converted to uintptr_t solely to validate 8-byte alignment in dc_node_init() and compute alignment skew in canardInit() without invoking UB on misaligned pointers."
+mitigation = "The uintptr_t value is used strictly for modulo-8 alignment arithmetic and is never converted back to a pointer or dereferenced; pointer offset advancement in canardInit() is guarded against NULL and size underflow."
+approved_by = "SFWA Engineering"
+
+[[deviation]]
+id = "DEV-MISRA-003"
+rule = "misra-c2012-15.5"
+files = [
+  "c/core/dc_bits.c",
+  "c/core/dc_canard.c",
+  "c/core/dc_float16.c",
+  "c/core/dc_interp.c",
+  "c/core/dc_node.c",
+  "c/core/dc_schema.c",
+  "c/core/dc_services.c",
+  "c/core/dc_tiny.c",
+]
+rationale = "Functions use early-return guard clauses for argument validation, error propagation, and fast-path exits. Refactoring to single-exit nested conditionals degrades readability, increases nesting depth, and adds redundant state variables."
+mitigation = "The C core performs zero dynamic allocation and acquires no locks or external resources, so early returns cannot leak resources; every return path is covered to 100% region, line, branch, and MC/DC coverage."
+approved_by = "SFWA Engineering"
+
+[[deviation]]
+id = "DEV-MISRA-004"
+rule = "misra-c2012-11.5"
+files = [
+  "c/core/dc_canard.c",
+  "c/core/dc_interp.c",
+  "c/core/dc_node.c",
+  "c/core/dc_services.c",
+]
+rationale = "Zero-heap C arena partitioning, C callback void* user context parameters, and generic void* message/payload public APIs require converting void* to typed object pointers."
+mitigation = "Arena slices in dc_node.c and dc_canard.c are 8-byte aligned and bounds-checked against arena_size before conversion; callback user pointers are statically paired with their handlers; generic message buffers use schema-validated offsets and byte-copy helpers."
+approved_by = "SFWA Engineering"
+
+[[deviation]]
+id = "DEV-MISRA-005"
+rule = "misra-c2012-19.2"
+files = ["c/core/dronecan_core.h", "c/core/dc_canard.h"]
+rationale = "dc_value_t.v is a tagged union forming the public reflective-tier ABI, and CanardInstance uses an anonymous union overlaying dc_node_t node and uint8_t node_id to preserve libcanard 0.2 ABI compatibility for callers reading ins->node_id directly."
+mitigation = "Every access to dc_value_t.v is gated by its explicit dc_value_t.kind discriminator; dc_node_t.node_id is documented and verified as the first uint8_t member of struct dc_node (matching the C11 common initial sequence rule)."
+approved_by = "SFWA Engineering"
+
+[[deviation]]
+id = "DEV-MISRA-006"
+rule = "misra-c2012-11.4"
+files = ["c/core/dc_canard.c", "c/core/dc_interp.c"]
+rationale = "libcanard 0.2's public API types canardPeekTxQueue() and canardPeekTxQueueDeadline() with const CanardInstance* despite lazy TX cache updates/expiry, and dc_encode(const void* msg) shares the single iterative walk engine run() with dc_decode(void* msg) to avoid doubling code size and stack frame footprint."
+mitigation = "In dc_interp.c, c->encode == true guarantees run() only reads from base (verified by 100% MC/DC and read-only buffer tests); in dc_canard.c, only the mutable CanardInstance TX cache and dc_tx_peek expiry queue are touched, preserving libcanard 0.2 semantics."
+approved_by = "SFWA Engineering"
+
+[[deviation]]
+id = "DEV-MISRA-007"
+rule = "misra-c2012-8.7"
+files = ["c/core/dc_interp.c"]
+rationale = "dc_encode_values_bits() and dc_decode_values_bits() are public library API functions declared in dronecan_core.h for external callers; cppcheck reports 8.7 only because c/core/ is analyzed independently of downstream applications."
+mitigation = "Both functions are documented in dronecan_core.h, have matching prototypes, and are exercised directly by the C and Python test suites."
+approved_by = "SFWA Engineering"
+
+[[deviation]]
+id = "DEV-MISRA-008"
+rule = "misra-c2012-18.4"
+files = ["c/core/dc_node.c"]
+rationale = "Static subscription reassembly buffers are indexed via s - p->sessions in append() and dc_rx_frame() to avoid carrying a redundant slot index alongside dc_session_t* s across the unified static/dynamic reception path."
+mitigation = "Both pointer subtractions execute only when !dynamic (p != NULL), where s is guaranteed to point to an element of p->sessions[0..p->count-1]; resulting slot indices are bounded and verified on Cortex-M7 QEMU and host tests."
+approved_by = "SFWA Engineering"
+
+[[deviation]]
+id = "DEV-MISRA-009"
+rule = "misra-c2012-20.10"
+files = ["c/core/dc_canard.h"]
+rationale = "CANARD_GLUE_IMPL_(a, b) uses the preprocessor ## token-pasting operator as part of the public libcanard 0.2 compatibility header API expected by existing ArduPilot drivers."
+mitigation = "The macro is confined to the optional libcanard compatibility shim header (DC_FEATURE_CANARD_SHIM), takes only two identifier tokens via CANARD_GLUE(), and is unused by sfwa-dronecan's core C modules."
+approved_by = "SFWA Engineering"

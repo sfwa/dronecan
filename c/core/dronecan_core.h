@@ -16,6 +16,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifndef DC_PROFILE_BOOTLOADER
+#define DC_PROFILE_BOOTLOADER 0      /* minimal transport, no interpreter, no C library */
+#endif
+#if !DC_PROFILE_BOOTLOADER
+#include <string.h>
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -25,9 +32,6 @@ extern "C" {
 
 /* ---- Build switches ---------------------------------------------------------------------- */
 
-#ifndef DC_PROFILE_BOOTLOADER
-#define DC_PROFILE_BOOTLOADER 0      /* minimal transport, no interpreter, no C library */
-#endif
 #ifndef DC_FRAME_CLASSIC
 #define DC_FRAME_CLASSIC 1           /* classic CAN frames (TAO on) */
 #endif
@@ -104,42 +108,74 @@ uint32_t dc_rd_u32(const uint8_t* buffer, int32_t bit, unsigned n);
 void dc_wr(uint8_t* buffer, int32_t bit, dc_raw_t value, unsigned n);
 dc_raw_t dc_rd(const uint8_t* buffer, int32_t bit, unsigned n);
 #else
-#define dc_wr(buffer, bit, value, n) dc_wr_u32((buffer), (bit), (value), (n))
-#define dc_rd(buffer, bit, n) dc_rd_u32((buffer), (bit), (n))
+static inline void dc_wr(uint8_t* buffer, int32_t bit, dc_raw_t value, unsigned n)
+{
+    dc_wr_u32(buffer, bit, value, n);
+}
+static inline dc_raw_t dc_rd(const uint8_t* buffer, int32_t bit, unsigned n)
+{
+    return dc_rd_u32(buffer, bit, n);
+}
 #endif
-
-/* @implements REQ-CORE-HLR-001, REQ-CORE-LLR-004, CON-CORE-001, CON-CORE-002 */
-static inline int32_t dc_sext32(uint32_t v, unsigned n)
-{
-    const uint32_t m = 1U << (n - 1U);
-    return (int32_t)((v ^ m) - m);
-}
-static inline int64_t dc_sext64(uint64_t v, unsigned n)
-{
-    const uint64_t m = (uint64_t)1 << (n - 1U);
-    return (int64_t)((v ^ m) - m);
-}
-/* @implements REQ-CORE-HLR-001, REQ-CORE-LLR-004 */
-static inline uint32_t dc_f32_bits(float f) { union { float f; uint32_t u; } x; x.f = f; return x.u; }
-static inline float dc_f32_from_bits(uint32_t u) { union { float f; uint32_t u; } x; x.u = u; return x.f; }
-static inline uint64_t dc_f64_bits(double d) { union { double d; uint64_t u; } x; x.d = d; return x.u; }
-static inline double dc_f64_from_bits(uint64_t u) { union { double d; uint64_t u; } x; x.u = u; return x.d; }
 
 #if DC_PROFILE_BOOTLOADER
 /* Byte loops instead of the C library; the bootloader links no libc. */
 void dc_copy(void* dst, const void* src, size_t n);
 void dc_zero(void* dst, size_t n);
-#else
-#include <string.h>
-#if defined(__GNUC__)
+#elif defined(__GNUC__)
 /* The builtins let small constant-size copies inline even under -ffreestanding/-fno-builtin. */
-#define dc_copy(dst, src, n) __builtin_memcpy((dst), (src), (n))
-#define dc_zero(dst, n) __builtin_memset((dst), 0, (n))
+static inline __attribute__((always_inline)) void dc_copy(void* dst, const void* src, size_t n)
+{
+    (void)__builtin_memcpy(dst, src, n);
+}
+static inline __attribute__((always_inline)) void dc_zero(void* dst, size_t n)
+{
+    (void)__builtin_memset(dst, 0, n);
+}
 #else
-#define dc_copy(dst, src, n) memcpy((dst), (src), (n))
-#define dc_zero(dst, n) memset((dst), 0, (n))
+static inline void dc_copy(void* dst, const void* src, size_t n) { (void)memcpy(dst, src, n); }
+static inline void dc_zero(void* dst, size_t n) { (void)memset(dst, 0, n); }
 #endif
-#endif
+
+/* @implements REQ-CORE-HLR-001, REQ-CORE-LLR-004, CON-CORE-001, CON-CORE-002 */
+static inline int32_t dc_sext32(uint32_t v, unsigned n)
+{
+    const uint32_t m = ((uint32_t)1U) << (n - 1U);
+    const uint32_t s = (v ^ m) - m;
+    return (int32_t)s;
+}
+static inline int64_t dc_sext64(uint64_t v, unsigned n)
+{
+    const unsigned shift = n - 1U;
+    const uint64_t m = 1ULL << shift;
+    const uint64_t s = (v ^ m) - m;
+    return (int64_t)s;
+}
+/* @implements REQ-CORE-HLR-001, REQ-CORE-LLR-004 */
+static inline uint32_t dc_f32_bits(float f)
+{
+    uint32_t u = 0U;
+    dc_copy(&u, &f, sizeof(u));
+    return u;
+}
+static inline float dc_f32_from_bits(uint32_t u)
+{
+    float f = 0.0f;
+    dc_copy(&f, &u, sizeof(f));
+    return f;
+}
+static inline uint64_t dc_f64_bits(double d)
+{
+    uint64_t u = 0ULL;
+    dc_copy(&u, &d, sizeof(u));
+    return u;
+}
+static inline double dc_f64_from_bits(uint64_t u)
+{
+    double d = 0.0;
+    dc_copy(&d, &u, sizeof(d));
+    return d;
+}
 
 #if DC_FEATURE_FLOAT16
 /* float16 conversions (round to nearest, ties away from zero; saturate or overflow to inf). */
@@ -308,11 +344,18 @@ typedef struct {
     uint8_t* buffer;                 /* multi-frame reassembly, at least DC_TINY_BUFFER_SIZE bytes */
     uint16_t capacity;
     uint8_t node_id;                 /* 0 while anonymous */
-    uint8_t active, toggle, tid;
-    uint16_t length, crc, expected;
-    uint32_t key, started;
-    uint32_t last_key, last_time;    /* last completed transfer, to drop repeats */
-    uint8_t last_tid, last_valid;
+    uint8_t active;
+    uint8_t toggle;
+    uint8_t tid;
+    uint16_t length;
+    uint16_t crc;
+    uint16_t expected;
+    uint32_t key;
+    uint32_t started;
+    uint32_t last_key;               /* last completed transfer, to drop repeats */
+    uint32_t last_time;
+    uint8_t last_tid;
+    uint8_t last_valid;
     uint8_t fd_seen;                 /* a frame of the active transfer was CAN FD (CAN FD builds) */
 } dc_tiny_t;
 
@@ -320,7 +363,10 @@ typedef struct {
     const uint8_t* payload;          /* frame data (single frame) or the reassembly buffer */
     uint16_t length;                 /* may include CAN FD padding */
     uint16_t data_type_id;
-    uint8_t transfer, source, transfer_id, priority;
+    uint8_t transfer;
+    uint8_t source;
+    uint8_t transfer_id;
+    uint8_t priority;
 } dc_transfer_t;
 
 void dc_tiny_init(dc_tiny_t* t, uint8_t node_id, uint8_t* buffer, uint16_t capacity);
@@ -379,7 +425,10 @@ typedef struct {
     const uint8_t* payload;          /* frame data (single frame) or reassembly buffer; NULL on timeout */
     uint16_t length;                 /* may include CAN FD padding */
     uint16_t data_type_id;
-    uint8_t transfer, source, transfer_id, priority;
+    uint8_t transfer;
+    uint8_t source;
+    uint8_t transfer_id;
+    uint8_t priority;
     uint8_t destination;             /* services: this node; messages: 0 */
     uint8_t iface;                   /* interface the transfer arrived on */
     bool canfd;                      /* any frame was CAN FD: decode with TAO off */
@@ -432,9 +481,16 @@ typedef struct {
 } dc_node_config_t;
 
 typedef struct {
-    uint32_t rx_frames, rx_transfers, rx_errors, rx_no_memory, rx_too_long;
-    uint32_t tx_frames, tx_full, tx_expired;
-    uint32_t responses_unmatched, request_timeouts;
+    uint32_t rx_frames;
+    uint32_t rx_transfers;
+    uint32_t rx_errors;
+    uint32_t rx_no_memory;
+    uint32_t rx_too_long;
+    uint32_t tx_frames;
+    uint32_t tx_full;
+    uint32_t tx_expired;
+    uint32_t responses_unmatched;
+    uint32_t request_timeouts;
 } dc_node_stats_t;
 
 /* Internal state, in the arena.  Declared here only so dc_node_t has a size. */
@@ -446,19 +502,42 @@ typedef struct {
     uint32_t prev_ts;                /* low 32 bits of the previous transfer's ts_us */
     uint32_t key;                    /* transfer << 24 | data type ID << 8 | source; 0: free */
     uint32_t interval_us;            /* transfer interval estimate: the iface switch delay */
-    uint16_t crc, expected_crc, length, seed;
-    uint16_t head, tail, next;       /* dynamic sessions: reassembly chain, hash bucket chain */
-    uint8_t tid, toggle, iface, state;
+    uint16_t crc;
+    uint16_t expected_crc;
+    uint16_t length;
+    uint16_t seed;
+    uint16_t head;                   /* dynamic sessions: reassembly chain, hash bucket chain */
+    uint16_t tail;
+    uint16_t next;
+    uint8_t tid;
+    uint8_t toggle;
+    uint8_t iface;
+    uint8_t state;
 } dc_session_t;
-typedef struct { dc_session_t* sessions; uint8_t* buffers; uint16_t count, buffer_size; } dc_pool_t;
-typedef struct { dc_frame_t frame; uint16_t next; } dc_tx_entry_t;
-typedef struct { uint64_t used_us; uint32_t key; uint8_t tid; } dc_tid_slot_t;
+typedef struct {
+    dc_session_t* sessions;
+    uint8_t* buffers;
+    uint16_t count;
+    uint16_t buffer_size;
+} dc_pool_t;
+typedef struct {
+    dc_frame_t frame;
+    uint16_t next;
+} dc_tx_entry_t;
+typedef struct {
+    uint64_t used_us;
+    uint32_t key;
+    uint8_t tid;
+} dc_tid_slot_t;
 typedef struct {
     uint64_t deadline_us;
     dc_handler_t handler;
     void* user;
     uint16_t data_type_id;
-    uint8_t server, transfer_id, priority, used;
+    uint8_t server;
+    uint8_t transfer_id;
+    uint8_t priority;
+    uint8_t used;
 } dc_pending_t;
 
 struct dc_node {
@@ -470,8 +549,13 @@ struct dc_node {
     uint8_t* delivery;               /* dynamic transfers are gathered here before delivery */
     dc_tid_slot_t* tids;
     dc_pending_t* pending;
-    uint16_t block_size, block_count, free_head, free_count, peak_used;
-    uint16_t tx_head, tx_used;
+    uint16_t block_size;
+    uint16_t block_count;
+    uint16_t free_head;
+    uint16_t free_count;
+    uint16_t peak_used;
+    uint16_t tx_head;
+    uint16_t tx_used;
     uint16_t tx_seq;                 /* changes whenever the transmit queue does */
     dc_node_stats_t stats;
 };

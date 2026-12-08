@@ -148,7 +148,8 @@ class Generator(unittest.TestCase):
                 self.assertEqual(len(region), len(original), name)       # same line count keeps #line exact
                 for got, want in zip(region, original):
                     if got == '/* (included above) */':
-                        self.assertIn(want, ('#include "dronecan_core.h"', '#include "dc_internal.h"'))
+                        self.assertIn(want, ('#include "dronecan_core.h"', '#include "dc_internal.h"',
+                                             '#include "dc_canard.h"', '#include "dc_services.h"'))
                     else:
                         self.assertEqual(got, want, name)
         self.assertEqual(seen, set([cgen.CORE_INTERNAL] + cgen.CORE_SOURCES))

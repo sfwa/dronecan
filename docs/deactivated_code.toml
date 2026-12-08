@@ -297,3 +297,11 @@ symbol = "DC_ALLOCATOR_STATUS_SENDERS"
 files = ["c/core/dc_services.h"]
 rationale = "Sets the NodeStatus receive session count in DC_SERVICES_ALLOCATOR_SUBSCRIPTIONS (default 127, one per node ID; can be reduced on bounded buses)."
 verification = "Overridden (=4) in tests/c/test_services.c and default (=127) verified in Python/C allocator integration tests."
+
+[[entry]]
+id = "DEACT-038"
+kind = "compile_option"
+symbol = "DC_STANDALONE_SERVICES"
+files = ["c/core/dc_services.c"]
+rationale = "Includes standalone standard-protocol DSDL type definitions (dc_services_types.h) when compiling c/core/dc_services.c outside cgen.py amalgamation; unset in amalgamated builds where dronecan.h supplies the generated types."
+verification = "Enabled (=1) in standalone CMake, MISRA, coverage, embedded, and QEMU target-test builds; unset in all amalgamated cgen.py tests."

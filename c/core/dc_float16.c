@@ -14,16 +14,17 @@
 uint16_t dc_float_to_half(float value, bool saturate)
 {
     const uint32_t bits = dc_f32_bits(value);
-    const uint16_t sign = (uint16_t)((bits >> 16) & 0x8000U);
-    const int32_t exp = (int32_t)((bits >> 23) & 0xFFU);
+    const uint32_t sign = (bits >> 16) & 0x8000U;
+    const uint32_t exp_u = (bits >> 23) & 0xFFU;
+    const int32_t exp = (int32_t)exp_u;
     const uint32_t mant = bits & 0x7FFFFFU;
     const uint16_t overflow = (uint16_t)(sign | (saturate ? 0x7BFFU : 0x7C00U));
 
     if (exp == 255) {
-        return (uint16_t)(sign | 0x7C00U | (mant != 0 ? (0x200U | (mant >> 13)) : 0U));
+        return (uint16_t)(sign | 0x7C00U | ((mant != 0U) ? (0x200U | (mant >> 13)) : 0U));
     }
     if (exp == 0) {
-        return sign;   /* zero, or a float32 subnormal far below the float16 range */
+        return (uint16_t)sign;   /* zero, or a float32 subnormal far below the float16 range */
     }
     int32_t hexp = exp - 112;
     if (hexp >= 31) {
@@ -34,7 +35,7 @@ uint16_t dc_float_to_half(float value, bool saturate)
         if ((mant & 0x1FFFU) >= 0x1000U) {
             m++;
             if (m == 0x400U) {
-                m = 0;
+                m = 0U;
                 hexp++;
                 if (hexp >= 31) {
                     return overflow;
@@ -45,9 +46,10 @@ uint16_t dc_float_to_half(float value, bool saturate)
     }
     /* float16 subnormal: units of 2^-24. */
     const uint32_t full = mant | 0x800000U;
-    const uint32_t shift = (uint32_t)(14 - hexp);
+    const int32_t shift_s = 14 - hexp;
+    const uint32_t shift = (uint32_t)shift_s;
     if (shift > 24U) {
-        return sign;
+        return (uint16_t)sign;
     }
     const uint32_t q = (full >> shift) + ((full >> (shift - 1U)) & 1U);
     return (uint16_t)(sign | q);
@@ -56,9 +58,10 @@ uint16_t dc_float_to_half(float value, bool saturate)
 /* @implements REQ-CORE-HLR-003, REQ-CORE-LLR-008 */
 float dc_half_to_float(uint16_t half)
 {
-    const uint32_t sign = ((uint32_t)half & 0x8000U) << 16;
-    uint32_t exp = (half >> 10) & 0x1FU;
-    uint32_t mant = half & 0x3FFU;
+    const uint32_t h = (uint32_t)half;
+    const uint32_t sign = (h & 0x8000U) << 16;
+    uint32_t exp = (h >> 10) & 0x1FU;
+    uint32_t mant = h & 0x3FFU;
     uint32_t bits;
     if (exp == 31U) {
         bits = sign | 0x7F800000U | (mant << 13);
