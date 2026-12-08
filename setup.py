@@ -10,7 +10,7 @@ import os
 import shutil
 import sys
 
-from setuptools import setup
+from setuptools import Distribution, setup
 from setuptools.command.build_py import build_py
 from setuptools.command.sdist import sdist
 
@@ -101,4 +101,11 @@ if bdist_wheel is not None:
 
     cmdclass['bdist_wheel'] = BdistWheel
 
-setup(cmdclass=cmdclass)
+class BinaryDistribution(Distribution):
+    """Mark wheels bundling the compiled native library as platlib (required by auditwheel)."""
+
+    def has_ext_modules(self):
+        return not os.environ.get('SFWA_DRONECAN_NO_NATIVE')
+
+
+setup(cmdclass=cmdclass, distclass=BinaryDistribution)
