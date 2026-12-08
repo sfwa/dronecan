@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.16)
 
 if(ESP_PLATFORM)
+    if(CMAKE_BUILD_EARLY_EXPANSION)
+        idf_component_register(INCLUDE_DIRS "c/core")
+        return()
+    endif()
+
     set(_dc_frame_classic 0)
     if(CONFIG_SFWA_DRONECAN_FRAME_CLASSIC)
         set(_dc_frame_classic 1)

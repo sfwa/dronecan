@@ -72,7 +72,7 @@ jobs:
         run: |
           python3 -m pip install --upgrade pip build twine
           python3 -m build --sdist
-          twine check dist/*.tar.gz
+          python3 -m twine check dist/*.tar.gz
           python3 - <<'PY'
           import glob, tarfile
           paths = glob.glob("dist/*.tar.gz")
@@ -146,7 +146,7 @@ jobs:
           "${PY}" -m build --wheel -o dist-raw
           auditwheel show dist-raw/*.whl
           auditwheel repair --plat "manylinux_2_28_${{ matrix.arch }}" dist-raw/*.whl -w dist
-          twine check dist/*.whl
+          "${PY}" -m twine check dist/*.whl
           ls -lh dist/
 
       - name: Verify prebuilt wheel across Python versions (no C compiler invoked)
@@ -207,7 +207,7 @@ jobs:
         run: |
           python3 -m pip install --upgrade pip build twine
           python3 -m build --wheel
-          twine check dist/*.whl
+          python3 -m twine check dist/*.whl
           ls -lh dist/
           test -f dist/*-py3-none-macosx_11_0_universal2.whl
 
@@ -262,7 +262,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip build twine
           python -m build --wheel
-          twine check dist/*
+          python -m twine check dist/*
           Get-ChildItem dist
 
       - name: Verify prebuilt Windows wheel
@@ -291,6 +291,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - uses: actions/download-artifact@v4
         with:
           pattern: dist-*
@@ -300,7 +304,7 @@ jobs:
       - name: Validate distributions and compute SHA256SUMS.txt
         run: |
           python3 -m pip install --upgrade twine
-          twine check release-files/*
+          python3 -m twine check release-files/*
           (cd release-files && sha256sum *.tar.gz *.whl | sort -k2 > SHA256SUMS.txt)
           ls -lh release-files/
           cat release-files/SHA256SUMS.txt
