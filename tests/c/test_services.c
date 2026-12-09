@@ -125,6 +125,24 @@ static void services_status_and_info(void)
         dc_node_t tmp_node;
         DC_CHECK(dc_node_init(&tmp_node, &exact_cfg, svc_exact_arena, sizeof svc_exact_arena - 1U) == DC_ERR_ARENA);
         DC_CHECK(dc_node_init(&tmp_node, &exact_cfg, svc_exact_arena, sizeof svc_exact_arena) == DC_OK);
+
+        /* Declarative DC_SERVICES_ARENA_SIZE() with DC_NO_SUBS and with an app subscription list. */
+        static _Alignas(8) uint8_t svc_nosubs_arena[DC_SERVICES_ARENA_SIZE(DC_NO_SUBS, 48U, 8U, 2U)];
+        _Static_assert(sizeof svc_nosubs_arena == sizeof svc_exact_arena, "DC_SERVICES_ARENA_SIZE(DC_NO_SUBS) parity");
+#define TEST_SVC_XFER DC_TRANSFER_MESSAGE, 2000U, 0x1234U, 29U
+#define TEST_SVC_APP_SUBS(X) X(TEST_SVC_XFER, 3U, NULL, NULL)
+        const dc_subscription_t combined_subs[] = {
+            DC_SERVICES_SUBSCRIPTIONS(&s_svcs[0]),
+            TEST_SVC_APP_SUBS(DC_SUB_ENTRY)
+        };
+        static _Alignas(8) uint8_t svc_combo_arena[DC_SERVICES_ARENA_SIZE(TEST_SVC_APP_SUBS, 48U, 8U, 2U)];
+        exact_cfg.subscriptions = combined_subs;
+        exact_cfg.subscription_count = (uint16_t)(sizeof combined_subs / sizeof combined_subs[0]);
+        DC_CHECK(sizeof svc_combo_arena == dc_node_arena_size(&exact_cfg));
+        DC_CHECK(dc_node_init(&tmp_node, &exact_cfg, svc_combo_arena, sizeof svc_combo_arena - 1U) == DC_ERR_ARENA);
+        DC_CHECK(dc_node_init(&tmp_node, &exact_cfg, svc_combo_arena, sizeof svc_combo_arena) == DC_OK);
+#undef TEST_SVC_APP_SUBS
+#undef TEST_SVC_XFER
     }
 
     /* Pre-init timestamp (< uptime_base_us) in both tick and GetNodeInfo leaves uptime unchanged;

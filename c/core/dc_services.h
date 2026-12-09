@@ -5,11 +5,14 @@
  *
  * Copied into dronecan.h after the generated types it uses.  Usage:
  *
+ *     #define APP_SUBS(X) X(DC_XFER_..., 2U, on_msg, NULL)
  *     static dc_services_t svc;          // fill svc.info (name, versions, unique ID) first
- *     static const dc_subscription_t subs[] = { DC_SERVICES_SUBSCRIPTIONS(&svc), ... };
- *     static _Alignas(8) uint8_t arena[DC_NODE_ARENA_SIZE(
- *         DC_SERVICES_SUBSCRIPTION_COUNT + ..., DC_SERVICES_SENDER_COUNT + ...,
- *         DC_SERVICES_RX_BUFFERS + ..., tx_capacity, tid_slots, pending_requests)];
+ *     static const dc_subscription_t subs[] = {
+ *         DC_SERVICES_SUBSCRIPTIONS(&svc),
+ *         APP_SUBS(DC_SUB_ENTRY)
+ *     };
+ *     static _Alignas(8) uint8_t arena[
+ *         DC_SERVICES_ARENA_SIZE(APP_SUBS, tx_capacity, tid_slots, pending_requests)];
  *     dc_node_init(&node, &config, arena, sizeof arena);   // config.subscriptions = subs
  *     dc_services_init(&svc, &node, now_us);
  *     ... every ~10 ms: dc_node_tick(&node, now); dc_services_tick(&svc, now);
@@ -183,6 +186,21 @@ void dc_services_on_get_node_info_response(dc_node_t* node, const dc_transfer_t*
     (DC_SUB_BUFFER_SIZE(UAVCAN_PROTOCOL_GETNODEINFO_REQUEST_MAX_SIZE, 2U) + \
      DC_SERVICES_ALLOC_RX_BUFFERS + \
      DC_SERVICES_ALLOCATOR_RX_BUFFERS)
+/* Single-source-of-truth arena size combining DC_SERVICES_SUBSCRIPTIONS() with an application
+ * X-macro subscription list (pass DC_NO_SUBS when no application subscriptions are added). */
+#define DC_SERVICES_ARENA_SIZE(sub_list, tx_capacity, tid_slots, pending_requests) \
+    DC_NODE_ARENA_SIZE( \
+        (((size_t)DC_SERVICES_SUBSCRIPTION_COUNT) sub_list(DC_SUB_COUNT_ENTRY_)), \
+        (((size_t)DC_SERVICES_SENDER_COUNT) sub_list(DC_SUB_SENDERS_ENTRY_)), \
+        (DC_SERVICES_RX_BUFFERS sub_list(DC_SUB_RX_ENTRY_)), \
+        (tx_capacity), (tid_slots), (pending_requests))
+#define DC_SERVICES_ARENA_SIZE_DYNAMIC(sub_list, tx_capacity, dynamic_blocks, dynamic_buffer_size, \
+                                       tid_slots, pending_requests) \
+    DC_NODE_ARENA_SIZE_DYNAMIC( \
+        (((size_t)DC_SERVICES_SUBSCRIPTION_COUNT) sub_list(DC_SUB_COUNT_ENTRY_)), \
+        (((size_t)DC_SERVICES_SENDER_COUNT) sub_list(DC_SUB_SENDERS_ENTRY_)), \
+        (DC_SERVICES_RX_BUFFERS sub_list(DC_SUB_RX_ENTRY_)), \
+        (tx_capacity), (dynamic_blocks), (dynamic_buffer_size), (tid_slots), (pending_requests))
 
 #endif /* DC_FEATURE_SERVICES */
 #endif /* DC_SERVICES_H */

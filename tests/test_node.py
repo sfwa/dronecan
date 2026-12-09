@@ -857,6 +857,93 @@ static_assert(sizeof(cpp_dyn_arena) > sizeof(cpp_static_arena), "dyn arena");
                     subprocess.check_call([cxx, '-std=c++17', '-Wall', '-Wextra', '-Werror',
                                            '-I' + tmp, '-c', cpp_src, '-o', cpp_obj])
 
+    def test_declarative_helpers_and_node_template(self):
+        """DC_XFER_*, DC_SUB*, DC_ARENA_SIZE*, and generated dronecan_node_template.c compile and initialize."""
+        ns = dsdl.load(STANDARD_DIRS)
+        cases = [
+            ('full', 'classic', ('node',), {
+                'uavcan.equipment.esc.RawCommand': 'view',
+                'uavcan.equipment.esc.Status': 'encode',
+            }),
+            ('full', 'both', ('node', 'allocation'), {
+                'uavcan.protocol.param.GetSet': 'request:both,response:both',
+                'uavcan.Timestamp': 'decode',   # no default DTID -> tests DC_XFER_*_AT(dtid)
+            }),
+            ('full', 'both', ('node', 'allocation', 'allocator'), {
+                'uavcan.equipment.esc.Status': 'decode',
+            }),
+            ('full', 'fd', (), {
+                'uavcan.protocol.NodeStatus': 'encode+view',
+            }),
+            ('full', 'classic', ('node',), None),   # generate-all (no -t)
+            ('bootloader', 'classic', (), {
+                'uavcan.protocol.NodeStatus': 'encode',
+                'uavcan.protocol.file.Read': 'request:both,response:both',
+            }),
+            ('bootloader', 'fd', (), {
+                'uavcan.protocol.file.Read': 'request:both,response:both',
+            }),
+        ]
+        for profile, frame, services, type_specs in cases:
+            tmp = tempfile.mkdtemp()
+            types = None if type_specs is None else {k: config.parse_spec(v) for k, v in type_specs.items()}
+            cfg = config.Config(profile, frame, False, types, services=services)
+            plan = config.Plan(ns, cfg)
+            header, source = cgen.generate(ns, plan)
+            tmpl = cgen.node_template(plan)
+            cgen.write(tmp, header, source, {'dronecan_node_template.c': tmpl})
+            # Every generated template must compile cleanly with strict warnings + -Wmissing-prototypes,
+            # link with dronecan.c, and succeed in app_can_init() / app_boot_init().
+            driver = os.path.join(tmp, 'driver.c')
+            if profile == 'bootloader':
+                with open(driver, 'w') as f:
+                    f.write('void app_boot_init(void);\nint main(void) { app_boot_init(); return 0; }\n')
+            else:
+                with open(driver, 'w') as f:
+                    f.write('#include <stdint.h>\nint app_can_init(uint64_t now_us);\n'
+                            'void app_can_tick(uint64_t now_us);\n'
+                            'int main(void) { if (app_can_init(1000000ULL) != 0) return 1; app_can_tick(1010000ULL); return 0; }\n')
+            exe = os.path.join(tmp, 'node_tmpl_test')
+            subprocess.check_call(
+                [CC, '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wshadow', '-Wmissing-prototypes'] + SAN +
+                ['-I' + tmp, os.path.join(tmp, 'dronecan_node_template.c'), driver,
+                 os.path.join(tmp, 'dronecan.c'), '-o', exe])
+            subprocess.check_call([exe])
+
+        # Verify CLI `generate` emits dronecan_node_template.c alongside dronecan.h and dronecan.c.
+        cli_out = tempfile.mkdtemp()
+        subprocess.check_call(
+            [sys.executable, '-m', 'sfwa_dronecan', 'generate', '-o', cli_out,
+             '--frame', 'classic', '--services', 'node',
+             '-t', 'uavcan.equipment.esc.RawCommand=view',
+             '-t', 'uavcan.equipment.esc.Status=encode'] + STANDARD_DIRS,
+            env=dict(os.environ, PYTHONPATH=os.path.join(ROOT, 'python')),
+            stdout=subprocess.DEVNULL)
+        for fname in ('dronecan.h', 'dronecan.c', 'dronecan_node_template.c'):
+            self.assertTrue(os.path.isfile(os.path.join(cli_out, fname)), fname)
+
+        # Verify C++17 compatibility of DC_XFER_*, DC_SUB_ENTRY, and DC_SERVICES_ARENA_SIZE.
+        cxx = os.environ.get('CXX', 'c++')
+        cpp_src = os.path.join(cli_out, 'decl.cc')
+        cpp_obj = os.path.join(cli_out, 'decl.o')
+        with open(cpp_src, 'w') as f:
+            f.write(r'''
+#include "dronecan.h"
+static void on_cmd(dc_node_t*, const dc_transfer_t*, void*) {}
+#define CPP_SUBS(X) X(DC_XFER_UAVCAN_EQUIPMENT_ESC_RAWCOMMAND, 2U, on_cmd, nullptr)
+static dc_services_t g_svc;
+extern const dc_subscription_t g_subs[2];
+const dc_subscription_t g_subs[2] = {
+    DC_SERVICES_SUBSCRIPTIONS(&g_svc),
+    CPP_SUBS(DC_SUB_ENTRY)
+};
+alignas(8) uint8_t g_arena[DC_SERVICES_ARENA_SIZE(CPP_SUBS, 16U, 4U, 0U)];
+static_assert(sizeof(g_subs) / sizeof(g_subs[0]) == 2U, "subs count");
+static_assert(sizeof(g_arena) > 0U, "arena size");
+''')
+        subprocess.check_call([cxx, '-std=c++17', '-Wall', '-Wextra', '-Werror',
+                               '-I' + cli_out, '-c', cpp_src, '-o', cpp_obj])
+
 
 if __name__ == '__main__':
     unittest.main()

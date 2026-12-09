@@ -177,6 +177,37 @@ static void node_init_and_arena(void)
         DC_CHECK(sizeof dyn_arena == dc_node_arena_size(&sc));
         DC_CHECK(dc_node_init(&n, &sc, dyn_arena, sizeof dyn_arena - 1U) == DC_ERR_ARENA);
         DC_CHECK(dc_node_init(&n, &sc, dyn_arena, sizeof dyn_arena) == DC_OK);
+
+        /* Declarative subscription helpers (DC_SUB, DC_SUB_ENTRY, DC_NO_SUBS, DC_ARENA_SIZE*). */
+#define TEST_XFER_REQ  DC_TRANSFER_REQUEST, 1U, N_SEED, 0U
+#define TEST_XFER_MSG1 DC_TRANSFER_MESSAGE, N_DTID, N_SEED, 7U
+#define TEST_XFER_MSG2 DC_TRANSFER_MESSAGE, 2001U, N_SEED, 65U
+#define TEST_DECL_SUBS(X) \
+    X(TEST_XFER_REQ,  0U, n_on_rx, NULL) \
+    X(TEST_XFER_MSG1, 3U, n_on_rx, NULL) \
+    X(TEST_XFER_MSG2, 1U, n_on_rx, NULL)
+        static const dc_subscription_t single_sub = DC_SUB(TEST_XFER_MSG1, 3U, n_on_rx, NULL);
+        DC_CHECK(single_sub.transfer == DC_TRANSFER_MESSAGE && single_sub.data_type_id == N_DTID &&
+                 single_sub.crc_seed == N_SEED && single_sub.max_payload == 7U && single_sub.senders == 3U);
+        static const dc_subscription_t decl_subs[] = { TEST_DECL_SUBS(DC_SUB_ENTRY) };
+        static _Alignas(8) uint8_t decl_static_arena[DC_ARENA_SIZE(TEST_DECL_SUBS, 12U, 5U, 3U)];
+        static _Alignas(8) uint8_t decl_dyn_arena[DC_ARENA_SIZE_DYNAMIC(TEST_DECL_SUBS, 12U, 20U, 301U, 5U, 3U)];
+        static _Alignas(8) uint8_t decl_empty_arena[DC_ARENA_SIZE(DC_NO_SUBS, 8U, 4U, 2U)];
+        _Static_assert(sizeof decl_subs / sizeof decl_subs[0] == 3U, "declarative sub count");
+        _Static_assert(sizeof decl_static_arena == sizeof static_arena, "DC_ARENA_SIZE parity");
+        _Static_assert(sizeof decl_dyn_arena == sizeof dyn_arena, "DC_ARENA_SIZE_DYNAMIC parity");
+        _Static_assert(sizeof decl_empty_arena == sizeof tx_only_arena, "DC_NO_SUBS parity");
+        sc.subscriptions = decl_subs;
+        sc.accept = NULL;
+        DC_CHECK(sizeof decl_static_arena == dc_node_arena_size(&sc));
+        DC_CHECK(dc_node_init(&n, &sc, decl_static_arena, sizeof decl_static_arena) == DC_OK);
+        sc.accept = n_accept_dtid;
+        DC_CHECK(sizeof decl_dyn_arena == dc_node_arena_size(&sc));
+        DC_CHECK(dc_node_init(&n, &sc, decl_dyn_arena, sizeof decl_dyn_arena) == DC_OK);
+#undef TEST_DECL_SUBS
+#undef TEST_XFER_MSG2
+#undef TEST_XFER_MSG1
+#undef TEST_XFER_REQ
     }
 
     /* dc_node_set_id valid (1..127) and out-of-range (> 127 -> 0). */
