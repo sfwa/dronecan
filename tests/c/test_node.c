@@ -130,6 +130,86 @@ static void node_init_and_arena(void)
     DC_CHECK(dc_node_init(&n, &c, g_arena_a, need - 1U) == DC_ERR_ARENA);
     DC_CHECK(dc_node_init(&n, &c, g_arena_a, need) == DC_OK);
 
+    /* Compile-time arena macros: verify integer constant expressions and byte-for-byte parity
+     * with dc_node_arena_size() across zero, TX-only, multi-subscription, and dynamic configs. */
+    _Static_assert(DC_NODE_ARENA_SIZE(0U, 0U, 0U, 0U, 0U, 0U) == 0U, "zero config arena must be 0");
+    {
+        static _Alignas(8) uint8_t tx_only_arena[DC_NODE_ARENA_SIZE(0U, 0U, 0U, 8U, 4U, 2U)];
+        dc_node_config_t tc;
+        memset(&tc, 0, sizeof tc);
+        tc.node_id = 10U;
+        tc.tx_capacity = 8U;
+        tc.tid_slots = 4U;
+        tc.pending_requests = 2U;
+        DC_CHECK(sizeof tx_only_arena == dc_node_arena_size(&tc));
+        DC_CHECK(dc_node_init(&n, &tc, tx_only_arena, sizeof tx_only_arena - 1U) == DC_ERR_ARENA);
+        DC_CHECK(dc_node_init(&n, &tc, tx_only_arena, sizeof tx_only_arena) == DC_OK);
+
+        static const dc_subscription_t msubs[] = {
+            {DC_TRANSFER_REQUEST, 1U, N_SEED, 0U, 0U, n_on_rx, NULL},   /* senders == 0 -> 1 */
+            {DC_TRANSFER_MESSAGE, N_DTID, N_SEED, 7U, 3U, n_on_rx, NULL},
+            {DC_TRANSFER_MESSAGE, 2001U, N_SEED, 65U, 1U, n_on_rx, NULL},
+        };
+        static _Alignas(8) uint8_t static_arena[DC_NODE_ARENA_SIZE(
+            3U, 1U + 3U + 1U,
+            DC_SUB_BUFFER_SIZE(0U, 0U) + DC_SUB_BUFFER_SIZE(7U, 3U) + DC_SUB_BUFFER_SIZE(65U, 1U),
+            12U, 5U, 3U)];
+        dc_node_config_t sc;
+        memset(&sc, 0, sizeof sc);
+        sc.subscriptions = msubs;
+        sc.subscription_count = 3U;
+        sc.node_id = 10U;
+        sc.tx_capacity = 12U;
+        sc.tid_slots = 5U;
+        sc.pending_requests = 3U;
+        DC_CHECK(sizeof static_arena == dc_node_arena_size(&sc));
+        DC_CHECK(dc_node_init(&n, &sc, static_arena, sizeof static_arena - 1U) == DC_ERR_ARENA);
+        DC_CHECK(dc_node_init(&n, &sc, static_arena, sizeof static_arena) == DC_OK);
+
+        static _Alignas(8) uint8_t dyn_arena[DC_NODE_ARENA_SIZE_DYNAMIC(
+            3U, 1U + 3U + 1U,
+            DC_SUB_BUFFER_SIZE(0U, 0U) + DC_SUB_BUFFER_SIZE(7U, 3U) + DC_SUB_BUFFER_SIZE(65U, 1U),
+            12U, 20U, 301U, 5U, 3U)];
+        sc.accept = n_accept_dtid;
+        sc.accept_handler = n_on_rx;
+        sc.dynamic_blocks = 20U;
+        sc.dynamic_buffer_size = 301U;
+        DC_CHECK(sizeof dyn_arena == dc_node_arena_size(&sc));
+        DC_CHECK(dc_node_init(&n, &sc, dyn_arena, sizeof dyn_arena - 1U) == DC_ERR_ARENA);
+        DC_CHECK(dc_node_init(&n, &sc, dyn_arena, sizeof dyn_arena) == DC_OK);
+
+        /* Declarative subscription helpers (DC_SUB, DC_SUB_ENTRY, DC_NO_SUBS, DC_ARENA_SIZE*). */
+#define TEST_XFER_REQ  DC_TRANSFER_REQUEST, 1U, N_SEED, 0U
+#define TEST_XFER_MSG1 DC_TRANSFER_MESSAGE, N_DTID, N_SEED, 7U
+#define TEST_XFER_MSG2 DC_TRANSFER_MESSAGE, 2001U, N_SEED, 65U
+#define TEST_DECL_SUBS(X) \
+    X(TEST_XFER_REQ,  0U, n_on_rx, NULL) \
+    X(TEST_XFER_MSG1, 3U, n_on_rx, NULL) \
+    X(TEST_XFER_MSG2, 1U, n_on_rx, NULL)
+        static const dc_subscription_t single_sub = DC_SUB(TEST_XFER_MSG1, 3U, n_on_rx, NULL);
+        DC_CHECK(single_sub.transfer == DC_TRANSFER_MESSAGE && single_sub.data_type_id == N_DTID &&
+                 single_sub.crc_seed == N_SEED && single_sub.max_payload == 7U && single_sub.senders == 3U);
+        static const dc_subscription_t decl_subs[] = { TEST_DECL_SUBS(DC_SUB_ENTRY) };
+        static _Alignas(8) uint8_t decl_static_arena[DC_ARENA_SIZE(TEST_DECL_SUBS, 12U, 5U, 3U)];
+        static _Alignas(8) uint8_t decl_dyn_arena[DC_ARENA_SIZE_DYNAMIC(TEST_DECL_SUBS, 12U, 20U, 301U, 5U, 3U)];
+        static _Alignas(8) uint8_t decl_empty_arena[DC_ARENA_SIZE(DC_NO_SUBS, 8U, 4U, 2U)];
+        _Static_assert(sizeof decl_subs / sizeof decl_subs[0] == 3U, "declarative sub count");
+        _Static_assert(sizeof decl_static_arena == sizeof static_arena, "DC_ARENA_SIZE parity");
+        _Static_assert(sizeof decl_dyn_arena == sizeof dyn_arena, "DC_ARENA_SIZE_DYNAMIC parity");
+        _Static_assert(sizeof decl_empty_arena == sizeof tx_only_arena, "DC_NO_SUBS parity");
+        sc.subscriptions = decl_subs;
+        sc.accept = NULL;
+        DC_CHECK(sizeof decl_static_arena == dc_node_arena_size(&sc));
+        DC_CHECK(dc_node_init(&n, &sc, decl_static_arena, sizeof decl_static_arena) == DC_OK);
+        sc.accept = n_accept_dtid;
+        DC_CHECK(sizeof decl_dyn_arena == dc_node_arena_size(&sc));
+        DC_CHECK(dc_node_init(&n, &sc, decl_dyn_arena, sizeof decl_dyn_arena) == DC_OK);
+#undef TEST_DECL_SUBS
+#undef TEST_XFER_MSG2
+#undef TEST_XFER_MSG1
+#undef TEST_XFER_REQ
+    }
+
     /* dc_node_set_id valid (1..127) and out-of-range (> 127 -> 0). */
     dc_node_set_id(&n, 42U);
     DC_CHECK(n.node_id == 42U);

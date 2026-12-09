@@ -297,8 +297,10 @@ int32_t dc_decode_values_bits(const dc_schema_t* s, uint16_t type, dc_part_t par
 
 #if DC_FRAME_FD
 #define DC_FRAME_MAX 64U
+#define DC_RX_FD_PAD 63U
 #else
 #define DC_FRAME_MAX 8U
+#define DC_RX_FD_PAD 0U
 #endif
 
 enum { DC_TRANSFER_RESPONSE = 0, DC_TRANSFER_REQUEST = 1, DC_TRANSFER_MESSAGE = 2 };
@@ -559,6 +561,77 @@ struct dc_node {
     uint16_t tx_seq;                 /* changes whenever the transmit queue does */
     dc_node_stats_t stats;
 };
+
+/* Compile-time subscription helpers and arena sizing matching dc_node_arena_size() byte-for-byte.
+ * All arena macros expand to size_t integer constant expressions suitable for
+ * static _Alignas(8) uint8_t arena[...].
+ *
+ * Preferred single-source-of-truth form (using generated DC_XFER_<TYPE> descriptors):
+ *   #define APP_SUBS(X) \
+ *       X(DC_XFER_UAVCAN_EQUIPMENT_ESC_RAWCOMMAND, 2U, on_raw_command, NULL)
+ *   static const dc_subscription_t subs[] = { APP_SUBS(DC_SUB_ENTRY) };
+ *   static _Alignas(8) uint8_t arena[DC_ARENA_SIZE(APP_SUBS, 16U, 4U, 0U)];
+ *
+ * Pass DC_NO_SUBS for a node with no application subscriptions.  Low-level primitives
+ * (DC_SUB_BUFFER_SIZE, DC_NODE_ARENA_SIZE, DC_NODE_ARENA_SIZE_DYNAMIC) are also exposed.
+ * A configuration with all parameters 0 evaluates to 0 and may pass NULL, 0 to dc_node_init(). */
+#define DC_ALIGN8(n) ((((size_t)(n)) + (size_t)7U) & (~(size_t)7U))
+#define DC_SUB_BUFFER_SIZE(max_payload, senders_n) \
+    ((((size_t)(max_payload)) + (size_t)DC_RX_FD_PAD) * \
+     ((((size_t)(senders_n)) != (size_t)0U) ? ((size_t)(senders_n)) : (size_t)1U))
+#define DC_DYN_BLOCK_SIZE \
+    DC_ALIGN8((sizeof(dc_session_t) > sizeof(dc_tx_entry_t)) \
+                  ? sizeof(dc_session_t) \
+                  : sizeof(dc_tx_entry_t))
+#define DC_NODE_ARENA_SIZE(sub_count, total_senders, rx_buffers, tx_capacity, tid_slots, pending_requests) \
+    (DC_ALIGN8(sizeof(dc_pool_t) * ((size_t)(sub_count))) + \
+     DC_ALIGN8(sizeof(dc_session_t) * ((size_t)(total_senders))) + \
+     DC_ALIGN8((size_t)(rx_buffers)) + \
+     DC_ALIGN8(DC_ALIGN8(sizeof(dc_tx_entry_t)) * ((size_t)(tx_capacity))) + \
+     DC_ALIGN8(sizeof(dc_tid_slot_t) * ((size_t)(tid_slots))) + \
+     DC_ALIGN8(sizeof(dc_pending_t) * ((size_t)(pending_requests))))
+#define DC_NODE_ARENA_SIZE_DYNAMIC(sub_count, total_senders, rx_buffers, tx_capacity, \
+                                   dynamic_blocks, dynamic_buffer_size, tid_slots, pending_requests) \
+    (DC_ALIGN8(sizeof(dc_pool_t) * ((size_t)(sub_count))) + \
+     DC_ALIGN8(sizeof(dc_session_t) * ((size_t)(total_senders))) + \
+     DC_ALIGN8((size_t)(rx_buffers)) + \
+     DC_ALIGN8(DC_DYN_BLOCK_SIZE * (((size_t)(tx_capacity)) + ((size_t)(dynamic_blocks)))) + \
+     DC_ALIGN8(sizeof(uint16_t) * ((size_t)DC_DYNAMIC_BUCKETS)) + \
+     DC_ALIGN8((size_t)(dynamic_buffer_size)) + \
+     DC_ALIGN8(sizeof(dc_tid_slot_t) * ((size_t)(tid_slots))) + \
+     DC_ALIGN8(sizeof(dc_pending_t) * ((size_t)(pending_requests))))
+
+/* Declarative subscription helpers: expand a 4-tuple transfer descriptor (transfer, dtid,
+ * crc_seed, max_payload -- emitted as DC_XFER_<TYPE> / DC_XFER_<TYPE>_AT(dtid) in dronecan.h)
+ * into both dc_subscription_t initializers and compile-time arena sizes without manual math. */
+#define DC_NO_SUBS(X)
+#define DC_SUB_INIT_(tr, id, seed, max_sz, senders_n, fn, ctx) \
+    {(tr), (id), (seed), (max_sz), (senders_n), (fn), (ctx)}
+#define DC_SUB(xfer, senders_n, fn, ctx) \
+    DC_SUB_INIT_(xfer, (senders_n), (fn), (ctx))
+#define DC_SUB_ENTRY(xfer, senders_n, fn, ctx) \
+    DC_SUB_INIT_(xfer, (senders_n), (fn), (ctx)),
+#define DC_SUB_COUNT_ENTRY_(xfer, senders_n, fn, ctx) + (size_t)1U
+#define DC_SUB_SENDERS_ENTRY_(xfer, senders_n, fn, ctx) \
+    + ((((size_t)(senders_n)) != (size_t)0U) ? ((size_t)(senders_n)) : (size_t)1U)
+#define DC_SUB_RX_TERM_(tr, id, seed, max_sz, senders_n) \
+    + DC_SUB_BUFFER_SIZE((max_sz), (senders_n))
+#define DC_SUB_RX_ENTRY_(xfer, senders_n, fn, ctx) \
+    DC_SUB_RX_TERM_(xfer, (senders_n))
+#define DC_SUB_APPLY_(sub_list, entry_macro) sub_list(entry_macro)
+#define DC_ARENA_SIZE(sub_list, tx_capacity, tid_slots, pending_requests) \
+    DC_NODE_ARENA_SIZE( \
+        ((size_t)0U DC_SUB_APPLY_(sub_list, DC_SUB_COUNT_ENTRY_)), \
+        ((size_t)0U DC_SUB_APPLY_(sub_list, DC_SUB_SENDERS_ENTRY_)), \
+        ((size_t)0U DC_SUB_APPLY_(sub_list, DC_SUB_RX_ENTRY_)), \
+        (tx_capacity), (tid_slots), (pending_requests))
+#define DC_ARENA_SIZE_DYNAMIC(sub_list, tx_capacity, dynamic_blocks, dynamic_buffer_size, \
+                              tid_slots, pending_requests) \
+    DC_NODE_ARENA_SIZE_DYNAMIC( \
+        ((size_t)0U DC_SUB_APPLY_(sub_list, DC_SUB_COUNT_ENTRY_)), \
+        ((size_t)0U DC_SUB_APPLY_(sub_list, DC_SUB_SENDERS_ENTRY_)), \
+        ((size_t)0U DC_SUB_APPLY_(sub_list, DC_SUB_RX_ENTRY_)), \
+        (tx_capacity), (dynamic_blocks), (dynamic_buffer_size), (tid_slots), (pending_requests))
 
 /* Arena bytes the configuration needs (8-byte aligned arena); SIZE_MAX when it cannot fit the
  * address space, which dc_node_init refuses with DC_ERR_ARENA. */

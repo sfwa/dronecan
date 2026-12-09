@@ -67,7 +67,7 @@ translation units) and builds into two mutually exclusive deployment profiles:
 - **Dynamic heap allocation:** **Zero heap usage.** Calls to `malloc`, `calloc`, `realloc`, `free`, and `_sbrk` are absent and enforced via the `zero-heap` forbidden-symbol profile on Cortex-M7.
 - **Static RAM usage:** **0 bytes** `.data`, **0 bytes** `.bss`, **0 bytes** `.noinit` across both `libdronecan_core.a` and `libdronecan_bootloader.a` (enforced via `max_data_bytes = 0`, `max_bss_bytes = 0`, `max_ram_bytes = 0`).
 - **Caller-allocated arena:**
-  - `dc_node_init` requires an 8-byte-aligned caller buffer of at least `dc_node_arena_size(&config)` bytes (`((uintptr_t)arena & 7U) == 0`). Zero-sized arenas may pass `arena = NULL, arena_size = 0`.
+  - `dc_node_init` requires an 8-byte-aligned caller buffer of at least `dc_node_arena_size(&config)` bytes (`((uintptr_t)arena & 7U) == 0`). Static caller buffers can be sized at compile time from a subscription list via `DC_ARENA_SIZE()` / `DC_SERVICES_ARENA_SIZE()` (and `*_DYNAMIC` variants) or directly via `DC_NODE_ARENA_SIZE()` / `DC_NODE_ARENA_SIZE_DYNAMIC()`, all of which match `dc_node_arena_size(&config)` byte-for-byte across classic CAN and CAN FD builds. Zero-sized arenas may pass `arena = NULL, arena_size = 0`.
   - `canardInit` aligns arbitrary caller arenas upward to 8 bytes internally and partitions the remaining space into fixed-size shared blocks.
 - **Static stack and call-graph bounds (`-fstack-usage -fcallgraph-info=su`):**
   - Zero VLAs / dynamic stack allocations (`forbid_dynamic_stack = true`) and zero recursion (`forbid_recursion = true`).

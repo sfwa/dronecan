@@ -27,7 +27,7 @@ Components:
 PYTHONPATH=python python3 -m sfwa_dronecan generate -o out path/to/DSDL/uavcan path/to/DSDL/dronecan
 ```
 
-This writes `out/dronecan.h` and `out/dronecan.c`, amalgamating the C11 core sources with C struct definitions, type macros (including each type's 16-bit `_CRC_SEED`), per-type encoders and decoders, and (in the full profile) the schema blob and interpreter. Without `-t`, all discovered DSDL types are generated for all directions.
+This writes `out/dronecan.h`, `out/dronecan.c`, and (for native builds without `--canard-shim`) a single-node starter template `out/dronecan_node_template.c` with annotated tunable parameters, subscription wiring, arena sizing, and CAN driver hooks to copy into your application. `dronecan.h` and `dronecan.c` amalgamate the C11 core sources with C struct definitions, type macros (including each type's 16-bit `_CRC_SEED` and `DC_XFER_*` subscription descriptor), per-type encoders and decoders, and (in the full profile) the schema blob and interpreter. Without `-t`, all discovered DSDL types are generated for all directions.
 
 Passing `-t` restricts generation to the specified types and directions. The generator computes transitive dependencies, propagates directions to nested structs, omits unreferenced types, and disables unused `DC_FEATURE_*` macros in `dronecan.h`.
 
@@ -111,24 +111,41 @@ For in-range values of all standard types, serialized output matches `dronecan_d
 
 ### Transport Layer, Node Services, and Bootloader Profile
 
-The full profile includes the `dc_node_*` transport state machine with per-interface transmit queues. The caller supplies received CAN frames, monotonic microsecond timestamps, and all memory via one caller-allocated arena sized by `dc_node_arena_size()`. The transport performs no hardware I/O, clock reads, or heap allocation.
+The full profile includes the `dc_node_*` transport state machine with per-interface transmit queues. The caller supplies received CAN frames, monotonic microsecond timestamps, and all memory via one caller-allocated 8-byte-aligned arena sized at compile time from the subscription list with `DC_ARENA_SIZE()` / `DC_SERVICES_ARENA_SIZE()` (or the lower-level `DC_NODE_ARENA_SIZE()` / `DC_NODE_ARENA_SIZE_DYNAMIC()` primitives, matching `dc_node_arena_size()` byte-for-byte). The transport performs no hardware I/O, clock reads, or heap allocation.
 
 Passing `--services node[,allocation]` adds periodic `NodeStatus` publication, a `GetNodeInfo` server, and the dynamic node ID allocation client (`dc_services_*`). Enabling `DC_FEATURE_ALLOCATOR` adds the centralized dynamic node ID allocator server (`dc_allocator_*`). Outbound transfer IDs are tracked in `tid_slots` and reclaimed after the 2-second transfer ID timeout (Chapter 4.1). When all slots are active, `dc_publish` and `dc_request` return `DC_ERR_FULL`.
 
 ```c
+/* List each application subscription once: (DC_XFER_<TYPE>, senders, handler, user_ctx).
+ * Use DC_XFER_<TYPE>_AT(dtid) for custom or remapped vendor DTIDs. */
+#define APP_SUBS(X) \
+    X(DC_XFER_UAVCAN_EQUIPMENT_ESC_RAWCOMMAND, 1U, on_raw_command, NULL)
+
 static dc_services_t svc;                       /* populate svc.info: name, versions, unique ID */
 static const dc_subscription_t subs[] = {
     DC_SERVICES_SUBSCRIPTIONS(&svc),
-    {DC_TRANSFER_MESSAGE, UAVCAN_EQUIPMENT_ESC_RAWCOMMAND_ID, UAVCAN_EQUIPMENT_ESC_RAWCOMMAND_CRC_SEED,
-     UAVCAN_EQUIPMENT_ESC_RAWCOMMAND_MAX_SIZE, 1, on_raw_command, NULL},
+    APP_SUBS(DC_SUB_ENTRY)
 };
-dc_node_config_t cfg = {.subscriptions = subs, .subscription_count = 3, .tx_capacity = 32, .tid_slots = 8};
-dc_node_init(&node, &cfg, arena, sizeof arena);     /* required size: dc_node_arena_size(&cfg) */
+/* User-tunable capacities: tx_capacity (frames), tid_slots (outbound streams), pending_requests. */
+static _Alignas(8) uint8_t arena[DC_SERVICES_ARENA_SIZE(APP_SUBS, 16U, 4U, 0U)];
+dc_node_config_t cfg = {
+    .subscriptions = subs, .subscription_count = (uint16_t)(sizeof subs / sizeof subs[0]),
+    .tx_capacity = 16U, .tid_slots = 4U,
+};
+dc_node_init(&node, &cfg, arena, sizeof arena); /* sizeof arena == dc_node_arena_size(&cfg) */
 dc_services_init(&svc, &node, now_us);
 /* Per received frame: dc_rx_frame(&node, &frame, now_us);
  * Periodic (~10 ms):  dc_node_tick(&node, now_us); dc_services_tick(&svc, now_us);
  * Per CAN interface:  while ((f = dc_tx_peek(&node, iface, now_us))) { send(f); dc_tx_pop(&node, iface); } */
 ```
+
+Subscription and arena sizing helpers match `dc_node_arena_size()` byte-for-byte across classic CAN and CAN FD builds:
+
+- `DC_XFER_<TYPE>` (and `DC_XFER_<TYPE>_AT(dtid)`) are generated in `dronecan.h` for every DSDL type/part and expand to its transfer kind, DTID, CRC-16 seed, and max payload size. Use `DC_SUB(DC_XFER_<TYPE>, senders, handler, user)` for standalone `dc_subscription_t` initializers or `APP_SUBS(DC_SUB_ENTRY)` for single-source-of-truth tables.
+- `DC_ARENA_SIZE(sub_list, tx_capacity, tid_slots, pending_requests)` and `DC_SERVICES_ARENA_SIZE(sub_list, tx_capacity, tid_slots, pending_requests)` (plus `*_DYNAMIC` variants when `config.accept != NULL`) derive the subscription count, total sender sessions, and RX reassembly buffers automatically from `sub_list` (pass `DC_NO_SUBS` when there are no application subscriptions).
+- The lower-level `DC_SUB_BUFFER_SIZE(max_payload, senders)`, `DC_NODE_ARENA_SIZE(...)`, `DC_NODE_ARENA_SIZE_DYNAMIC(...)`, and `DC_SERVICES_SUBSCRIPTION_COUNT` / `DC_SERVICES_SENDER_COUNT` / `DC_SERVICES_RX_BUFFERS` primitives remain available when sizing directly from counts.
+- Running `sfwa_dronecan generate` also writes `dronecan_node_template.c` — a compiling single-node starter file pre-populated with your configured types, annotated tunable parameters, and CAN driver hooks.
+- Arena RAM scales directly with `tx_capacity` (32 B/frame in classic builds, 88 B/frame in CAN FD builds), `senders` (`sizeof(dc_session_t)` plus `max_payload + DC_RX_FD_PAD` each); classic-only builds (`--frame classic`) omit the 64-byte CAN FD frame storage and 63-byte per-sender RX pad, reducing a typical node arena from ~3–4 KB to ~0.8–1.5 KB.
 
 Transport and services flash cost (`tools/measure_node.py`, `-Os`):
 

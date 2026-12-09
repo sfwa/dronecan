@@ -29,9 +29,15 @@ def load(args):
 def emit(ns, cfg, out):
     plan = config.Plan(ns, cfg)
     header, source = cgen.generate(ns, plan)
-    cgen.write(out, header, source, cgen.dsdlc_headers(plan) if cfg.dsdlc else None)
-    print('%d types, profile %s, frames %s -> %s/dronecan.h, %s/dronecan.c'
-          % (len(plan.types), cfg.profile, cfg.frame, out, out))
+    extra = cgen.dsdlc_headers(plan) if cfg.dsdlc else {}
+    if not cfg.canard_shim:
+        extra['dronecan_node_template.c'] = cgen.node_template(plan)
+    cgen.write(out, header, source, extra or None)
+    files = ['%s/dronecan.h' % out, '%s/dronecan.c' % out]
+    if 'dronecan_node_template.c' in extra:
+        files.append('%s/dronecan_node_template.c' % out)
+    print('%d types, profile %s, frames %s -> %s'
+          % (len(plan.types), cfg.profile, cfg.frame, ', '.join(files)))
 
 
 def cmd_generate(args):
