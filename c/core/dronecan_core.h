@@ -618,18 +618,19 @@ struct dc_node {
     + DC_SUB_BUFFER_SIZE((max_sz), (senders_n))
 #define DC_SUB_RX_ENTRY_(xfer, senders_n, fn, ctx) \
     DC_SUB_RX_TERM_(xfer, (senders_n))
+#define DC_SUB_APPLY_(sub_list, entry_macro) sub_list(entry_macro)
 #define DC_ARENA_SIZE(sub_list, tx_capacity, tid_slots, pending_requests) \
     DC_NODE_ARENA_SIZE( \
-        ((size_t)0U sub_list(DC_SUB_COUNT_ENTRY_)), \
-        ((size_t)0U sub_list(DC_SUB_SENDERS_ENTRY_)), \
-        ((size_t)0U sub_list(DC_SUB_RX_ENTRY_)), \
+        ((size_t)0U DC_SUB_APPLY_(sub_list, DC_SUB_COUNT_ENTRY_)), \
+        ((size_t)0U DC_SUB_APPLY_(sub_list, DC_SUB_SENDERS_ENTRY_)), \
+        ((size_t)0U DC_SUB_APPLY_(sub_list, DC_SUB_RX_ENTRY_)), \
         (tx_capacity), (tid_slots), (pending_requests))
 #define DC_ARENA_SIZE_DYNAMIC(sub_list, tx_capacity, dynamic_blocks, dynamic_buffer_size, \
                               tid_slots, pending_requests) \
     DC_NODE_ARENA_SIZE_DYNAMIC( \
-        ((size_t)0U sub_list(DC_SUB_COUNT_ENTRY_)), \
-        ((size_t)0U sub_list(DC_SUB_SENDERS_ENTRY_)), \
-        ((size_t)0U sub_list(DC_SUB_RX_ENTRY_)), \
+        ((size_t)0U DC_SUB_APPLY_(sub_list, DC_SUB_COUNT_ENTRY_)), \
+        ((size_t)0U DC_SUB_APPLY_(sub_list, DC_SUB_SENDERS_ENTRY_)), \
+        ((size_t)0U DC_SUB_APPLY_(sub_list, DC_SUB_RX_ENTRY_)), \
         (tx_capacity), (dynamic_blocks), (dynamic_buffer_size), (tid_slots), (pending_requests))
 
 /* Arena bytes the configuration needs (8-byte aligned arena); SIZE_MAX when it cannot fit the

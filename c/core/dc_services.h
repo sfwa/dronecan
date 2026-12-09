@@ -190,16 +190,16 @@ void dc_services_on_get_node_info_response(dc_node_t* node, const dc_transfer_t*
  * X-macro subscription list (pass DC_NO_SUBS when no application subscriptions are added). */
 #define DC_SERVICES_ARENA_SIZE(sub_list, tx_capacity, tid_slots, pending_requests) \
     DC_NODE_ARENA_SIZE( \
-        (((size_t)DC_SERVICES_SUBSCRIPTION_COUNT) sub_list(DC_SUB_COUNT_ENTRY_)), \
-        (((size_t)DC_SERVICES_SENDER_COUNT) sub_list(DC_SUB_SENDERS_ENTRY_)), \
-        (DC_SERVICES_RX_BUFFERS sub_list(DC_SUB_RX_ENTRY_)), \
+        (((size_t)DC_SERVICES_SUBSCRIPTION_COUNT) DC_SUB_APPLY_(sub_list, DC_SUB_COUNT_ENTRY_)), \
+        (((size_t)DC_SERVICES_SENDER_COUNT) DC_SUB_APPLY_(sub_list, DC_SUB_SENDERS_ENTRY_)), \
+        (DC_SERVICES_RX_BUFFERS DC_SUB_APPLY_(sub_list, DC_SUB_RX_ENTRY_)), \
         (tx_capacity), (tid_slots), (pending_requests))
 #define DC_SERVICES_ARENA_SIZE_DYNAMIC(sub_list, tx_capacity, dynamic_blocks, dynamic_buffer_size, \
                                        tid_slots, pending_requests) \
     DC_NODE_ARENA_SIZE_DYNAMIC( \
-        (((size_t)DC_SERVICES_SUBSCRIPTION_COUNT) sub_list(DC_SUB_COUNT_ENTRY_)), \
-        (((size_t)DC_SERVICES_SENDER_COUNT) sub_list(DC_SUB_SENDERS_ENTRY_)), \
-        (DC_SERVICES_RX_BUFFERS sub_list(DC_SUB_RX_ENTRY_)), \
+        (((size_t)DC_SERVICES_SUBSCRIPTION_COUNT) DC_SUB_APPLY_(sub_list, DC_SUB_COUNT_ENTRY_)), \
+        (((size_t)DC_SERVICES_SENDER_COUNT) DC_SUB_APPLY_(sub_list, DC_SUB_SENDERS_ENTRY_)), \
+        (DC_SERVICES_RX_BUFFERS DC_SUB_APPLY_(sub_list, DC_SUB_RX_ENTRY_)), \
         (tx_capacity), (dynamic_blocks), (dynamic_buffer_size), (tid_slots), (pending_requests))
 
 #endif /* DC_FEATURE_SERVICES */
