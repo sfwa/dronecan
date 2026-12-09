@@ -104,6 +104,29 @@ static void services_status_and_info(void)
     s_setup_node(0U, 10U, false, 0x10U, 2U, now);
     s_setup_node(1U, 20U, false, 0x20U, 2U, now);
 
+    /* Compile-time service arena sizing macros match DC_SERVICES_SUBSCRIPTIONS() and dc_node_arena_size(). */
+    {
+        static _Alignas(8) uint8_t svc_exact_arena[DC_NODE_ARENA_SIZE(
+            DC_SERVICES_SUBSCRIPTION_COUNT,
+            DC_SERVICES_SENDER_COUNT,
+            DC_SERVICES_RX_BUFFERS,
+            48U, 8U, 2U)];
+        const dc_subscription_t tmpl[] = { DC_SERVICES_SUBSCRIPTIONS(&s_svcs[0]) };
+        DC_CHECK(DC_SERVICES_SUBSCRIPTION_COUNT == (sizeof tmpl / sizeof tmpl[0]));
+        dc_node_config_t exact_cfg;
+        memset(&exact_cfg, 0, sizeof exact_cfg);
+        exact_cfg.subscriptions = tmpl;
+        exact_cfg.subscription_count = DC_SERVICES_SUBSCRIPTION_COUNT;
+        exact_cfg.node_id = 10U;
+        exact_cfg.tx_capacity = 48U;
+        exact_cfg.tid_slots = 8U;
+        exact_cfg.pending_requests = 2U;
+        DC_CHECK(sizeof svc_exact_arena == dc_node_arena_size(&exact_cfg));
+        dc_node_t tmp_node;
+        DC_CHECK(dc_node_init(&tmp_node, &exact_cfg, svc_exact_arena, sizeof svc_exact_arena - 1U) == DC_ERR_ARENA);
+        DC_CHECK(dc_node_init(&tmp_node, &exact_cfg, svc_exact_arena, sizeof svc_exact_arena) == DC_OK);
+    }
+
     /* Pre-init timestamp (< uptime_base_us) in both tick and GetNodeInfo leaves uptime unchanged;
      * non-REQUEST transfer to dc_services_on_get_node_info is ignored. */
     dc_services_tick(&s_svcs[0], now - 1000U);

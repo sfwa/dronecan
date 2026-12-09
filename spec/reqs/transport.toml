@@ -20,8 +20,8 @@ spec_ref = "c/core/dc_node.c"
 id = "REQ-XPORT-LLR-001"
 level = "LLR"
 parent = "REQ-XPORT-HLR-001"
-title = "Arena size computation and address-space overflow protection (dc_node_arena_size, plan_with_limit, reserve)"
-text = "dc_node_arena_size(config) shall return 0 when config is NULL, compute the 8-byte-aligned total byte size of all configured pools, static sessions, static reassembly buffers (adding 63 bytes per buffer when DC_FRAME_FD=1), shared blocks (sized to max(sizeof(dc_session_t), sizeof(dc_tx_entry_t)) when dynamic acceptance is active), dynamic hash buckets, delivery buffer, TID slots, and pending request slots, and return SIZE_MAX whenever any buffer accumulation, alignment rounding (n > limit - 7), or section reservation (n > limit - at) would overflow size_t."
+title = "Arena size computation, compile-time sizing macros, and address-space overflow protection (dc_node_arena_size, DC_NODE_ARENA_SIZE, DC_NODE_ARENA_SIZE_DYNAMIC, plan_with_limit, reserve)"
+text = "dc_node_arena_size(config) shall return 0 when config is NULL, compute the 8-byte-aligned total byte size of all configured pools, static sessions, static reassembly buffers (adding 63 bytes per buffer when DC_FRAME_FD=1), shared blocks (sized to max(sizeof(dc_session_t), sizeof(dc_tx_entry_t)) when dynamic acceptance is active), dynamic hash buckets, delivery buffer, TID slots, and pending request slots, and return SIZE_MAX whenever any buffer accumulation, alignment rounding (n > limit - 7), or section reservation (n > limit - at) would overflow size_t. The compile-time macros DC_SUB_BUFFER_SIZE, DC_NODE_ARENA_SIZE, and DC_NODE_ARENA_SIZE_DYNAMIC shall expand to size_t integer constant expressions matching dc_node_arena_size(config) byte-for-byte for both classic CAN and CAN FD builds."
 rationale = "Prevents integer wrap-around on 32-bit targets from approving an undersized arena that would later cause buffer overruns."
 verification = ["test"]
 test_types = ["normal", "robustness"]

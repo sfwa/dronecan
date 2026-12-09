@@ -7,6 +7,9 @@
  *
  *     static dc_services_t svc;          // fill svc.info (name, versions, unique ID) first
  *     static const dc_subscription_t subs[] = { DC_SERVICES_SUBSCRIPTIONS(&svc), ... };
+ *     static _Alignas(8) uint8_t arena[DC_NODE_ARENA_SIZE(
+ *         DC_SERVICES_SUBSCRIPTION_COUNT + ..., DC_SERVICES_SENDER_COUNT + ...,
+ *         DC_SERVICES_RX_BUFFERS + ..., tx_capacity, tid_slots, pending_requests)];
  *     dc_node_init(&node, &config, arena, sizeof arena);   // config.subscriptions = subs
  *     dc_services_init(&svc, &node, now_us);
  *     ... every ~10 ms: dc_node_tick(&node, now); dc_services_tick(&svc, now);
@@ -126,8 +129,15 @@ void dc_services_on_allocation(dc_node_t* node, const dc_transfer_t* transfer, v
 #define DC_SERVICES_ALLOCATION_SUBSCRIPTION(svc) , \
     {DC_TRANSFER_MESSAGE, UAVCAN_PROTOCOL_DYNAMIC_NODE_ID_ALLOCATION_ID, UAVCAN_PROTOCOL_DYNAMIC_NODE_ID_ALLOCATION_CRC_SEED, \
      UAVCAN_PROTOCOL_DYNAMIC_NODE_ID_ALLOCATION_MAX_SIZE, 2, dc_services_on_allocation, (svc)}
+#define DC_SERVICES_ALLOC_SUB_COUNT 1U
+#define DC_SERVICES_ALLOC_SENDERS 2U
+#define DC_SERVICES_ALLOC_RX_BUFFERS \
+    DC_SUB_BUFFER_SIZE(UAVCAN_PROTOCOL_DYNAMIC_NODE_ID_ALLOCATION_MAX_SIZE, 2U)
 #else
 #define DC_SERVICES_ALLOCATION_SUBSCRIPTION(svc)
+#define DC_SERVICES_ALLOC_SUB_COUNT 0U
+#define DC_SERVICES_ALLOC_SENDERS 0U
+#define DC_SERVICES_ALLOC_RX_BUFFERS ((size_t)0U)
 #endif
 #if DC_FEATURE_ALLOCATOR
 void dc_services_on_node_status(dc_node_t* node, const dc_transfer_t* transfer, void* services);
@@ -142,14 +152,37 @@ void dc_services_on_get_node_info_response(dc_node_t* node, const dc_transfer_t*
      UAVCAN_PROTOCOL_NODESTATUS_MAX_SIZE, DC_ALLOCATOR_STATUS_SENDERS, dc_services_on_node_status, (svc)}, \
     {DC_TRANSFER_RESPONSE, UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_ID, UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_CRC_SEED, \
      UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_MAX_SIZE, 1, NULL, (svc)}
+#if DC_ALLOCATOR_STATUS_SENDERS
+#define DC_SERVICES_ALLOCATOR_STATUS_EFF DC_ALLOCATOR_STATUS_SENDERS
+#else
+#define DC_SERVICES_ALLOCATOR_STATUS_EFF 1U
+#endif
+#define DC_SERVICES_ALLOCATOR_SUB_COUNT 2U
+#define DC_SERVICES_ALLOCATOR_SENDERS (((unsigned)(DC_SERVICES_ALLOCATOR_STATUS_EFF)) + 1U)
+#define DC_SERVICES_ALLOCATOR_RX_BUFFERS \
+    (DC_SUB_BUFFER_SIZE(UAVCAN_PROTOCOL_NODESTATUS_MAX_SIZE, DC_SERVICES_ALLOCATOR_STATUS_EFF) + \
+     DC_SUB_BUFFER_SIZE(UAVCAN_PROTOCOL_GETNODEINFO_RESPONSE_MAX_SIZE, 1U))
 #else
 #define DC_SERVICES_ALLOCATOR_SUBSCRIPTIONS(svc)
+#define DC_SERVICES_ALLOCATOR_SUB_COUNT 0U
+#define DC_SERVICES_ALLOCATOR_SENDERS 0U
+#define DC_SERVICES_ALLOCATOR_RX_BUFFERS ((size_t)0U)
 #endif
 #define DC_SERVICES_SUBSCRIPTIONS(svc) \
     {DC_TRANSFER_REQUEST, UAVCAN_PROTOCOL_GETNODEINFO_REQUEST_ID, UAVCAN_PROTOCOL_GETNODEINFO_REQUEST_CRC_SEED, \
      UAVCAN_PROTOCOL_GETNODEINFO_REQUEST_MAX_SIZE, 2, dc_services_on_get_node_info, (svc)} \
     DC_SERVICES_ALLOCATION_SUBSCRIPTION(svc) \
     DC_SERVICES_ALLOCATOR_SUBSCRIPTIONS(svc)
+/* Compile-time subscription, sender, and RX buffer contributions of DC_SERVICES_SUBSCRIPTIONS()
+ * for sizing a static arena with DC_NODE_ARENA_SIZE() / DC_NODE_ARENA_SIZE_DYNAMIC(). */
+#define DC_SERVICES_SUBSCRIPTION_COUNT \
+    (1U + DC_SERVICES_ALLOC_SUB_COUNT + DC_SERVICES_ALLOCATOR_SUB_COUNT)
+#define DC_SERVICES_SENDER_COUNT \
+    (2U + DC_SERVICES_ALLOC_SENDERS + DC_SERVICES_ALLOCATOR_SENDERS)
+#define DC_SERVICES_RX_BUFFERS \
+    (DC_SUB_BUFFER_SIZE(UAVCAN_PROTOCOL_GETNODEINFO_REQUEST_MAX_SIZE, 2U) + \
+     DC_SERVICES_ALLOC_RX_BUFFERS + \
+     DC_SERVICES_ALLOCATOR_RX_BUFFERS)
 
 #endif /* DC_FEATURE_SERVICES */
 #endif /* DC_SERVICES_H */

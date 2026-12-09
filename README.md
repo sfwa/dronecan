@@ -111,9 +111,9 @@ For in-range values of all standard types, serialized output matches `dronecan_d
 
 ### Transport Layer, Node Services, and Bootloader Profile
 
-The full profile includes the `dc_node_*` transport state machine with per-interface transmit queues. The caller supplies received CAN frames, monotonic microsecond timestamps, and all memory via one caller-allocated arena sized by `dc_node_arena_size()`. The transport performs no hardware I/O, clock reads, or heap allocation.
+The full profile includes the `dc_node_*` transport state machine with per-interface transmit queues. The caller supplies received CAN frames, monotonic microsecond timestamps, and all memory via one caller-allocated 8-byte-aligned arena sized at compile time with `DC_NODE_ARENA_SIZE()` (or `DC_NODE_ARENA_SIZE_DYNAMIC()` when using `config.accept`) or queried at runtime via `dc_node_arena_size()`. The transport performs no hardware I/O, clock reads, or heap allocation.
 
-Passing `--services node[,allocation]` adds periodic `NodeStatus` publication, a `GetNodeInfo` server, and the dynamic node ID allocation client (`dc_services_*`). Enabling `DC_FEATURE_ALLOCATOR` adds the centralized dynamic node ID allocator server (`dc_allocator_*`). Outbound transfer IDs are tracked in `tid_slots` and reclaimed after the 2-second transfer ID timeout (Chapter 4.1). When all slots are active, `dc_publish` and `dc_request` return `DC_ERR_FULL`.
+Passing `--services node[,allocation]` adds periodic `NodeStatus` publication, a `GetNodeInfo` server, and the dynamic node ID allocation client (`dc_services_*`), together with compile-time arena sizing helpers (`DC_SERVICES_SUBSCRIPTION_COUNT`, `DC_SERVICES_SENDER_COUNT`, `DC_SERVICES_RX_BUFFERS`). Enabling `DC_FEATURE_ALLOCATOR` adds the centralized dynamic node ID allocator server (`dc_allocator_*`). Outbound transfer IDs are tracked in `tid_slots` and reclaimed after the 2-second transfer ID timeout (Chapter 4.1). When all slots are active, `dc_publish` and `dc_request` return `DC_ERR_FULL`.
 
 ```c
 static dc_services_t svc;                       /* populate svc.info: name, versions, unique ID */
@@ -122,13 +122,30 @@ static const dc_subscription_t subs[] = {
     {DC_TRANSFER_MESSAGE, UAVCAN_EQUIPMENT_ESC_RAWCOMMAND_ID, UAVCAN_EQUIPMENT_ESC_RAWCOMMAND_CRC_SEED,
      UAVCAN_EQUIPMENT_ESC_RAWCOMMAND_MAX_SIZE, 1, on_raw_command, NULL},
 };
-dc_node_config_t cfg = {.subscriptions = subs, .subscription_count = 3, .tx_capacity = 32, .tid_slots = 8};
-dc_node_init(&node, &cfg, arena, sizeof arena);     /* required size: dc_node_arena_size(&cfg) */
+static _Alignas(8) uint8_t arena[DC_NODE_ARENA_SIZE(
+    DC_SERVICES_SUBSCRIPTION_COUNT + 1U,        /* subscriptions */
+    DC_SERVICES_SENDER_COUNT + 1U,              /* total sender sessions */
+    DC_SERVICES_RX_BUFFERS + DC_SUB_BUFFER_SIZE(UAVCAN_EQUIPMENT_ESC_RAWCOMMAND_MAX_SIZE, 1U),
+    32U,                                        /* tx_capacity */
+    8U,                                         /* tid_slots */
+    0U)];                                       /* pending_requests */
+dc_node_config_t cfg = {
+    .subscriptions = subs, .subscription_count = DC_SERVICES_SUBSCRIPTION_COUNT + 1U,
+    .tx_capacity = 32U, .tid_slots = 8U,
+};
+dc_node_init(&node, &cfg, arena, sizeof arena); /* sizeof arena == dc_node_arena_size(&cfg) */
 dc_services_init(&svc, &node, now_us);
 /* Per received frame: dc_rx_frame(&node, &frame, now_us);
  * Periodic (~10 ms):  dc_node_tick(&node, now_us); dc_services_tick(&svc, now_us);
  * Per CAN interface:  while ((f = dc_tx_peek(&node, iface, now_us))) { send(f); dc_tx_pop(&node, iface); } */
 ```
+
+Arena sizing macros match `dc_node_arena_size()` byte-for-byte for both classic CAN and CAN FD builds:
+
+- `DC_SUB_BUFFER_SIZE(max_payload, senders)` computes one subscription's RX reassembly bytes (treating `senders == 0` as `1`, and adding `DC_RX_FD_PAD` = 63 bytes per sender in CAN FD builds for DLC padding).
+- `DC_NODE_ARENA_SIZE(sub_count, total_senders, rx_buffers, tx_capacity, tid_slots, pending_requests)` computes the exact static-subscription arena size (`config.accept == NULL`).
+- `DC_NODE_ARENA_SIZE_DYNAMIC(sub_count, total_senders, rx_buffers, tx_capacity, dynamic_blocks, dynamic_buffer_size, tid_slots, pending_requests)` computes the exact arena size when dynamic acceptance (`DC_FEATURE_DYNAMIC == 1` and `config.accept != NULL`) is active.
+- Arena RAM scales directly with `tx_capacity` (32 B/frame in classic builds, 88 B/frame in CAN FD builds), `total_senders` (`sizeof(dc_session_t)` each), and `rx_buffers`; classic-only builds (`--frame classic`) omit the 64-byte CAN FD frame storage and 63-byte per-sender RX pad, reducing a typical node arena from ~3–4 KB to ~1–1.5 KB.
 
 Transport and services flash cost (`tools/measure_node.py`, `-Os`):
 
