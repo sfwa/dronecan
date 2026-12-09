@@ -89,3 +89,11 @@ files = ["c/core/dc_canard.h"]
 rationale = "CANARD_GLUE_IMPL_(a, b) uses the preprocessor ## token-pasting operator as part of the public libcanard 0.2 compatibility header API expected by existing ArduPilot drivers."
 mitigation = "The macro is confined to the optional libcanard compatibility shim header (DC_FEATURE_CANARD_SHIM), takes only two identifier tokens via CANARD_GLUE(), and is unused by sfwa-dronecan's core C modules."
 approved_by = "SFWA Engineering"
+
+[[deviation]]
+id = "DEV-MISRA-010"
+rule = "misra-c2012-20.7"
+files = ["c/core/dronecan_core.h"]
+rationale = "DC_SUB_APPLY_(sub_list, entry_macro) invokes a caller-supplied X-macro name (`sub_list(entry_macro)`) so DC_ARENA_SIZE() and DC_SERVICES_ARENA_SIZE() can derive exact compile-time arena sizes from a single subscription list. Per ISO C11 6.10.3, enclosing `sub_list` in parentheses suppresses function-like macro invocation."
+mitigation = "The unparenthesized invocation is isolated to the single-line internal helper DC_SUB_APPLY_(), `sub_list` is always a macro identifier (never an expression), every arithmetic operand inside the expanded terms is parenthesized, and no c/core/ translation unit expands DC_SUB_APPLY_()."
+approved_by = "SFWA Engineering"
