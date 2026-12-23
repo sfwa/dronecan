@@ -47,7 +47,7 @@ def _to_json_compatible_object_impl(obj):
         if t.value_type.category == t.value_type.CATEGORY_PRIMITIVE:
             def is_nice_character(ch):
                 # The elements are byte values (ints), as in to_yaml() below.
-                return 32 <= ch <= 126 or ch in b'\n\r\t'
+                return 32 <= ch <= 126 or ch in (9, 10, 13)     # tab, LF, CR; an int8 can be negative
 
             # Catch a string masquerading as an array
             if t.is_string_like and all(map(is_nice_character, obj)):
@@ -157,7 +157,7 @@ def _to_yaml_impl(obj, indent_level=0, parent=None, name=None, dronecan_type=Non
             def is_nice_character(ch):
                 if 32 <= ch <= 126:
                     return True
-                if ch in b'\n\r\t':
+                if ch in (9, 10, 13):       # tab, LF, CR; an int8 can be negative
                     return True
                 return False
 

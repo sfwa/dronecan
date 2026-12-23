@@ -1,6 +1,7 @@
 """The pydronecan-compatible node (dronecan.node) and its transfers (dronecan.transport)."""
 
 import os
+import subprocess
 import sys
 import unittest
 
@@ -348,6 +349,37 @@ class Hooks(unittest.TestCase):
         a.broadcast(dc.uavcan.protocol.debug.KeyValue(key='k', value=1))
         bus.run(0.2, nodes=[a, b])
         self.assertEqual(calls, ['once', 'next'])
+
+    def test_handlers_outlive_a_later_load_dsdl(self):
+        """load_dsdl() parses the standard types again: handlers added before it match by name."""
+        script = '''
+import os, tempfile
+import dronecan
+from sfwa_dronecan.vbus import VirtualBus
+NodeStatus, GetNodeInfo = dronecan.uavcan.protocol.NodeStatus, dronecan.uavcan.protocol.GetNodeInfo
+bus = VirtualBus()
+a = dronecan.node.Node(bus.attach(), node_id=10, clock=bus.clock, mode=0)
+b = dronecan.node.Node(bus.attach(), node_id=20, clock=bus.clock, mode=0)
+seen = []
+b.add_handler(NodeStatus, seen.append)
+root = os.path.join(tempfile.mkdtemp(), "acme")
+os.mkdir(root)
+with open(os.path.join(root, "20900.Thing.uavcan"), "w") as f:
+    f.write("uint8 x\\n")
+dronecan.load_dsdl(root)
+assert dronecan.uavcan.protocol.NodeStatus is not NodeStatus, "the types were not loaded again"
+info = []
+b.request(dronecan.uavcan.protocol.GetNodeInfo.Request(), 10, info.append)      # answered by a handler
+bus.run(3.0, [a, b], dt=0.01)
+assert seen and info and info[0] is not None, (len(seen), info)
+b.remove_handlers(dronecan.uavcan.protocol.NodeStatus)
+count = len(seen)
+bus.run(3.0, [a, b], dt=0.01)
+assert len(seen) == count, "remove_handlers() left a handler of the earlier type"
+'''
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
+        r = subprocess.run([sys.executable, '-c', script], env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_transfer_hook_removing_itself_does_not_hide_the_next(self):
         import dronecan as dc
