@@ -37,7 +37,7 @@ static void bootloader_bits_and_crc(void)
         DC_CHECK(dst[i] == 0U);
     }
 
-    /* Bootloader dc_wr_u32 (aligned + unaligned through put8, hitting put8 off==0 and off!=0,
+    /* Bootloader dc_wr_u32 (aligned and unaligned, off==0 and off!=0,
      * off+n <= 8 and off+n > 8) and dc_rd_u32 / dc_wr / dc_rd. */
     uint8_t buf[16];
     dc_zero(buf, sizeof buf);

@@ -7,7 +7,7 @@ id = "DEACT-001"
 kind = "compile_option"
 symbol = "DC_PROFILE_BOOTLOADER"
 files = ["c/core/dc_bits.c", "c/core/dc_node.c", "c/core/dc_tiny.c", "c/core/dronecan_core.h"]
-rationale = "Selects between full-profile node build (0: nibble-table CRC-16, aligned dc_wr_u32 fast path, dc_node multi-session transport) and minimal bootloader build (1: bitwise CRC-16, zero-libc dc_copy/dc_zero, dc_tiny single-buffer transport)."
+rationale = "Selects between full-profile node build (0: compiler or libc dc_copy/dc_zero, dc_node multi-session transport) and minimal bootloader build (1: zero-libc dc_copy/dc_zero, dc_tiny single-buffer transport)."
 verification = "Both profiles compiled and verified at 100% region/line/branch/MC/DC in coverage configs 'default' and 'classic-wide', and cross-compiled for Cortex-M7."
 
 [[entry]]

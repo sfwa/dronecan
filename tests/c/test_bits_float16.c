@@ -61,11 +61,7 @@ static void bits_u32_and_u64(void)
     dc_wr_u32(buf, 3, 0x12345U, 20U);
     DC_CHECK(dc_rd_u32(buf, 3, 20U) == 0x12345U);
 
-    /* Put8 off == 0 branch when unaligned loop aligns to byte boundary: bit=4, n=12 -> chunk1: bit=4,n=8 -> bit=12,n=4.
-     * To hit put8 with off == 0 directly: bit=3, n=13? No, bit advances by 8, so off stays 3!
-     * Wait: in full profile, dc_wr_u32 only enters the unaligned loop when (pos & 7) != 0, and
-     * chunk is 8 for all chunks except the last (so off stays nonzero for every chunk!).
-     * Let's verify 64-bit wide accessors dc_wr / dc_rd (<= 32 and > 32). */
+    /* 64-bit wide accessors dc_wr / dc_rd (<= 32 and > 32). */
     memset(buf, 0, sizeof buf);
     dc_wr(buf, 0, 0x12345678ULL, 32U);
     DC_CHECK(dc_rd(buf, 0, 32U) == 0x12345678ULL);

@@ -74,6 +74,9 @@ SECTIONS {
 '''
 
 BENCH_HOST = r'''
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 199309L   /* clock_gettime under -std=c11 */
+#endif
 #include <stdio.h>
 #include <string.h>
 #include <time.h>

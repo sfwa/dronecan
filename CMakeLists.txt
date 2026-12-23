@@ -247,7 +247,7 @@ target_compile_definitions(dronecan_core PRIVATE
 )
 dc_apply_warnings(dronecan_core)
 
-# Bootloader-profile on-device library (DC_PROFILE_BOOTLOADER=1): bitwise CRC-16, zero-libc
+# Bootloader-profile on-device library (DC_PROFILE_BOOTLOADER=1): zero-libc
 # byte copy/zero, and dc_tiny single-buffer transport.
 add_library(dronecan_bootloader STATIC
     c/core/dc_bits.c

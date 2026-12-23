@@ -4,14 +4,14 @@
 schema_version = 1
 
 # ==============================================================================
-# HLR-001: Zero-Libc Bootloader Bit/Byte Primitives and Bitwise CRC-16
+# HLR-001: Zero-Libc Bootloader Bit/Byte Primitives and Table-Free CRC-16
 # ==============================================================================
 
 [[requirement]]
 id = "REQ-BOOT-HLR-001"
 level = "HLR"
-title = "Zero-libc bootloader byte helpers, compact bit packing, and bitwise CRC-16"
-text = "When compiled with DC_PROFILE_BOOTLOADER=1, the on-device library shall provide freestanding byte copy, byte zero-fill, arbitrary-offset 1..32-bit wire serialization, and bitwise CRC-16-CCITT-FALSE checksum computation with zero libc memcpy/memset dependencies and zero lookup tables."
+title = "Zero-libc bootloader byte helpers, compact bit packing, and table-free CRC-16"
+text = "When compiled with DC_PROFILE_BOOTLOADER=1, the on-device library shall provide freestanding byte copy, byte zero-fill, arbitrary-offset 1..32-bit wire serialization, and CRC-16-CCITT-FALSE checksum computation with zero libc memcpy/memset dependencies and zero lookup tables."
 rationale = "Minimizes flash footprint and eliminates C runtime library dependencies in constrained microcontroller bootloaders (e.g. STM32F042 8-16 KiB boot partitions)."
 verification = ["test"]
 test_types = ["normal", "robustness"]
@@ -32,9 +32,9 @@ spec_ref = "c/core/dc_bits.c"
 id = "REQ-BOOT-LLR-002"
 level = "LLR"
 parent = "REQ-BOOT-HLR-001"
-title = "Compact bootloader 1-to-32-bit wire serialization (dc_wr_u32, put8)"
-text = "Under DC_PROFILE_BOOTLOADER=1, dc_wr_u32(buf, bit, value, n) shall serialize 1..32-bit unsigned values into buf using DroneCAN little-endian byte order and MSB-first intra-byte bit packing by dispatching 8-bit chunks through put8, correctly overwriting the target byte when off == 0 and merging without clobbering prior bits both when off + chunk <= 8 and when a chunk spans two adjacent bytes (off + chunk > 8)."
-rationale = "Replaces the larger full-profile byte-aligned fast path with a compact bit packer while producing bit-identical wire payloads."
+title = "Compact bootloader 1-to-32-bit wire serialization (dc_wr_u32)"
+text = "Under DC_PROFILE_BOOTLOADER=1, dc_wr_u32(buf, bit, value, n) shall serialize 1..32-bit unsigned values into buf using DroneCAN little-endian byte order and MSB-first intra-byte bit packing an 8-bit chunk at a time, correctly overwriting the target byte when off == 0 and merging without clobbering prior bits both when off + chunk <= 8 and when a chunk spans two adjacent bytes (off + chunk > 8)."
+rationale = "One compact bit packer serves both profiles, so wire payloads are bit-identical."
 verification = ["test"]
 test_types = ["normal", "robustness"]
 spec_ref = "conformance/SPECIFICATION.md#33-serialization-and-bit-level-layout"
@@ -43,8 +43,8 @@ spec_ref = "conformance/SPECIFICATION.md#33-serialization-and-bit-level-layout"
 id = "REQ-BOOT-LLR-003"
 level = "LLR"
 parent = "REQ-BOOT-HLR-001"
-title = "Bitwise CRC-16-CCITT-FALSE equivalence with full profile (dc_crc16)"
-text = "Under DC_PROFILE_BOOTLOADER=1, dc_crc16(crc, data, n) shall compute incremental CRC-16-CCITT-FALSE (polynomial 0x1021, MSB-first, no reflection, no final XOR) using a bitwise inner loop, returning crc unchanged when n == 0 and producing results bit-identical to the full-profile nibble-table implementation (including 0x29B1 on ASCII '123456789' from seed 0xFFFF)."
+title = "CRC-16-CCITT-FALSE equivalence with full profile (dc_crc16)"
+text = "Under DC_PROFILE_BOOTLOADER=1, dc_crc16(crc, data, n) shall compute incremental CRC-16-CCITT-FALSE (polynomial 0x1021, MSB-first, no reflection, no final XOR) without a lookup table, returning crc unchanged when n == 0 and producing results bit-identical to the full profile (including 0x29B1 on ASCII '123456789' from seed 0xFFFF)."
 rationale = "Saves lookup-table flash in bootloaders while maintaining exact multi-frame CRC interoperability with full-profile nodes."
 verification = ["test"]
 test_types = ["normal", "robustness"]

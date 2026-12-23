@@ -21,7 +21,7 @@ id = "REQ-CORE-LLR-001"
 level = "LLR"
 parent = "REQ-CORE-HLR-001"
 title = "1-to-32-bit wire encoding across byte-aligned and unaligned bit offsets (dc_wr_u32)"
-text = "Under DC_PROFILE_BOOTLOADER=0, dc_wr_u32(buf, bit, value, n) shall serialize 1..32-bit unsigned values into buf using little-endian byte order and MSB-first intra-byte bit packing, dispatching byte-aligned offsets (bit & 7 == 0) through the direct byte-store fast path (left-justifying any final sub-byte remainder into the high bits) and arbitrary unaligned offsets through bit-masked multi-byte writes without corrupting adjacent bits."
+text = "dc_wr_u32(buf, bit, value, n) shall serialize 1..32-bit unsigned values into buf at any bit offset using little-endian byte order and MSB-first intra-byte bit packing, left-justifying any final sub-byte remainder into the high bits, without corrupting preceding bits or touching a byte the field does not reach. dc_wr_bytes shall do the same for a run of whole bytes, and dc_st16 and dc_st32 for byte-aligned 16-bit and 32-bit fields, storing a whole word at any address when DC_UNALIGNED_LE=1 and a byte at a time otherwise."
 rationale = "Core write primitive for all DSDL scalars up to 32 bits wide, union tags, and dynamic array length prefixes."
 verification = ["test"]
 test_types = ["normal", "robustness"]
@@ -32,7 +32,7 @@ id = "REQ-CORE-LLR-002"
 level = "LLR"
 parent = "REQ-CORE-HLR-001"
 title = "1-to-32-bit wire decoding at arbitrary bit offsets (dc_rd_u32)"
-text = "dc_rd_u32(buf, bit, n) shall deserialize 1..32-bit unsigned values from arbitrary bit offsets in buf using DroneCAN little-endian byte order and MSB-first intra-byte extraction, assembling whole 8-bit chunks followed by any trailing sub-byte chunk shifted into the proper byte position."
+text = "dc_rd_u32(buf, bit, n) shall deserialize 1..32-bit unsigned values from arbitrary bit offsets in buf using DroneCAN little-endian byte order and MSB-first intra-byte extraction, assembling whole 8-bit chunks followed by any trailing sub-byte chunk shifted into the proper byte position, without reading a byte the field does not reach. dc_rd_bytes shall do the same for a run of whole bytes, and dc_ld16 and dc_ld32 for byte-aligned 16-bit and 32-bit fields."
 rationale = "Core read primitive shared across full-profile and bootloader-profile decoders and the libcanard compatibility shim."
 verification = ["test"]
 test_types = ["normal", "robustness"]
@@ -78,9 +78,9 @@ spec_ref = "conformance/SPECIFICATION.md#415-single-frame-vs-multi-frame-decompo
 id = "REQ-CORE-LLR-005"
 level = "LLR"
 parent = "REQ-CORE-HLR-002"
-title = "Incremental nibble-table CRC-16-CCITT-FALSE (dc_crc16 full profile)"
-text = "Under DC_PROFILE_BOOTLOADER=0, dc_crc16(crc, data, n) shall return crc unchanged when n == 0, process arbitrary byte sequences incrementally across split chunks identically to a single contiguous call using a 16-entry nibble lookup table, and produce the standard check value 0x29B1 on ASCII '123456789' starting from 0xFFFF."
-rationale = "Provides fast, small-ROM CRC-16 computation for full-profile multi-frame transport and libcanard signature seeding."
+title = "Incremental CRC-16-CCITT-FALSE (dc_crc16, dc_crc16_copy)"
+text = "dc_crc16(crc, data, n) shall return crc unchanged when n == 0, process arbitrary byte sequences incrementally across split chunks identically to a single contiguous call, a byte per step without a lookup table, and produce the standard check value 0x29B1 on ASCII '123456789' starting from 0xFFFF. dc_crc16_copy shall return the same value while copying the n bytes."
+rationale = "Provides fast, small-ROM CRC-16 computation for multi-frame transport and libcanard signature seeding in both profiles."
 verification = ["test"]
 test_types = ["normal", "robustness"]
 spec_ref = "c/core/dc_bits.c"

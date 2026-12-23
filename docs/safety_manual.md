@@ -17,7 +17,7 @@ translation units) and builds into two mutually exclusive deployment profiles:
 
 - **Full node profile (`dronecan_core`, `DC_PROFILE_BOOTLOADER=0`):**
   - `c/core/dronecan_core.h`, `c/core/dc_internal.h` — public types, error codes, inline bit/float helpers, internal constants.
-  - `c/core/dc_bits.c` — LSB-first byte / MSB-first bitfield I/O (`dc_wr_u32`, `dc_rd_u32`, `dc_wr`, `dc_rd`) and nibble-table CRC-16-CCITT-FALSE (`dc_crc16`).
+  - `c/core/dc_bits.c` — LSB-first byte / MSB-first bitfield I/O (`dc_wr_u32`, `dc_rd_u32`, `dc_wr`, `dc_rd`, `dc_wr_bytes`, `dc_rd_bytes`) and table-free CRC-16-CCITT-FALSE (`dc_crc16`).
   - `c/core/dc_float16.c` — integer-only IEEE-754 binary16 conversion (`dc_float_to_half`, `dc_half_to_float`).
   - `c/core/dc_schema.c` — DCSB v4 binary schema CRC-64-WE integrity and structural validator (`dc_schema_check`) and table accessors.
   - `c/core/dc_interp.c` — iterative, bounded-depth DSDL schema encoder/decoder for C structs (`dc_encode`, `dc_decode`) and optional dynamic value lists (`dc_encode_values*`, `dc_decode_values*`).
@@ -25,7 +25,7 @@ translation units) and builds into two mutually exclusive deployment profiles:
   - `c/core/dc_services.h`, `c/core/dc_services.c` — `uavcan.protocol.NodeStatus`, `uavcan.protocol.GetNodeInfo`, dynamic node ID allocation client, and centralized dynamic node ID allocator server.
   - `c/core/dc_canard.h`, `c/core/dc_canard.c` — libcanard 0.2 compatibility API layer (`canardInit`, `canardBroadcast*`, `canardRequestOrRespond*`, `canardHandleRxFrame`, `canardPeekTxQueue*`, `canardPopTxQueue`, `canardCleanupStaleTransfers`, `canardEncodeScalar`, `canardDecodeScalar`).
 - **Bootloader profile (`dronecan_bootloader`, `DC_PROFILE_BOOTLOADER=1`):**
-  - `c/core/dc_bits.c` — bitwise CRC-16-CCITT-FALSE, unaligned byte-loop `dc_wr_u32`, and zero-libc `dc_copy`/`dc_zero`.
+  - `c/core/dc_bits.c` — the same bit I/O and CRC-16-CCITT-FALSE, and zero-libc `dc_copy`/`dc_zero`.
   - `c/core/dc_tiny.c` — single-buffer, caller-allocated bootloader transport (`dc_tiny_init`, `dc_tiny_receive`, `dc_tiny_send`).
 
 **Explicit out-of-scope boundary:**
@@ -40,7 +40,7 @@ translation units) and builds into two mutually exclusive deployment profiles:
   - `-std=c11 -ffreestanding -mcpu=cortex-m7 -mthumb -mfpu=fpv5-sp-d16 -mfloat-abi=hard -O2`
   - `-ffunction-sections -fdata-sections` (with `-Wl,--gc-sections` at link time)
   - `-Wall -Wextra -Wshadow -Wundef -Werror`
-  - For strict-alignment firmware (`SCB->CCR.UNALIGN_TRP = 1`): add `-mno-unaligned-access`. All multi-byte schema reads and arena block links in `c/core/` use byte-wise accessors or `memcpy` and execute without unaligned faults under `UNALIGN_TRP = 1`.
+  - For strict-alignment firmware (`SCB->CCR.UNALIGN_TRP = 1`): `-mno-unaligned-access` **MUST** be added, for generated codecs and the core alike. It makes `DC_UNALIGNED_LE` default to `0`, and every multi-byte wire field, schema read and arena block link then goes through byte-wise accessors or `memcpy` and executes without unaligned faults. Without it, on Cortex-M3 and up, byte-aligned wire fields are read and written as whole words at any address (`DC_UNALIGNED_LE=1`).
 - **Mandatory production compile-time constraints:**
   - `-DDC_ENABLE_TEST_HOOKS=0` (default) **MUST** be set in production flight builds so host-only overflow test wrappers in `c/core/dc_node.c` are compiled out.
   - On single-precision FPU targets (`fpv5-sp-d16`) requiring zero double-precision soft-float helpers (`__aeabi_d*`), build with `-DDC_FEATURE_VALUES=0` (`-DDRONECAN_FEATURE_VALUES=OFF`). The struct codec tier (`dc_encode`/`dc_decode`) and transport use zero `double` arithmetic.

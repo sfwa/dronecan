@@ -44,7 +44,7 @@ Additional generator options:
 
 - `--config file.json`: Reads generation settings from a JSON configuration file (schema in `python/sfwa_dronecan/config.py`).
 - `--profile bootloader`: Excludes the schema blob and interpreter, includes the `dc_tiny_*` transport, and avoids C standard library and soft-float dependencies.
-- `--no-reflective`: Omits the value-list API (`dc_encode_values`, `dc_decode_values`) and data type ID index (`dc_type_find`). Firmware that calls only generated per-type functions does not use these symbols; omitting them saves 532 B of flash for 20 interpreted types on Cortex-M0. Enabled by default under `--dsdlc`.
+- `--no-reflective`: Omits the value-list API (`dc_encode_values`, `dc_decode_values`) and data type ID index (`dc_type_find`). Firmware that calls only generated per-type functions does not use these symbols; omitting them saves 476 B of flash for 20 interpreted types on Cortex-M0. Enabled by default under `--dsdlc`.
 
 ```c
 #include "dronecan.h"
@@ -65,17 +65,17 @@ PYTHONPATH=python python3 -m sfwa_dronecan select --cc arm-none-eabi-gcc \
 
 `select` writes the resolved configuration (`-w`, accepted by `generate -c`), the generated library (`-o`), or both, and records the measured sizes in the generated file header. Linking the interpreter includes the schema blob and struct offset tables for all configured types while each per-type function reduces to an inline wrapper. Minimum flash size comes from choosing either generated codecs for all types or the interpreter for all types.
 
-Cortex-M0 flash measurements (`tools/measure_size.py`, `-Os`, encoding and decoding all parts):
+Cortex-M0 flash measurements (`tools/measure_size.py`, Arm GNU Toolchain 14.3, `-Os`, encoding and decoding all parts):
 
 | Types | Generated code | Interpreter | Interpreter, `--no-reflective` | `dsdlc` + `libcanard` codec |
 | --- | ---: | ---: | ---: | ---: |
-| 6 node types | 3,062 B | 4,019 B | 3,779 B | 5,088 B |
-| 20 peripheral types | 11,040 B | 6,737 B | 6,205 B | 12,654 B |
-| All 126 standard types with IDs | 49,078 B | 17,713 B | 16,545 B | 54,272 B |
+| 6 node types | 2,302 B | 3,859 B | 3,627 B | 5,088 B |
+| 20 peripheral types | 8,900 B | 6,537 B | 6,061 B | 12,654 B |
+| All 126 standard types with IDs | 38,142 B | 17,513 B | 16,401 B | 54,272 B |
 
 Interpreter runtime code is about 3 KB. Its tables occupy 16 B per type, 1 B per field plus 8 B per unique field descriptor in the schema blob (116 unique descriptors cover all 719 fields in the standard DSDL set), and 6 B per field in the struct offset table. Passing `--names` appends 64-bit type signatures and type/field name strings for host tools; embedded firmware uses the generated `_SIGNATURE` macros directly.
 
-Host encode/decode throughput (`tools/measure_speed.py`, `cc -O2`, best of 7 runs of 1,000,000, TAO on):
+Host encode/decode throughput (`tools/measure_speed.py`, `cc -O2`, best of 7 runs of 1,000,000, TAO on; measured before the generated codecs were last reworked):
 
 | Message | Wire bytes | Interpreter | Fast path | Fast path, view decode | `dsdlc` + `libcanard` |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -88,12 +88,25 @@ Cortex-M4 encode/decode executed instructions (`tools/measure_speed.py --target 
 
 | Message | Wire bytes | Interpreter | Fast path | Fast path, view decode | `dsdlc` + `libcanard` |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `NodeStatus` | 7 | 2,007 / 2,011 insns | 39 / 34 insns | 39 / 34 insns | 522 / 829 insns |
-| `esc.RawCommand` (8 items) | 14 | 2,467 / 2,388 insns | 528 / 618 insns | 528 / 618 insns | 1,403 / 1,752 insns |
-| `gnss.Fix2` | 62 | 5,704 / 6,237 insns | 1,025 / 1,104 insns | 1,025 / 1,104 insns | 4,526 / 4,614 insns |
-| `LogMessage` (90 chars) | 91 | 2,108 / 2,124 insns | 473 / 494 insns | 473 / 487 insns | 7,541 / 10,315 insns |
+| `NodeStatus` | 7 | 1,330 / 1,213 insns | 33 / 25 insns | 33 / 25 insns | 522 / 829 insns |
+| `esc.RawCommand` (8 items) | 14 | 1,774 / 1,644 insns | 493 / 474 insns | 493 / 474 insns | 1,403 / 1,752 insns |
+| `gnss.Fix2` | 62 | 5,157 / 4,757 insns | 745 / 653 insns | 745 / 653 insns | 4,526 / 4,614 insns |
+| `LogMessage` (90 chars) | 91 | 1,401 / 1,476 insns | 428 / 432 insns | 428 / 421 insns | 7,541 / 10,315 insns |
 
-In this dual classic/CAN FD build, `LogMessage.text` is unaligned when TAO is off (preceded by a 7-bit length prefix), so the view decoder copies it. Under `--frame classic`, byte-aligned tail arrays slice directly into the input buffer.
+Estimated Cortex-M4F cycles per message (`tools/measure_cycles.py`, classic CAN, `-Os`, Arm GNU Toolchain 14.3). [`sfwa/mcu-bench`](https://github.com/sfwa/mcu-bench) models each instruction's cycles, pipeline stalls and branches, but not flash wait states. TX is encode, publish and draining the transmit queue; RX is every frame through the transport, then decode:
+
+| Message | Interpreter encode / decode | Generated encode / decode | `dc_node_*` TX / RX | `libcanard` shim TX / RX |
+| --- | ---: | ---: | ---: | ---: |
+| `NodeStatus` | 1,906 / 1,766 | 42 / 34 | 1,000 / 413 | 1,521 / 878 |
+| `esc.RawCommand` (8 items) | 2,518 / 2,374 | 658 / 659 | 2,420 / 1,917 | 3,047 / 2,910 |
+| `gnss.Fix2` | 7,650 / 7,016 | 1,127 / 916 | 5,827 / 5,053 | 6,793 / 7,253 |
+| `LogMessage` (90 chars) | 1,995 / 2,100 | 628 / 638 | 7,032 / 6,596 | 8,194 / 9,418 |
+
+`LogMessage` depends on the C library: that toolchain's `newlib-nano` copies a byte at a time.
+
+On Cortex-M3 and up, generated code and the core read and write byte-aligned 16- and 32-bit fields as whole words at any address. Firmware that sets `CCR.UNALIGN_TRP` must be compiled with `-mno-unaligned-access`, which selects byte accesses (as does `-DDC_UNALIGNED_LE=0`).
+
+In the dual classic/CAN FD build of the instruction counts, `LogMessage.text` is unaligned when TAO is off (preceded by a 7-bit length prefix), so the view decoder copies it. Under `--frame classic`, byte-aligned tail arrays slice directly into the input buffer.
 
 ### `dronecan_dsdlc` Compatibility Mode
 
@@ -147,23 +160,23 @@ Subscription and arena sizing helpers match `dc_node_arena_size()` byte-for-byte
 - Running `sfwa_dronecan generate` also writes `dronecan_node_template.c` — a compiling single-node starter file pre-populated with your configured types, annotated tunable parameters, and CAN driver hooks.
 - Arena RAM scales directly with `tx_capacity` (32 B/frame in classic builds, 88 B/frame in CAN FD builds), `senders` (`sizeof(dc_session_t)` plus `max_payload + DC_RX_FD_PAD` each); classic-only builds (`--frame classic`) omit the 64-byte CAN FD frame storage and 63-byte per-sender RX pad, reducing a typical node arena from ~3–4 KB to ~0.8–1.5 KB.
 
-Transport and services flash cost (`tools/measure_node.py`, `-Os`):
+Transport and services flash cost (`tools/measure_node.py`, Arm GNU Toolchain 14.3, `-Os`):
 
 | CPU | Frames | `sfwa-dronecan` transport | `libcanard` | Transport + services + codecs |
 | --- | --- | ---: | ---: | ---: |
-| Cortex-M0 | classic | 4,460 B | 4,772 B | 5,624 B |
-| Cortex-M0 | classic + CAN FD | 4,856 B | 4,996 B | 6,440 B |
-| Cortex-M4 | classic | 4,476 B | 3,916 B | 5,220 B |
-| Cortex-M4 | classic + CAN FD | 4,852 B | 4,140 B | 6,040 B |
+| Cortex-M0 | classic | 4,120 B | 4,772 B | 5,052 B |
+| Cortex-M0 | classic + CAN FD | 4,416 B | 4,996 B | 5,532 B |
+| Cortex-M4 | classic | 4,096 B | 3,916 B | 4,856 B |
+| Cortex-M4 | classic + CAN FD | 4,380 B | 4,140 B | 5,348 B |
 
 Bootloader profile flash cost (`tools/measure_bootloader.py`, 6 firmware-update types, `-Os`, zero `libc` or soft-float routines linked; classic builds reject CAN FD frames, and CAN FD builds reject wholly classic transfers):
 
 | CPU | Frames | Total | Transport | Codecs and helpers |
 | --- | --- | ---: | ---: | ---: |
-| Cortex-M0 | classic | 2,360 B | 1,066 B | 874 B |
-| Cortex-M0 | CAN FD | 2,872 B | 1,246 B | 1,202 B |
-| Cortex-M4 | classic | 2,232 B | 990 B | 838 B |
-| Cortex-M4 | CAN FD | 2,768 B | 1,176 B | 1,188 B |
+| Cortex-M0 | classic | 2,168 B | 994 B | 752 B |
+| Cortex-M0 | CAN FD | 2,628 B | 1,174 B | 1,014 B |
+| Cortex-M4 | classic | 2,094 B | 928 B | 762 B |
+| Cortex-M4 | CAN FD | 2,562 B | 1,082 B | 1,060 B |
 
 ### `libcanard` Compatibility Shim and ArduPilot `AP_Periph`
 
@@ -171,7 +184,7 @@ Passing `--dsdlc --canard-shim` provides the `libcanard` v0 C API (`canard.h`: `
 
 As in `libcanard`, the arena passed to `canardInit` is partitioned into one fixed-block pool shared by transmit frames, receive sessions, and reassembly chains, plus one contiguous delivery buffer of `DC_CANARD_BUFFER_SIZE` bytes. The shim accepts any transfer permitted by `should_accept`, supports concurrent senders, and reclaims idle sessions in `canardCleanupStaleTransfers`. Delivered payloads are contiguous, and reception enforces Chapter 4.1 deduplication (dropping duplicate single-frame transfers that `libcanard` delivers twice). The block pool compiles only when `DC_FEATURE_DYNAMIC` is enabled; native `dc_node_*` builds use statically sized subscription buffers.
 
-In ArduPilot's `AP_Periph` (`MatekL431-Periph` for classic CAN; `CubeOrange-periph` for CAN FD), the shim and generated codecs replace `libcanard` and `dronecan_dsdlc` without modifying application code:
+In ArduPilot's `AP_Periph` (`MatekL431-Periph` for classic CAN; `CubeOrange-periph` for CAN FD), the shim and generated codecs replace `libcanard` and `dronecan_dsdlc` without modifying application code. The figures in the rest of this section predate the last rework of the codecs and transport, which made both smaller and faster:
 
 | Board | Stock flash / static RAM | `sfwa-dronecan` flash / static RAM | DroneCAN code, stock → sfwa |
 | --- | ---: | ---: | ---: |
@@ -292,6 +305,7 @@ Differences and additions relative to `pydronecan`:
 | `tools/check_generated_mcdc.py` | Verifies 100.00% Clang region, function, line, branch, and MC/DC coverage on verbatim generated codecs across five generator configurations |
 | `tools/measure_size.py` | Cortex-M0/M4 flash comparison: interpreter, generated fast path, and `dronecan_dsdlc` + `libcanard` |
 | `tools/measure_speed.py` | Host (`ns`) and Cortex-M4/M7 (`insns` via QEMU `-icount`) encode/decode throughput comparison across interpreter, fast path, views, and `dronecan_dsdlc` + `libcanard` |
+| `tools/measure_cycles.py` | Estimated Cortex-M4F/M7 cycles (`sfwa/mcu-bench`) for the codecs, transport, and `libcanard` shim, with before/after comparison |
 | `tools/measure_shim.py` | Host end-to-end TX/RX `libcanard` API throughput comparison for `AP_Periph` classic CAN and CAN FD configs |
 | `tools/measure_node.py` | Cortex-M0/M4 flash comparison: transport (`dc_node_*` vs. `libcanard`) and node services |
 | `tools/measure_bootloader.py` | Cortex-M0/M4 flash measurement of the bootloader profile; fails if `libc` or soft-float symbols are linked |
