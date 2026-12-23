@@ -7,8 +7,9 @@
     updater = FirmwareUpdater(node, 42, 'firmware.bin', on_done=lambda ok, why: print(ok, why))
 
 The node acknowledges BeginFirmwareUpdate, reads the image with uavcan.protocol.file.Read
-(served by the FileServer), and comes back in operational mode.  Progress is the highest file
-offset the node has read so far.
+(served by the FileServer), and comes back in operational mode.  That is success only if it was
+served the image to its end, when this node saw it read the image at all.  Progress is the highest
+file offset the node has read so far.
 """
 import os
 
@@ -19,6 +20,7 @@ class FirmwareUpdater(object):
     REQUEST_TIMEOUT = 1.0
     REQUEST_RETRIES = 5
     UPDATE_TIMEOUT = 300.0
+    READ_SIZE = 256                          # the capacity of file.Read's data
 
     def __init__(self, node, target_node_id, image_path, on_done=None, on_progress=None):
         self.node = node
@@ -34,7 +36,8 @@ class FirmwareUpdater(object):
         self._saw_update_mode = False
         self._image_read_ok = False          # the file server answered a read of the image
         self._read_error = None              # or the error it answered with
-        self._image_reads = set()            # transfer IDs of the node's reads awaiting an answer
+        self._image_end_read = False         # an answered read reached the end of the image
+        self._image_reads = {}               # the node's reads awaiting an answer: transfer ID to offset
         self._hook = node.add_transfer_hook(self._on_transfer)
         self._status = node.add_handler(dronecan.uavcan.protocol.NodeStatus, self._on_status)
         self._timer = node.periodic(1.0, self._check_timeout)
@@ -106,7 +109,7 @@ class FirmwareUpdater(object):
                 and t.dest_node_id == self.node.node_id:
             if bytes(bytearray(p.path.path)).decode('utf-8', 'replace') != self._remote_path:
                 return
-            self._image_reads.add(t.transfer_id)
+            self._image_reads[t.transfer_id] = p.offset
             if self.state == 'updating':
                 self.read_offset = max(self.read_offset, p.offset)
                 if self.on_progress:
@@ -115,7 +118,7 @@ class FirmwareUpdater(object):
                 and t.transfer_id in self._image_reads:
             # A request is no proof the node is updating: the image may be missing or unreadable.
             # A successful answer is (sfwa-dronecan).
-            self._image_reads.discard(t.transfer_id)
+            offset = self._image_reads.pop(t.transfer_id)
             if not hasattr(p, 'error'):
                 p = read.Response()
                 try:
@@ -127,6 +130,11 @@ class FirmwareUpdater(object):
             if p.error.value == p.error.OK:
                 self._image_read_ok = True
                 self._read_error = None
+                # A read shorter than its capacity is the end of the file (48.Read.uavcan); a node
+                # that knows the image's size may stop at the last full one (sfwa-dronecan).
+                if len(p.data) < self.READ_SIZE or \
+                        (self.image_size is not None and offset + len(p.data) >= self.image_size):
+                    self._image_end_read = True
             else:
                 self._image_read_ok = False
                 self._read_error = p.error.value
@@ -140,6 +148,10 @@ class FirmwareUpdater(object):
         elif mode == e.message.MODE_OPERATIONAL:
             if self._read_error is not None:
                 self._finish(False, 'node could not read the image (file error %d)' % self._read_error)
+            elif self._image_read_ok and not self._image_end_read:
+                # It gave up on the image (or the link did), and runs what it had before.
+                self._finish(False, 'node stopped reading the image at offset %d%s' % (
+                    self.read_offset, '' if self.image_size is None else ' of %d' % self.image_size))
             elif self._saw_update_mode or self._image_read_ok:
                 self._finish(True, 'node is back in operational mode')
 
