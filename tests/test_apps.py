@@ -310,6 +310,47 @@ class FirmwareUpdate(unittest.TestCase):
             up._on_status(types.SimpleNamespace(transfer=source, message=status(mode=status().MODE_OPERATIONAL)))
             self.assertEqual(done, [want], (answers, update_mode))
 
+    def test_firmware_update_needs_the_whole_image(self):
+        """A node that reads part of the image and comes back runs what it had before."""
+        import dronecan
+        from dronecan import transport
+        from dronecan.node import Node
+        from sfwa_dronecan.vbus import VirtualBus, VirtualClock
+        import types
+        Read = dronecan.uavcan.protocol.file.Read
+        folder = tempfile.mkdtemp()
+        status = dronecan.uavcan.protocol.NodeStatus(mode=dronecan.uavcan.protocol.NodeStatus().MODE_OPERATIONAL)
+        cases = ((600, (0,), False),                    # one read of three
+                 (600, (0, 256), False),
+                 (600, (0, 256, 512), True),            # the last is short: the end of the file
+                 (512, (0, 256), True),                 # a node that knows the size stops here
+                 (512, (0, 256, 512), True),            # one that does not reads on, and gets nothing
+                 (600, (512, 0, 256), True))            # reads may be answered out of order
+        for size, offsets, want in cases:
+            image = os.path.join(folder, 'fw.bin')
+            with open(image, 'wb') as f:
+                f.write(bytes(size))
+            clock = VirtualClock()
+            node = Node(VirtualBus(clock).attach(), node_id=10, clock=clock)
+            done = []
+            up = dronecan.app.firmware_update.FirmwareUpdater(node, 42, image,
+                                                              on_done=lambda ok, why: done.append((ok, why)))
+            up.state = 'updating'
+            for tid, offset in enumerate(offsets):
+                req = transport.Transfer()
+                req.payload = Read.Request(path=dronecan.uavcan.protocol.file.Path(path='fw.bin'), offset=offset)
+                req.source_node_id, req.dest_node_id, req.transfer_id = 42, 10, tid
+                req.service_not_message, req.request_not_response, req.direction = True, True, 'rx'
+                up._on_transfer(req)
+                answer = Read.Response(data=bytes(max(0, min(256, size - offset))))
+                resp = transport.Transfer(payload=answer, source_node_id=10, dest_node_id=42, transfer_id=tid,
+                                          service_not_message=True, request_not_response=False)
+                resp.direction = 'tx'
+                up._on_transfer(resp)
+            up._on_status(types.SimpleNamespace(transfer=types.SimpleNamespace(source_node_id=42), message=status))
+            self.assertEqual([ok for ok, _ in done], [want], (size, offsets, done))
+        self.assertEqual(up._image_reads, {})
+
     def test_firmware_update_ignores_reads_from_other_servers(self):
         import dronecan
         from dronecan import transport

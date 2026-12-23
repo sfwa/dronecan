@@ -572,6 +572,79 @@ static void services_allocator_server(void)
     DC_CHECK(dc_allocator_find_uid(&s_svcs[0], uB) == 0U);
 }
 
+/* Frames are stamped as they arrive, so one can be later than the `now` its loop pass read before
+ * draining the receive queue, and two interfaces' frames can be slightly out of order.  Neither
+ * makes a query or a node look timed out.
+ * @verifies REQ-SVC-HLR-004, REQ-SVC-HLR-005, REQ-SVC-LLR-009, REQ-SVC-LLR-012, REQ-SVC-LLR-013 [robustness] (services_allocator_clock_order) */
+static void services_allocator_clock_order(void)
+{
+    const uint64_t now = 100U * S_SEC;
+    s_setup_node(0U, 1U, false, 0x10U, 2U, now);
+    dc_allocator_enable(&s_svcs[0], true);
+
+    struct uavcan_protocol_dynamic_node_id_Allocation req;
+    memset(&req, 0, sizeof req);
+    uint8_t buf[UAVCAN_PROTOCOL_DYNAMIC_NODE_ID_ALLOCATION_MAX_SIZE];
+    dc_transfer_t tr;
+    memset(&tr, 0, sizeof tr);
+    tr.transfer = DC_TRANSFER_MESSAGE;
+    tr.payload = buf;
+    req.first_part_of_unique_id = true;
+    req.unique_id.len = 6U;
+    memset(req.unique_id.data, 0xA5, 16U);
+    tr.length = (uint16_t)dc_encode_uavcan_protocol_dynamic_node_id_Allocation(&req, buf, true);
+
+    /* First part stamped 1 ms after the tick's time: the query goes on. */
+    tr.timestamp_us = now + 1000U;
+    dc_services_on_allocation(&s_nodes[0], &tr, &s_svcs[0]);
+    DC_CHECK(s_svcs[0].alloc_query_len == 6U);
+    dc_services_tick(&s_svcs[0], now);
+    DC_CHECK(s_svcs[0].alloc_query_len == 6U);
+    /* Second part stamped before the first. */
+    req.first_part_of_unique_id = false;
+    tr.length = (uint16_t)dc_encode_uavcan_protocol_dynamic_node_id_Allocation(&req, buf, true);
+    tr.timestamp_us = now + 500U;
+    dc_services_on_allocation(&s_nodes[0], &tr, &s_svcs[0]);
+    DC_CHECK(s_svcs[0].alloc_query_len == 12U);
+    /* FOLLOWUP_TIMEOUT_MS (500 ms) after the last part it still expires. */
+    dc_services_tick(&s_svcs[0], now + 500500U);
+    DC_CHECK(s_svcs[0].alloc_query_len == 12U);
+    dc_services_tick(&s_svcs[0], now + 500501U);
+    DC_CHECK(s_svcs[0].alloc_query_len == 0U);
+
+    /* A checked node's NodeStatus stamped before its previous one is not a node coming back. */
+    struct uavcan_protocol_NodeStatus ns;
+    memset(&ns, 0, sizeof ns);
+    uint8_t ns_buf[UAVCAN_PROTOCOL_NODESTATUS_MAX_SIZE];
+    tr.source = 40U;
+    tr.payload = ns_buf;
+    tr.length = (uint16_t)dc_encode_uavcan_protocol_NodeStatus(&ns, ns_buf, true);
+    tr.timestamp_us = now + (2U * S_SEC);
+    dc_services_on_node_status(&s_nodes[0], &tr, &s_svcs[0]);
+    uint64_t at = now + (2U * S_SEC);
+    for (unsigned r = 0U; r < 3U; r++) {               /* never answers: checked after three requests */
+        dc_services_tick(&s_svcs[0], at);
+        DC_CHECK(s_svcs[0].alloc_discover_node == 40U);
+        at += DC_REQUEST_TIMEOUT_US + 1U;
+        dc_node_tick(&s_nodes[0], at);
+    }
+    dc_services_tick(&s_svcs[0], at);
+    DC_CHECK(s_svcs[0].alloc_discover_node == 0U);     /* not asked again */
+    tr.timestamp_us -= 20000U;
+    dc_services_on_node_status(&s_nodes[0], &tr, &s_svcs[0]);
+    dc_services_tick(&s_svcs[0], at);
+    DC_CHECK(s_svcs[0].alloc_discover_node == 0U);
+    /* Back within OFFLINE_TIMEOUT_MS: still checked.  Back after it: asked again. */
+    tr.timestamp_us += 2900000U;
+    dc_services_on_node_status(&s_nodes[0], &tr, &s_svcs[0]);
+    dc_services_tick(&s_svcs[0], at);
+    DC_CHECK(s_svcs[0].alloc_discover_node == 0U);
+    tr.timestamp_us += 3100000U;
+    dc_services_on_node_status(&s_nodes[0], &tr, &s_svcs[0]);
+    dc_services_tick(&s_svcs[0], at);
+    DC_CHECK(s_svcs[0].alloc_discover_node == 40U);
+}
+
 /* @verifies REQ-SVC-HLR-005, REQ-SVC-LLR-012, REQ-SVC-LLR-013, REQ-SVC-LLR-014 [normal, robustness] (services_allocator_discovery) */
 static void services_allocator_discovery(void)
 {
@@ -745,6 +818,7 @@ static const dc_test_case_t CASES[] = {
     {"services_status_and_info", services_status_and_info},
     {"services_allocation_client", services_allocation_client},
     {"services_allocator_server", services_allocator_server},
+    {"services_allocator_clock_order", services_allocator_clock_order},
     {"services_allocator_discovery", services_allocator_discovery},
 };
 

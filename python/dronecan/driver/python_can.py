@@ -92,7 +92,10 @@ else:
             real = time.time()
             est_real = self._mono_to_real_estimator.update(mono, real)
             mono_to_real_offset = est_real - mono
-            return value - mono_to_real_offset
+            # A frame cannot arrive after it is read.  One stamped before the system clock was set back,
+            # and read after, would be: its sender's later frames then looked older than it, and were
+            # dropped until real time caught up (sfwa-dronecan).
+            return min(value - mono_to_real_offset, mono)
 
         def _past_close_deadline(self):
             return self._writer_thread_should_stop and time.monotonic() > self._close_deadline
@@ -133,8 +136,11 @@ else:
                             frame.ts_monotonic = time.monotonic()
                             frame.ts_real = time.time()
                             self._write_feedback_queue.put(frame)
-                        except OSError as ex:
-                            if ex.errno == errno.ENOBUFS and not self._past_close_deadline():
+                        except (OSError, can.CanError) as ex:
+                            # python-can 4 raises CanOperationError, which is no OSError and has the
+                            # number as error_code (sfwa-dronecan).
+                            full = errno.ENOBUFS in (getattr(ex, 'errno', None), getattr(ex, 'error_code', None))
+                            if full and not self._past_close_deadline():
                                 time.sleep(0.0002)
                             else:
                                 raise

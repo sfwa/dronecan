@@ -124,6 +124,7 @@ bool dc_tiny_receive(dc_tiny_t* t, const dc_frame_t* f, uint32_t now, dc_transfe
     if ((t->active != 0U) && ((now - t->started) > DC_TINY_TIMEOUT_MS)) {
         t->active = 0U;
     }
+    uint8_t head = 0U;                        /* bytes before the payload: the CRC of a first frame */
     if (sot) {
         if (toggle != 0U) {
             return false;                     /* every start frame has toggle 0 */
@@ -156,34 +157,27 @@ bool dc_tiny_receive(dc_tiny_t* t, const dc_frame_t* f, uint32_t now, dc_transfe
         t->active = 1U;
         t->key = key;
         t->tid = tid;
-        t->toggle = 1U;
+        t->toggle = 0U;
         t->started = now;
-        t->expected = (uint16_t)((uint16_t)f->data[0] | ((uint16_t)f->data[1] << 8));
+        t->expected = (uint16_t)dc_ld16(f->data);
         t->crc = acc->crc_seed;
         t->length = 0U;
 #if DC_FRAME_FD
-        t->fd_seen = fd;
+        t->fd_seen = 0U;
 #endif
-        const uint16_t n = (uint16_t)(f->len - 3U);
-        if (n > t->capacity) {
-            t->active = 0U;
-            return false;
-        }
-        dc_copy(t->buffer, &f->data[2], n);
-        t->crc = dc_crc16(t->crc, &f->data[2], n);
-        t->length = n;
+        head = 2U;
+    } else if ((t->active == 0U) || (t->key != key) || (t->tid != tid) || (toggle != t->toggle)) {
         return false;
+    } else {
+        /* the next frame of the transfer in progress */
     }
-    if ((t->active == 0U) || (t->key != key) || (t->tid != tid) || (toggle != t->toggle)) {
-        return false;
-    }
-    const uint16_t n = (uint16_t)(f->len - 1U);
+    const uint16_t n = (uint16_t)((f->len - 1U) - head);
     if (((uint32_t)t->length + (uint32_t)n) > (uint32_t)t->capacity) {
         t->active = 0U;
         return false;
     }
-    dc_copy(&t->buffer[t->length], f->data, n);
-    t->crc = dc_crc16(t->crc, f->data, n);
+    dc_copy(&t->buffer[t->length], &f->data[head], n);
+    t->crc = dc_crc16(t->crc, &f->data[head], n);
     t->length = (uint16_t)(t->length + n);
     t->toggle ^= 1U;
 #if DC_FRAME_FD
@@ -251,61 +245,49 @@ void dc_tiny_send(const dc_tiny_t* t, uint8_t transfer, uint16_t dtid, uint16_t 
               ((uint32_t)dst << 8) | 0x80U;
     }
     f.id = id;
-    const uint8_t tid5 = tid & 0x1FU;
-    if (length <= cap) {
-        uint8_t n = (uint8_t)length;
+    /* One frame carries the payload alone.  More carry the CRC (2 bytes), then the payload.  CAN FD
+     * pads the last frame with zeros to a length it has, and the CRC covers them. */
+    uint8_t head = 0U;
+    uint16_t crc = 0U;
+    if (length > cap) {
+        head = 2U;
+        crc = dc_crc16(seed, payload, length);
+#if DC_FRAME_FD
+        uint32_t last = (uint32_t)length + head;      /* bytes in the last frame; no division on Cortex-M0 */
+        while (last > cap) {
+            last -= cap;
+        }
+        static const uint8_t zeros[16] = {0};
+        crc = dc_crc16(crc, zeros, (size_t)fd_round((uint8_t)(last + 1U)) - 1U - last);
+#endif
+        f.data[0] = (uint8_t)crc;
+        f.data[1] = (uint8_t)(crc >> 8);
+    }
+    uint8_t tail = (uint8_t)(0x80U | (tid & 0x1FU));      /* start of transfer, toggle 0 */
+    uint32_t sent = 0U;
+    do {
+        const uint32_t left = (uint32_t)length - sent;
+        const uint8_t room = (uint8_t)(cap - head);
+        uint8_t n = (left > room) ? room : (uint8_t)left;
         if (n != 0U) {
-            dc_copy(f.data, payload, n);      /* an empty transfer may pass payload == NULL */
+            dc_copy(&f.data[head], &payload[sent], n);      /* an empty transfer may pass payload == NULL */
         }
+        sent += n;
+        n = (uint8_t)(n + head);
+        if (sent == length) {
+            tail |= 0x40U;
 #if DC_FRAME_FD
-        const uint8_t padded = (uint8_t)(fd_round((uint8_t)(n + 1U)) - 1U);
-        const uint8_t zpad = (uint8_t)(padded - n);
-        dc_zero(&f.data[n], (size_t)zpad);
-        n = padded;
+            const uint8_t padded = (uint8_t)(fd_round((uint8_t)(n + 1U)) - 1U);
+            dc_zero(&f.data[n], (size_t)padded - n);
+            n = padded;
 #endif
-        f.data[n] = (uint8_t)(0xC0U | tid5);
+        }
+        f.data[n] = tail;
         f.len = (uint8_t)(n + 1U);
         dc_frame_send(&f);
-        return;
-    }
-    /* Multi-frame: stream = CRC (2 bytes) + payload + padding of the last frame (CAN FD). */
-    const uint32_t stream = (uint32_t)length + 2U;
-    uint16_t crc = dc_crc16(seed, payload, length);
-#if DC_FRAME_FD
-    uint32_t last = stream;              /* bytes in the last frame; no division on Cortex-M0 */
-    while (last > cap) {
-        last -= cap;
-    }
-    const uint32_t pad = ((uint32_t)fd_round((uint8_t)(last + 1U)) - 1U) - last;
-    for (uint32_t k = 0U; k < pad; k++) {
-        const uint8_t zero = 0U;
-        crc = dc_crc16(crc, &zero, 1U);
-    }
-    const uint32_t total = stream + pad;
-#else
-    const uint32_t total = stream;
-#endif
-    uint8_t toggle = 0U;
-    uint32_t pos = 0U;
-    while (pos < total) {
-        const uint32_t rem = total - pos;
-        const uint8_t n = (uint8_t)((rem > cap) ? cap : rem);
-        for (uint8_t i = 0U; i < n; i++) {
-            const uint32_t k = pos;
-#if DC_FRAME_FD
-            f.data[i] = (k == 0U) ? (uint8_t)crc : ((k == 1U) ? (uint8_t)(crc >> 8) :
-                        ((k < stream) ? payload[k - 2U] : 0U));
-#else
-            f.data[i] = (k == 0U) ? (uint8_t)crc : ((k == 1U) ? (uint8_t)(crc >> 8) : payload[k - 2U]);
-#endif
-            pos++;
-        }
-        f.data[n] = (uint8_t)(((pos == n) ? 0x80U : 0U) | ((pos >= total) ? 0x40U : 0U) |
-                              ((uint32_t)toggle << 5) | (uint32_t)tid5);
-        f.len = (uint8_t)(n + 1U);
-        dc_frame_send(&f);
-        toggle ^= 1U;
-    }
+        tail = (uint8_t)((tail ^ 0x20U) & 0x3FU);      /* the next frame: not the start, other toggle */
+        head = 0U;
+    } while (sent < length);
 }
 
 #endif /* DC_PROFILE_BOOTLOADER */

@@ -542,7 +542,7 @@ def dsdlc_declarations(plan, fp):
                     '    return n < 0 ? 0U : (uint32_t)n;', '}']
         else:
             out += ['    return (uint32_t)dc_encode_%s(msg, buffer, tao);' % p, '}']
-        if not fp.can_fail_decode(t, pname):
+        if fp.fixed_size('d', t, pname) == 0:      # nothing to decode
             if not shim:
                 out += ['static inline bool %s_decode_scratch(const CanardRxTransfer* transfer, struct %s* msg,' % (p, p),
                         '                                     uint8_t* scratch, uint16_t cap) {',

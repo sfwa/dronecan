@@ -355,6 +355,39 @@ class Multicast(_IOProcessHelpers, unittest.TestCase):
             finish()
         self.assertEqual(got, [(8, True), (0x123, False)])
 
+    def test_mcast_waits_on_the_transmit_queue_too(self):
+        """A frame queued while the worker waits for one to arrive goes out at once, not when the
+        wait ends."""
+        import multiprocessing
+        import queue
+        import threading
+        import types
+        from unittest import mock
+        import importlib
+        from dronecan.driver.common import CANFrame, tx_wait_fd
+        mod = importlib.import_module('dronecan.driver.mcast')
+        tx = multiprocessing.Queue()
+        fd = tx_wait_fd(tx)
+        if fd is None:
+            self.skipTest('select() takes only sockets here')
+        waits, stop = [], queue.Queue()
+
+        def wait(reads, *_):
+            waits.append(list(reads))
+            stop.put('QUIT')
+
+        with self._no_signal(mod), mock.patch.object(mod, 'select', types.SimpleNamespace(select=wait)), \
+                mock.patch.dict(os.environ, SITL_MULTICAST_IF_ADDR='127.0.0.1'):
+            worker = threading.Thread(target=mod.io_process, args=('mcast:9', tx, queue.Queue(), stop, os.getpid()),
+                                      daemon=True)
+            worker.start()
+            worker.join(10)
+        self.assertTrue(waits and fd in waits[0], waits)
+        tx.put(CANFrame(1, bytearray(1), True))         # and the fd is ready once a frame is queued
+        import select
+        self.assertEqual(select.select([fd], [], [], 5)[0], [fd])
+        tx.get()
+
     def test_mcast_keeps_retrying_a_failed_reconnect(self):
         import errno
         import queue
@@ -677,6 +710,47 @@ w.join(5)
         out = subprocess.run([sys.executable, '-c', script], env=env, capture_output=True, text=True, timeout=120)
         self.assertEqual(out.stdout.split(), ['2', 'True', 'True'], out.stderr[-2000:])
 
+    def test_mavcan_refreshes_forwarding_on_a_busy_link(self):
+        """The autopilot stops forwarding CAN when it has not been asked for 5 seconds; it was asked
+        again only when the link went quiet or a frame was sent."""
+        import queue
+        import threading
+        import time
+        import types
+        mavcan, mavutil = _fake_pymavlink()
+        asked, clock = [], [0.0]
+
+        class Msg:
+            bus, id, data, len = 0, 0x1001 | 1 << 31, [0xC0], 1
+            def get_type(self): return 'CAN_FRAME'
+            def get_srcSystem(self): return 1
+
+        def recv_match(**kw):
+            clock[0] += 0.1                             # a frame every 100 ms, never a quiet moment
+            real.sleep(0.0005)
+            return Msg()
+
+        real = time
+        conn = types.SimpleNamespace(fd=None, close=lambda: None, recv_match=recv_match, packet_loss=lambda: 0.0,
+                                     mav=types.SimpleNamespace(command_long_send=lambda *a: asked.append(clock[0])))
+        mavutil.mavlogfile = type('mavlogfile', (), {})
+        mavutil.mavlink_connection = lambda url, **kw: conn
+        mavutil.mavlink = types.SimpleNamespace(MAV_COMP_ID_MAVCAN=1, MAV_CMD_CAN_FORWARD=32000)
+        mavcan.time = types.SimpleNamespace(time=lambda: clock[0], sleep=time.sleep, monotonic=time.monotonic)
+        stop = queue.Queue()
+        with self._no_signal(mavcan):
+            w = threading.Thread(target=mavcan.io_process, daemon=True,
+                                 args=('udp:x', 0, 1, 115200, queue.Queue(), queue.Queue(), stop, os.getpid()))
+            w.start()
+            deadline = time.monotonic() + 10
+            while clock[0] < 10.0 and time.monotonic() < deadline:
+                time.sleep(0.005)
+            stop.put('QUIT')
+            w.join(5)
+        gaps = [b - a for a, b in zip(asked, asked[1:])]
+        self.assertGreater(len(asked), 5)
+        self.assertLess(max(gaps), 1.5)
+
     def test_mavcan_stops_reconnecting_once_the_parent_is_gone(self):
         script = r"""
 import os, queue, sys, threading, time, types
@@ -951,6 +1025,103 @@ class IOProcess(_IOProcessHelpers, unittest.TestCase):
         m.rx_queue, m._io_hooks = Q(), []
         self.assertIsNone(m.receive(0.05))
         self.assertEqual(calls, [0.05])
+
+    def test_a_zero_timeout_takes_only_what_is_ready(self):
+        """Waiting even 1 ms lets the next frame of a busy bus in, and node.spin(0), which reads
+        until there is none, then never returned."""
+        import importlib
+        import queue
+        from dronecan.driver.common import AbstractDriver, CANFrame
+        mcast = importlib.import_module('dronecan.driver.mcast')
+        slcan = importlib.import_module('dronecan.driver.slcan')
+        mavcan, _ = _fake_pymavlink()
+
+        class BusyBus:                                  # a frame arrives whenever one is waited for
+            def __init__(self): self.ready = [CANFrame(1, bytearray(1), True), CANFrame(2, bytearray(1), True)]
+
+            def get(self, block=True, timeout=None):
+                if self.ready:
+                    return self.ready.pop(0)
+                if not block:
+                    raise queue.Empty
+                return CANFrame(3, bytearray(1), True)
+
+            def get_nowait(self): return self.get(False)
+
+        for cls, name in ((mcast.mcast, 'rx_queue'), (mavcan.MAVCAN, 'rx_queue'), (slcan.SLCAN, '_rx_queue')):
+            with self.subTest(cls=cls.__name__):
+                d = cls.__new__(cls)
+                AbstractDriver.__init__(d)
+                d._check_alive, d._stopping = lambda: None, True          # SLCAN's: no process here
+                setattr(d, name, BusyBus())
+                got = [d.receive(0) for _ in range(3)]
+                self.assertEqual([f and f.id for f in got], [1, 2, None])
+                self.assertEqual(d.receive(0.01).id, 3)
+
+    def test_a_worker_stops_with_unread_frames(self):
+        """A process does not exit until its queues' feeder threads have written everything, and
+        nobody reads the receive queue once close() is called."""
+        import importlib
+        import time
+        import types
+        from unittest import mock
+        import queue
+        abandoned = []
+
+        class Q(queue.Queue):
+            def cancel_join_thread(self): abandoned.append(True)
+
+        mcast = importlib.import_module('dronecan.driver.mcast')
+        stop = Q()
+        stop.put('QUIT')
+        with self._no_signal(mcast):
+            mcast.io_process('mcast:0', Q(), Q(), stop, os.getpid())
+        self.assertEqual(abandoned, [True])
+
+        mavcan, mavutil = _fake_pymavlink()
+        conn = types.SimpleNamespace(fd=None, close=lambda: None, mav=types.SimpleNamespace(
+            command_long_send=lambda *a: None))
+        mavutil.mavlogfile = type('mavlogfile', (), {})
+        mavutil.mavlink_connection = lambda url, **kw: conn
+        mavutil.mavlink = types.SimpleNamespace(MAV_COMP_ID_MAVCAN=1, MAV_CMD_CAN_FORWARD=32000)
+        stop.put('QUIT')
+        abandoned.clear()
+        with self._no_signal(mavcan):
+            mavcan.io_process('udp:x', 0, 1, 115200, Q(), Q(), stop, os.getpid())
+        self.assertEqual(abandoned, [True])
+
+        slcan = importlib.import_module('dronecan.driver.slcan')
+        port = types.SimpleNamespace(close=lambda: None, write=lambda b: None, flush=lambda: None)
+        for rx_fails, want in ((False, [True]), (True, [])):     # an RX failure's exception is waited for
+            abandoned.clear()
+            rx, log = Q(), Q()
+            ended = []
+
+            def receive(worker, fails=rx_fails):
+                if fails:
+                    raise OSError('port lost')
+                while not worker._termination_condition():
+                    time.sleep(0.001)
+
+            def transmit(worker, fails=rx_fails):
+                while fails and not worker._termination_condition():
+                    time.sleep(0.001)
+                ended.append(True)
+
+            with mock.patch.object(slcan, 'RetrySerial', lambda *a: port), \
+                    mock.patch.object(slcan, '_init_adapter', lambda *a: None), \
+                    mock.patch.object(slcan, '_raise_self_process_priority', lambda: None), \
+                    mock.patch.object(slcan, 'getLogger', lambda *a: mock.Mock()), \
+                    mock.patch.object(slcan, 'logger', mock.Mock()), \
+                    mock.patch.object(slcan.sys, 'stdin', None), \
+                    mock.patch.object(slcan.RxWorker, 'run', receive), \
+                    mock.patch.object(slcan.RxWorker, '__init__', lambda w, **kw: setattr(
+                        w, '_termination_condition', kw['termination_condition'])), \
+                    mock.patch.object(slcan.TxWorker, 'run', transmit):
+                slcan._io_process('port', Q(), rx, log, os.getpid())
+            self.assertEqual((ended, abandoned), ([True], want))
+            queued = [type(rx.get_nowait()) for _ in range(rx.qsize())]        # in either order
+            self.assertEqual(set(queued), {str, OSError} if rx_fails else {str})
 
     def test_tx_queue_full_is_retryable(self):
         script = """

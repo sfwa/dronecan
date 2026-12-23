@@ -87,8 +87,8 @@ class SLCAN(unittest.TestCase):
             r = slcan.RetrySerial.__new__(slcan.RetrySerial)
             r.conn, r.timeout, reopened = port, 0, []
 
-            def retry():
-                reopened.append(True)
+            def retry(failed):
+                reopened.append(failed is port)
                 r.conn = type('Port', (), {'read': lambda self, n: b'x', 'timeout': 0})()
 
             r.retry = retry
@@ -99,6 +99,63 @@ class SLCAN(unittest.TestCase):
             if master is not None:
                 os.close(master)
             os.close(slave)
+
+    def test_slcan_reopens_a_lost_adapter_once_for_both_threads(self):
+        """The receive and transmit threads fail together when an adapter goes away.  Each used to
+        reopen it, the second closing the connection the first had made, or reading its answers."""
+        import importlib
+        import threading
+        import time
+        from unittest import mock
+        slcan = importlib.import_module('dronecan.driver.slcan')
+        opened, busy, clashes = [], [], []
+
+        class Port:
+            def __init__(self, *_):
+                self.lost, self.closed, self.ready, self.timeout = False, False, False, 0
+                opened.append(self)
+
+            def _use(self):
+                if self.lost or self.closed:
+                    raise IOError('gone')
+                if not self.ready:
+                    clashes.append(threading.current_thread().name)     # used before it was initialised
+
+            def read(self, n):
+                self._use()
+                return b'x'
+
+            def write(self, b):
+                self._use()
+                return len(b)
+
+            def close(self): self.closed = True
+
+        def init(conn, bitrate):
+            busy.append(conn)
+            real_sleep(0.05)                              # the adapter answers; the other thread runs
+            if len(opened) == 2:
+                raise IOError('not back yet')             # a port that opens but does not answer
+            conn.ready = True
+
+        real_sleep = time.sleep
+        fake_serial = type('serial', (), {'Serial': Port})
+        fake_time = type('time', (), {'sleep': staticmethod(lambda s: real_sleep(0.01))})
+        with mock.patch.object(slcan, 'serial', fake_serial), mock.patch.object(slcan, '_init_adapter', init), \
+                mock.patch.object(slcan, 'time', fake_time):
+            r = slcan.RetrySerial('port', 115200, None)
+            opened[0].ready = opened[0].lost = True
+            got = []
+            threads = [threading.Thread(target=lambda: got.append(r.read(1)), name='rx'),
+                       threading.Thread(target=lambda: got.append(r.write(b'abc')), name='tx')]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(10)
+        self.assertEqual(sorted(map(str, got)), ["3", "b'x'"])
+        self.assertEqual((len(opened), clashes), (3, []))         # the first, a failed attempt, one more
+        self.assertEqual([p.closed for p in opened], [True, True, False])
+        self.assertIs(r.conn, opened[2])
 
     def test_slcan_pads_can_fd_records_to_their_dlc(self):
         import importlib

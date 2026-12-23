@@ -4,80 +4,107 @@
  */
 #include "dronecan_core.h"
 
-static void put8(uint8_t* b, uint32_t bit, uint32_t v, unsigned n)
-{
-    const uint32_t i = bit >> 3;
-    const unsigned off = (unsigned)(bit & 7U);
-    const uint32_t w = (v & (((uint32_t)1U << n) - 1U)) << (16U - n - off);
-    if (off == 0U) {
-        b[i] = 0;
-    }
-    b[i] = (uint8_t)(b[i] | (uint8_t)(w >> 8));
-    if ((off + n) > 8U) {
-        b[i + 1U] = (uint8_t)w;
-    }
-}
-
-static uint32_t get8(const uint8_t* b, uint32_t bit, unsigned n)
-{
-    const uint32_t i = bit >> 3;
-    const unsigned off = (unsigned)(bit & 7U);
-    uint32_t w = (uint32_t)b[i] << 8;
-    if ((off + n) > 8U) {
-        w |= b[i + 1U];
-    }
-    return (w >> (16U - off - n)) & (((uint32_t)1U << n) - 1U);
-}
-
 /* Chapter 3 layout: the value's bytes little-endian, the last partial byte holding the
  * remaining high bits, each byte's bits most significant first.  The 32-bit versions do the
  * work; 64-bit values are two 32-bit halves, since the layout goes a byte at a time from the
- * least significant end.  (On a Cortex-M0 every 64-bit shift is a library call.) */
+ * least significant end.  (On a Cortex-M0 every 64-bit shift is a library call.)
+ *
+ * Both go a value byte at a time through a 16-bit window over two buffer bytes, so an unaligned
+ * field costs no more than an aligned one, and neither touches a byte the field does not reach. */
 /* @implements REQ-CORE-HLR-001, REQ-CORE-LLR-001, REQ-BOOT-HLR-001, REQ-BOOT-LLR-002, CON-CORE-001 */
 void dc_wr_u32(uint8_t* b, int32_t bit, uint32_t v, unsigned n)
 {
-    uint32_t pos = (uint32_t)bit;
-    uint32_t val = v;
-    unsigned rem = n;
-#if !DC_PROFILE_BOOTLOADER
-    if ((pos & 7U) == 0U) {                 /* byte-aligned start: whole bytes, then the rest */
-        uint8_t* p = &b[pos >> 3];
-        while (rem >= 8U) {
-            *p = (uint8_t)val;
-            p++;
-            val >>= 8;
-            rem -= 8U;
-        }
-        if (rem > 0U) {
-            *p = (uint8_t)((val & (((uint32_t)1U << rem) - 1U)) << (8U - rem));
-        }
+    if (n == 0U) {
         return;
     }
-#endif
-    while (rem > 0U) {
-        const unsigned chunk = (rem >= 8U) ? 8U : rem;
-        put8(b, pos, val & 0xFFU, chunk);
+    uint8_t* p = &b[(uint32_t)bit >> 3];
+    const unsigned off = (unsigned)((uint32_t)bit & 7U);
+    uint32_t w = (off != 0U) ? ((uint32_t)*p << 8) : 0U;   /* bits 15..8 go to *p, 7..0 to the next byte */
+    uint32_t val = v;
+    unsigned rem = n;
+    for (;;) {
+        if (rem < 8U) {
+            val <<= 8U - rem;
+        }
+        w |= ((val & 0xFFU) << 8) >> off;
+        *p = (uint8_t)(w >> 8);
+        if ((off + rem) <= 8U) {
+            return;
+        }
+        p++;
+        w <<= 8;
+        if (rem <= 8U) {
+            *p = (uint8_t)(w >> 8);
+            return;
+        }
         val >>= 8;
-        pos += chunk;
-        rem -= chunk;
+        rem -= 8U;
     }
 }
 
 /* @implements REQ-CORE-HLR-001, REQ-CORE-LLR-002 */
 uint32_t dc_rd_u32(const uint8_t* b, int32_t bit, unsigned n)
 {
-    uint32_t pos = (uint32_t)bit;
+    if (n == 0U) {
+        return 0U;
+    }
+    const uint8_t* p = &b[(uint32_t)bit >> 3];
+    const unsigned off = (unsigned)((uint32_t)bit & 7U);
+    uint32_t next = *p;
     uint32_t v = 0U;
     unsigned shift = 0U;
     unsigned rem = n;
-    while (rem > 0U) {
-        const unsigned chunk = (rem >= 8U) ? 8U : rem;
-        v |= get8(b, pos, chunk) << shift;
+    for (;;) {
+        uint32_t w = next << off;
+        if ((off + rem) > 8U) {
+            p++;
+            next = *p;
+            w |= (next << off) >> 8;
+        }
+        w &= 0xFFU;
+        if (rem <= 8U) {
+            return v | ((w >> (8U - rem)) << shift);
+        }
+        v |= w << shift;
         shift += 8U;
-        pos += chunk;
-        rem -= chunk;
+        rem -= 8U;
     }
-    return v;
+}
+
+/* Runs of whole bytes at any bit offset: arrays of 8-bit integers. */
+/* @implements REQ-CORE-HLR-001, REQ-CORE-LLR-001, CON-CORE-001 */
+void dc_wr_bytes(uint8_t* b, int32_t bit, const uint8_t* src, size_t n)
+{
+    uint8_t* p = &b[(uint32_t)bit >> 3];
+    const unsigned off = (unsigned)((uint32_t)bit & 7U);
+    if (off == 0U) {
+        dc_copy(p, src, n);
+        return;
+    }
+    uint32_t w = (uint32_t)*p << 8;
+    for (size_t i = 0U; i < n; i++) {
+        w |= ((uint32_t)src[i] << 8) >> off;
+        *p = (uint8_t)(w >> 8);
+        p++;
+        w <<= 8;
+        *p = (uint8_t)(w >> 8);
+    }
+}
+
+/* @implements REQ-CORE-HLR-001, REQ-CORE-LLR-002 */
+void dc_rd_bytes(const uint8_t* b, int32_t bit, uint8_t* dst, size_t n)
+{
+    const uint8_t* p = &b[(uint32_t)bit >> 3];
+    const unsigned off = (unsigned)((uint32_t)bit & 7U);
+    if (off == 0U) {
+        dc_copy(dst, p, n);
+        return;
+    }
+    for (size_t i = 0U; i < n; i++) {
+        const uint32_t w = (uint32_t)*p << 8;
+        p++;
+        dst[i] = (uint8_t)(((w | *p) << off) >> 8);
+    }
 }
 
 #if DC_FEATURE_WIDE
@@ -101,37 +128,37 @@ dc_raw_t dc_rd(const uint8_t* b, int32_t bit, unsigned n)
 }
 #endif
 
-/* CRC-16-CCITT-FALSE.  The full profile goes four bits at a time from a 32-byte table (a
- * quarter of the bitwise loop's work); the bootloader profile keeps the smaller bitwise loop. */
-#if DC_PROFILE_BOOTLOADER
-/* @implements REQ-CORE-HLR-002, REQ-BOOT-HLR-001, REQ-BOOT-LLR-003 */
+/* CRC-16-CCITT-FALSE (0x1021, most significant bit first), a byte per step with no table: the
+ * eight shifts of the bitwise loop collapse to these because the polynomial is x^16 + x^12 +
+ * x^5 + 1.  Smaller than the bitwise loop and faster than a nibble table. */
+static uint32_t crc_step(uint32_t crc, uint8_t byte)
+{
+    uint32_t x = (crc >> 8) ^ byte;
+    x ^= x >> 4;
+    return ((crc << 8) ^ (x << 12) ^ (x << 5) ^ x) & 0xFFFFU;
+}
+
+/* @implements REQ-CORE-HLR-002, REQ-CORE-LLR-005, REQ-BOOT-HLR-001, REQ-BOOT-LLR-003 */
 uint16_t dc_crc16(uint16_t crc, const uint8_t* data, size_t n)
 {
     uint32_t c = crc;
     for (size_t i = 0U; i < n; i++) {
-        c ^= (uint32_t)data[i] << 8;
-        for (unsigned k = 0U; k < 8U; k++) {
-            c = ((c & 0x8000U) != 0U) ? ((c << 1) ^ 0x1021U) : (c << 1);
-        }
-        c &= 0xFFFFU;
+        c = crc_step(c, data[i]);
     }
     return (uint16_t)c;
 }
-#else
-/* @implements REQ-CORE-HLR-002, REQ-CORE-LLR-005 */
-uint16_t dc_crc16(uint16_t crc, const uint8_t* data, size_t n)
+
+/* @implements REQ-CORE-HLR-002, REQ-CORE-LLR-005, REQ-BOOT-HLR-001, REQ-BOOT-LLR-003 */
+uint16_t dc_crc16_copy(uint16_t crc, uint8_t* dst, const uint8_t* src, size_t n)
 {
-    static const uint16_t nibble[16] = {0x0000U, 0x1021U, 0x2042U, 0x3063U, 0x4084U, 0x50A5U, 0x60C6U, 0x70E7U,
-                                        0x8108U, 0x9129U, 0xA14AU, 0xB16BU, 0xC18CU, 0xD1ADU, 0xE1CEU, 0xF1EFU};
     uint32_t c = crc;
     for (size_t i = 0U; i < n; i++) {
-        const uint32_t d = data[i];
-        c = ((c << 4) ^ nibble[((c >> 12) ^ (d >> 4)) & 0xFU]) & 0xFFFFU;
-        c = ((c << 4) ^ nibble[((c >> 12) ^ d) & 0xFU]) & 0xFFFFU;
+        const uint8_t byte = src[i];
+        dst[i] = byte;
+        c = crc_step(c, byte);
     }
     return (uint16_t)c;
 }
-#endif
 
 #if DC_PROFILE_BOOTLOADER
 /* The empty asm stops GCC and Clang recognising these loops and calling memcpy/memset. */

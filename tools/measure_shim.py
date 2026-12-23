@@ -55,6 +55,9 @@ PROFILES = [
 ]
 
 BENCH = r'''
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 199309L   /* clock_gettime under -std=c11 */
+#endif
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>

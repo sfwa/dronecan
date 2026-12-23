@@ -182,6 +182,7 @@ option(DRONECAN_FRAME_CLASSIC "Enable classic 8-byte CAN 2.0B frame support" ON)
 option(DRONECAN_FRAME_FD "Enable CAN FD 64-byte frame support" ON)
 option(DRONECAN_FEATURE_VALUES "Enable schema interpreter value-list tier (uses double)" ON)
 set(DRONECAN_SCHEMA_INDEX_BYTES "1" CACHE STRING "Schema field descriptor index width in bytes (0, 1, or 2)")
+set(DRONECAN_UNALIGNED_LE "" CACHE STRING "Unaligned little-endian word access: 1, 0, or empty to detect it from the target")
 option(DRONECAN_CANARD_MULTI_IFACE "Enable libcanard shim multi-interface bitmask support" ON)
 option(DRONECAN_CANARD_DEADLINE "Enable libcanard shim TX deadline support" ON)
 option(DRONECAN_CANARD_TAO_OPTION "Enable libcanard shim explicit TAO flag support" ON)
@@ -246,7 +247,7 @@ target_compile_definitions(dronecan_core PRIVATE
 )
 dc_apply_warnings(dronecan_core)
 
-# Bootloader-profile on-device library (DC_PROFILE_BOOTLOADER=1): bitwise CRC-16, zero-libc
+# Bootloader-profile on-device library (DC_PROFILE_BOOTLOADER=1): zero-libc
 # byte copy/zero, and dc_tiny single-buffer transport.
 add_library(dronecan_bootloader STATIC
     c/core/dc_bits.c
@@ -268,6 +269,11 @@ target_compile_definitions(dronecan_bootloader PUBLIC
     DC_FEATURE_CANARD_SHIM=0
 )
 dc_apply_warnings(dronecan_bootloader)
+
+if(NOT DRONECAN_UNALIGNED_LE STREQUAL "")
+    target_compile_definitions(dronecan_core PUBLIC DC_UNALIGNED_LE=${DRONECAN_UNALIGNED_LE})
+    target_compile_definitions(dronecan_bootloader PUBLIC DC_UNALIGNED_LE=${DRONECAN_UNALIGNED_LE})
+endif()
 
 if(DRONECAN_BUILD_TESTS)
     enable_testing()
@@ -332,6 +338,7 @@ if(DRONECAN_BUILD_TESTS)
         services_status_and_info
         services_allocation_client
         services_allocator_server
+        services_allocator_clock_order
         services_allocator_discovery
     )
         add_test(NAME "${_case}" COMMAND test_services "${_case}")

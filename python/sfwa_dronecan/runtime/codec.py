@@ -49,10 +49,19 @@ class Codec:
         self.types = closure(types)
         self.blob = schema.build(self.types, names=True, ids=False)
         self.index = {t.full_name: i for i, t in enumerate(self.types)}
+        self._limits = {}       # (type name, part): (maximum bytes, maximum bits), worked out once
         self._lib = native.lib()
         r = self._lib.dcpy_schema_check(self.blob, len(self.blob))
         if r != 0:
             raise CodecError(r, 'schema')
+
+    def _limit(self, t, part):
+        key = t.full_name, part
+        limit = self._limits.get(key)
+        if limit is None:
+            p = t.response if part == PART_RESPONSE else t.request
+            limit = self._limits[key] = p.max_bytes(tao=False), p.max_bitlen(tao=False)
+        return limit
 
     def type_index(self, t):
         return self.index[t.full_name]
@@ -70,8 +79,7 @@ class Codec:
                 arr[i].v.i = v
             else:
                 arr[i].v.u = v
-        p = t.response if part == PART_RESPONSE else t.request
-        cap = p.max_bytes(tao=False) + 16
+        cap = self._limit(t, part)[0] + 16
         out = (ctypes.c_uint8 * cap)()
         bits = ctypes.c_uint32()
         r = lib.dcpy_encode(self.blob, len(self.blob), self.index[t.full_name], part, arr, n, out, cap,
@@ -84,12 +92,11 @@ class Codec:
         """Decode a payload.  Returns (value list, bits read)."""
         lib = self._lib
         data = bytes(data)
-        p = t.response if part == PART_RESPONSE else t.request
         # Values for the payload at hand, not for the type's largest instance (a uint64[<=65535]
         # would take millions of them for one element): one per payload bit covers every
         # primitive, and a payload that needs more (counts, tags, empty structures) grows it on
         # "buffer too small" (sfwa-dronecan).
-        cap = min(p.max_bitlen(tao=False), 8 * len(data)) + 16
+        cap = min(self._limit(t, part)[1], 8 * len(data)) + 16
         while True:
             arr = (native.Value * cap)()
             count, bits = ctypes.c_uint32(), ctypes.c_uint32()

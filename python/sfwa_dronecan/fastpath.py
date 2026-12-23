@@ -1,17 +1,21 @@
 """Generated encode/decode functions (the fast path).
 
 For every configured part and direction the generator emits straight-line C specialised by
-two things it can know at build time:
+what it can know at build time:
 
-  * Bit alignment.  Wherever a field starts on a byte boundary and fills whole bytes it is
-    written with plain byte stores; byte arrays become one dc_copy (or, in view decoding, a
+  * Size.  A part whose length never varies is one bounds check, then a worker that has none and
+    returns nothing.  Elsewhere a decoder checks once per run of fields, or per array of items,
+    whose size is fixed, and an array that fills the rest of the payload (TAO) gets its count from
+    a range check and a multiplication, not a division.
+  * Bit alignment.  A field that starts on a byte boundary and fills whole bytes is loaded or
+    stored a word, halfword or byte at a time (dc_ld32 and the like, one instruction where the
+    target can access unaligned words); byte arrays become one dc_copy (or, in view decoding, a
     pointer into the payload).  Runs of fields of 8 bits or fewer that start and end on byte
-    boundaries are packed into one integer and stored as bytes.  Only fields that are not
-    byte-aligned use the dc_wr/dc_rd bit helpers.
+    boundaries are packed into one integer.  Only other fields use the dc_wr/dc_rd bit helpers.
   * TAO state.  Workers are specialised for TAO on, off, or decided at run time; a build
     with one frame format only ever generates the constant variants.
 
-Worker functions take and return the bit offset (negative return = DC_ERR_*).  Encoders
+Other workers take and return the bit offset (negative return = DC_ERR_*).  Encoders
 assume the output buffer holds the part's MAX_SIZE bytes, so they never check capacity.
 """
 
@@ -80,13 +84,12 @@ def both(fn, tao):
 
 
 # ---------------------------------------------------------------------------
-
-
-
+# Fixed-size types
 
 def fixed_bits(t):
     """Encoded size in bits when every encoding of `t` has the same size and nothing in it needs
-    checking (TAO off), else None: a skip worker steps over such a type by size alone."""
+    checking (TAO cannot matter then), else None.  A decoder checks that so many bits remain, once,
+    and reads the lot; a skip worker steps over such a type by size alone."""
     if t.category in ('primitive', 'void'):
         return t.bitlen
     if t.category == 'array':
@@ -94,7 +97,10 @@ def fixed_bits(t):
             return None
         eb = fixed_bits(t.element)
         return None if eb is None else eb * t.max_size
-    part = t.request
+    return part_fixed_bits(t.request)
+
+
+def part_fixed_bits(part):
     sizes = [fixed_bits(f.type) for f in part.fields]
     if None in sizes:
         return None
@@ -105,6 +111,40 @@ def fixed_bits(t):
             return None
         return part.tag_bits() + sizes[0]
     return sum(sizes)
+
+
+def quotient(d, limit):
+    """(m, s) with (r * m) >> s == r // d for every 0 <= r < limit in 32-bit arithmetic, or None."""
+    for s in range(32):
+        m = ((1 << s) + d - 1) // d
+        if m * limit >= 1 << 32:
+            return None
+        # The product is a step function of r: checking both sides of every step checks them all.
+        if all((r * m) >> s == r // d for k in range(limit // d + 1) for r in (k * d - 1, k * d) if 0 <= r < limit):
+            return m, s
+    return None
+
+
+def length_cap(part):
+    """A payload length that longer payloads can be cut to: past the longest message by more than one
+    more item of any array, so that what does not fit is still seen not to."""
+    need = 2 * part.max_bytes(False) + 8
+    return next(c for c in (0xFF, 0xFFFF, 0x0FFFFFFF) if need <= c)
+
+
+def chunks(n):
+    """(offset, size) of the loads or stores that cover n bytes: words, then a halfword, then a byte."""
+    k = 0
+    for w in (4, 4, 2, 1):
+        if k + w <= n:
+            yield k, w
+            k += w
+
+
+def at(k):
+    """The k-th byte from the current one, as a C expression."""
+    return 'b[(bit >> 3) + %d]' % k if k else 'b[bit >> 3]'
+
 
 class FastPath:
     def __init__(self, plan, symbol='dronecan_schema'):
@@ -118,7 +158,6 @@ class FastPath:
         self.view_repr = {}       # (full name, part) -> {field index: 'ptr' | 'view' | 'plain'}
         self._tao_dep = {}        # (full name, part) -> whether its encoding depends on TAO
         self._fail_enc = {}       # (full name, part) -> whether encode can return < 0
-        self._fail_dec = {}       # (full name, part) -> whether decode can return < 0
         self._fail_non_short = {} # (full name, part, tao) -> whether decode/skip can fail with non-SHORT error
         self._collect_views()
 
@@ -180,30 +219,15 @@ class FastPath:
         self._fail_enc[key] = res
         return res
 
-    def can_fail_decode(self, t, pname):
-        """True if decoding this part can return a negative DC_ERR_* status."""
-        key = (t.full_name, pname)
-        if key in self._fail_dec:
-            return self._fail_dec[key]
-        self._fail_dec[key] = False
-        part = part_of(t, pname)
-        res = part.union
-        if not res:
-            for f in part.fields:
-                ft = f.type
-                if ft.category in ('primitive', 'void'):
-                    res = True
-                elif ft.category == 'compound':
-                    res = res or self.can_fail_decode(ft, 'message')
-                elif ft.category == 'array':
-                    if ft.mode == 'dynamic':
-                        res = True
-                    elif ft.element.category == 'primitive':
-                        res = res or ft.max_size > 0
-                    elif ft.element.category == 'compound':
-                        res = res or (ft.max_size > 0 and self.can_fail_decode(ft.element, 'message'))
-        self._fail_dec[key] = res
-        return res
+    def can_fail(self, kind, t, pname):
+        """True if a worker can return a negative DC_ERR_*.  Decoding what is not of fixed size always can."""
+        return self.can_fail_encode(t, pname) if kind == 'e' else self.fixed_size(kind, t, pname) is None
+
+    def fixed_size(self, kind, t, pname):
+        """Bits a part's worker always reads or writes, if it also cannot fail; else None."""
+        if kind == 'e' and self.can_fail_encode(t, pname):
+            return None
+        return part_fixed_bits(part_of(t, pname))
 
     def _type_fail_non_short(self, ft, tao):
         if ft.category == 'compound':
@@ -424,25 +448,32 @@ class FastPath:
         return name
 
     def _gen_worker(self, kind, t, pname, a, tao, name, avail=0):
+        """A part of fixed size that cannot fail gets a function of no result, given the byte its first
+        bit is in; any other takes the buffer's start and returns the new bit offset or DC_ERR_*."""
         part = part_of(t, pname)
         mtype = self.view_type(t, pname) if kind == 'v' else 'struct ' + prefix(t, pname)
-        tparam = ', bool tao' if tao is None else ''
-        if kind == 'e':
-            sig = 'static int32_t %s(const %s* m, uint8_t* b, int32_t bit%s)' % (name, mtype, tparam)
-        else:
-            sig = 'static int32_t %s(const uint8_t* b, int32_t nbits, int32_t bit, %s* m%s)' % (name, mtype, tparam)
+        fixed = self.fixed_size(kind, t, pname) is not None
+        msg = ('const %s* m' if kind == 'e' else '%s* m') % mtype
+        buf = ['uint8_t* b' if kind == 'e' else 'const uint8_t* b']
+        if not fixed and kind != 'e':
+            buf.append('int32_t nbits')
+        if not fixed or a is None:
+            buf.append('int32_t bit')
+        params = [msg] + buf if kind == 'e' else buf + [msg]
+        if tao is None:
+            params.append('bool tao')
+        sig = 'static %s %s(%s)' % ('void' if fixed else 'int32_t', name, ', '.join(params))
         self.protos.append(sig + ';')
         reps = self._decide((t.full_name, pname)) if kind == 'v' else {}
-        init_avail = max(avail, (8 - a) % 8) if (kind != 'e' and a is not None) else avail
-        e = Emitter(self, kind, reps, avail=init_avail)
-        e.line('(void)b;')
-        if kind != 'e':
-            e.line('(void)nbits;')
-        e.line('(void)m;')
+        e = Emitter(self, kind, reps, avail=Emitter.CHECKED if fixed else max(avail, (-a) % 8 if a is not None else 0))
+        for x in (['m', 'b'] if fixed or kind == 'e' else ['m', 'b', 'nbits']):
+            e.line('(void)%s;' % x)
+        if fixed and a is not None:
+            e.line('int32_t bit = %d;' % a)
         if tao is None:
             e.line('(void)tao;')
         e.part(part, t, pname, a, tao, 'm->')
-        e.line('return bit;')
+        e.line('(void)bit;' if fixed else 'return bit;')
         self.bodies.append(sig + ' {\n' + '\n'.join(e.lines) + '\n}\n')
 
     # ---- Public functions -------------------------------------------------------------------
@@ -486,14 +517,19 @@ class FastPath:
                     decl.append('static inline %s {\n    (void)tao;\n    return dc_interp_encode(%s, msg, buffer);\n}'
                                 % (s, packed))
                     continue
-                if not part_of(t, pname).fields:
+                size = self.fixed_size('e', t, pname)
+                if size == 0:
                     body = '    (void)msg;\n    (void)buffer;\n    (void)tao;\n    return 0;\n'
                 else:
                     w = self.worker('e', t, pname, 0, tao)
-                    if self.can_fail_encode(t, pname):
-                        body = '    (void)tao;\n    const int32_t r = %s(msg, buffer, 0%s);\n    return r < 0 ? r : (r + 7) / 8;\n' % (w, targ)
+                    body = '    (void)tao;\n'
+                    if size is not None:
+                        body += '    %s(msg, buffer);\n    return %d;\n' % (w, (size + 7) // 8)
                     else:
-                        body = '    (void)tao;\n    return (%s(msg, buffer, 0%s) + 7) / 8;\n' % (w, targ)
+                        body += '    const int32_t r = %s(msg, buffer, 0%s);\n' % (w, targ)
+                        if self.can_fail_encode(t, pname):
+                            body += '    if (r < 0) return r;\n'
+                        body += '    return (int32_t)(((uint32_t)r + 7U) >> 3);\n'
             else:
                 s = 'int32_t dc_%s_%s(const uint8_t* payload, size_t length, %s* msg, bool tao)' % (mode, p, mtype)
                 if interp:
@@ -501,12 +537,20 @@ class FastPath:
                     decl.append('static inline %s {\n    (void)tao;\n    return dc_interp_decode(%s, payload, length, msg);\n}'
                                 % (s, packed))
                     continue
-                if not self.can_fail_decode(t, pname):
+                kind = 'd' if mode == 'decode' else 'v'
+                size = self.fixed_size(kind, t, pname)
+                if size == 0:
                     body = '    (void)payload;\n    (void)length;\n    (void)msg;\n    (void)tao;\n    return 0;\n'
+                elif size is not None:
+                    n = (size + 7) // 8
+                    body = ('    (void)tao;\n    if (length < %dU) return DC_ERR_SHORT;\n    %s(payload, msg);\n'
+                            '    return %d;\n' % (n, self.worker(kind, t, pname, 0, tao), n))
                 else:
-                    w = self.worker('d' if mode == 'decode' else 'v', t, pname, 0, tao)
-                    body = ('    (void)tao;\n    const int32_t nbits = length > 0x0FFFFFFFU ? 0x7FFFFFF8 : (int32_t)(length * 8U);\n'
-                            '    const int32_t r = %s(payload, nbits, 0, msg%s);\n    return r < 0 ? r : (r + 7) / 8;\n' % (w, targ))
+                    cap = length_cap(part_of(t, pname))
+                    body = ('    (void)tao;\n    const int32_t nbits = (int32_t)((length > %dU ? %dU : (uint32_t)length) * 8U);\n'
+                            '    const int32_t r = %s(payload, nbits, 0, msg%s);\n    if (r < 0) return r;\n'
+                            '    return (int32_t)(((uint32_t)r + 7U) >> 3);\n'
+                            % (cap, cap, self.worker(kind, t, pname, 0, tao), targ))
             decl.append(s + ';')
             defs.append('%s {\n%s}\n' % (s, body))
         head, hdefs = [], []
@@ -541,7 +585,14 @@ class FastPath:
 
 
 class Emitter:
-    """Builds one worker body."""
+    """Builds one worker body.
+
+    Decoding checks the payload's length as rarely as it can: once for each run of fields whose
+    size is fixed (with the length field or union tag that ends the run), and once for a whole
+    array of fixed-size items.  `avail` is the number of bits known to remain at the current
+    position; reading a field spends it."""
+
+    CHECKED = 1 << 40          # `avail` in a worker whose caller has checked the length
 
     def __init__(self, fp, kind, reps, avail=0):
         self.fp, self.kind, self.reps = fp, kind, reps
@@ -565,18 +616,44 @@ class Emitter:
         self.tmp += 1
         return '%s%d_' % (base, self.tmp)
 
-    def need(self, k, a):
-        """Ensure k bits remain on decode; because nbits is a multiple of 8, passing a check
-        at known alignment a guarantees (8 - (a + k) % 8) % 8 remaining bits in the byte."""
-        if k > self.avail:
-            self.line('if (nbits - bit < %d) return DC_ERR_SHORT;' % k)
-            self.avail = (8 - ((a + k) % 8)) % 8 if a is not None else 0
-        else:
-            self.avail -= k
-
     @property
     def enc(self):
         return self.kind == 'e'
+
+    # ---- payload length ------------------------------------------------------------------
+
+    def ensure(self, k, a):
+        """Check that k bits remain, unless that is known.  The payload is whole bytes, so a check
+        that passes at a known alignment also vouches for the rest of the byte it ends in."""
+        if self.enc or k <= self.avail:
+            return
+        self.line('if (nbits - bit < %d) return DC_ERR_SHORT;' % k)
+        self.avail = k + ((-(a + k)) % 8 if a is not None else 0)
+
+    def advance(self, k):
+        if k:
+            self.line('bit += %d;' % k)
+            self.avail -= k
+
+    def settle(self, a):
+        """After something of varying size that ends at alignment `a`: only the byte's rest is known."""
+        self.avail = 0 if a is None else (-a) % 8
+        return a
+
+    @staticmethod
+    def run_bits(fields, tao):
+        """Bits that `fields` always start with, up to where the first of them can vary or fail."""
+        total = 0
+        for i, f in enumerate(fields):
+            fb = fixed_bits(f.type)
+            if fb is None:
+                ft = f.type
+                elided = ft.category == 'array' and ft.tao_eligible() and i == len(fields) - 1 and tao is not False
+                if ft.category == 'array' and ft.mode == 'dynamic' and not elided:
+                    total += ft.length_bits()
+                break
+            total += fb
+        return total
 
     # ---- parts --------------------------------------------------------------------------
 
@@ -584,67 +661,90 @@ class Emitter:
         if part.union:
             return self.union(part, t, pname, a, tao, acc)
         fields = part.fields
-        last = len(fields) - 1
         i = 0
         while i < len(fields):
+            self.ensure(self.run_bits(fields[i:], tao), a)
             group = self.group(fields, i, a)
             if group:
                 a = self.emit_group(group, acc, a)
                 i += len(group)
                 continue
-            ftao = FastPath.field_tao(tao, i == last)
-            a = self.field(fields[i], i, a, ftao, acc)
+            a = self.field(fields[i], i, a, FastPath.field_tao(tao, i == len(fields) - 1), acc)
             i += 1
         return a
 
-    def group(self, fields, i, a):
-        """Longest run from i of scalar fields of 8 bits or fewer that starts and ends on a byte boundary."""
-        if a != 0:
+    @staticmethod
+    def group(fields, i, a):
+        """The run of scalars of 8 bits or fewer (and voids) from i that is packed or unpacked in
+        one go: up to the first byte boundary, or to the run's end, within a 32-bit word."""
+        if a is None:
             return None
-        best, total = None, 0
-        j = i
-        while j < len(fields) and total < 32:
-            f = fields[j]
-            ft = f.type
-            if ft.category not in ('primitive', 'void') or ft.bitlen > 8 or \
-                    (ft.category == 'primitive' and ft.kind == 'float'):
+        end, total = i, a
+        for j in range(i, len(fields)):
+            ft = fields[j].type
+            small = ft.category == 'void' or (ft.category == 'primitive' and ft.bitlen <= 8)
+            if not small or total + ft.bitlen > 32:
                 break
             total += ft.bitlen
-            j += 1
-            if total % 8 == 0 and total <= 32:
-                best = fields[i:j]
-        if best and (len(best) > 1 or best[0].type.bitlen == 8):
-            return best
-        return None
+            end = j + 1
+            if total % 8 == 0:
+                break
+        return fields[i:end] or None
 
     def emit_group(self, fields, acc, a):
         total = sum(f.type.bitlen for f in fields)
-        nbytes = total // 8
-        g = self.var('g')
+        named = [(f, a + sum(x.type.bitlen for x in fields[:k])) for k, f in enumerate(fields) if f.name is not None]
         if self.enc:
-            self.open('{')
-            self.line('uint32_t %s = 0U;' % g)
-            for f in fields:
-                v = '0U' if f.name is None else self.enc_value(f.type, acc + cname(f.name))
-                self.line('%s = (%s << %d) | (uint32_t)(%s);' % (g, g, f.type.bitlen, v))
-            for k in range(nbytes):
-                self.line('b[(bit >> 3) + %d] = (uint8_t)(%s >> %d);' % (k, g, total - 8 * (k + 1)))
-            self.line('bit += %d;' % total)
-            self.close()
-            return a
-        self.need(total, a)
+            nbytes = (a + total + 7) // 8
+            terms = [(self.enc_value(f.type, acc + cname(f.name)), 8 * nbytes - s - f.type.bitlen) for f, s in named]
+            self.put_word(terms, nbytes, a)
+        elif named:
+            nbytes = max(s + f.type.bitlen + 7 for f, s in named) // 8
+            if len(named) > 1:
+                g = self.var('g')
+                self.open('{')
+                self.line('const uint32_t %s = %s;' % (g, self.get_word(nbytes)))
+            else:
+                g = '(%s)' % self.get_word(nbytes)
+            for f, s in named:
+                self.store(f.type, acc + cname(f.name), self.word_field(g, nbytes, s, f.type.bitlen))
+            if len(named) > 1:
+                self.close()
+        self.advance(total)
+        return (a + total) % 8
+
+    @staticmethod
+    def get_word(nbytes):
+        """The next `nbytes` bytes, first in the most significant place."""
+        return ' | '.join('(uint32_t)%s%s' % (at(k), ' << %d' % (8 * (nbytes - 1 - k)) if k < nbytes - 1 else '')
+                          for k in range(nbytes))
+
+    @staticmethod
+    def word_field(g, nbytes, start, n):
+        """Bits start..start+n of the get_word() word `g`."""
+        shift = 8 * nbytes - start - n
+        v = '(%s >> %d)' % (g, shift) if shift else g
+        return v if start == 0 else '(%s & 0x%XU)' % (v, (1 << n) - 1)
+
+    def put_word(self, terms, nbytes, a):
+        """Write (value, left shift) terms as `nbytes` bytes, keeping the first byte's `a` leading bits."""
+        word = '0U'
+        for k, (v, s) in enumerate(terms):       # ((a << i | b) << j | c) << k: a shift and an OR per value
+            word = '(uint32_t)(%s)' % v if k == 0 else '(%s << %d) | (uint32_t)(%s)' % (word, terms[k - 1][1] - s, v)
+            word = '(%s)' % word
+        if terms and terms[-1][1]:
+            word = '(%s << %d)' % (word, terms[-1][1])
+        op = '%s = (uint8_t)(%s | %s);' if a else '%s = (uint8_t)(%s%s);'
+        if nbytes == 1:
+            self.line(op % (at(0), at(0) if a else '', word))
+            return
+        g = self.var('g')
         self.open('{')
-        parts = ['((uint32_t)b[(bit >> 3) + %d] << %d)' % (k, total - 8 * (k + 1)) for k in range(nbytes)]
-        self.line('const uint32_t %s = %s;' % (g, ' | '.join(parts)))
-        shift = total
-        for f in fields:
-            shift -= f.type.bitlen
-            if f.name is not None:
-                raw = '((%s >> %d) & 0x%XU)' % (g, shift, (1 << f.type.bitlen) - 1)
-                self.store(f.type, acc + cname(f.name), raw)
-        self.line('bit += %d;' % total)
+        self.line('const uint32_t %s = %s;' % (g, word))
+        self.line(op % (at(0), at(0) if a else '', '(%s >> %d)' % (g, 8 * (nbytes - 1))))
+        for k in range(1, nbytes):
+            self.line('%s = (uint8_t)%s;' % (at(k), '(%s >> %d)' % (g, 8 * (nbytes - 1 - k)) if k < nbytes - 1 else g))
         self.close()
-        return a
 
     def union(self, part, t, pname, a, tao, acc):
         n = len(part.fields)
@@ -656,214 +756,167 @@ class Emitter:
             self.line('if (%s >= %dU) return DC_ERR_UNION_TAG;' % (tg, n))
             self.write_raw(tg, tb, a)
         else:
-            self.need(tb, a)
-            arm_avail = self.avail
-            self.line('const uint32_t %s = dc_rd_u32(b, bit, %d);' % (tg, tb))
+            self.ensure(tb, a)
+            self.line('const uint32_t %s = %s;' % (tg, self.read_raw(tb, a)))
             if n < (1 << tb):
                 self.line('if (%s >= %dU) return DC_ERR_UNION_TAG;' % (tg, n))
             self.line('%sunion_tag = (enum %s_type_t)%s;' % (acc, prefix(t, pname), tg))
-            self.line('bit += %d;' % tb)
+            self.advance(tb)
         a = add(a, tb)
+        arm_avail = self.avail
         ends = set()
         self.open('switch (%s) {' % tg)
         for i, f in enumerate(part.fields):
-            if not self.enc:
-                self.avail = arm_avail
+            self.avail = arm_avail
             self.open('default: {' if i == n - 1 else 'case %d: {' % i)
+            self.ensure(self.run_bits([f], tao), a)
             ends.add(self.field(f, i, a, tao, acc))
             self.line('break;')
             self.close()
         self.close()
         self.close()
-        a_out = ends.pop() if len(ends) == 1 else None
-        self.avail = (8 - a_out) % 8 if (not self.enc and a_out is not None) else 0
-        return a_out
+        return self.settle(ends.pop() if len(ends) == 1 else None)
 
     # ---- fields --------------------------------------------------------------------------
 
     def field(self, f, idx, a, tao, acc):
+        """One field; a decoder has checked the length as far as run_bits([f]) goes."""
         ft = f.type
         if ft.category == 'void':
             if self.enc:
                 self.write_raw('0U', ft.bitlen, a)
             else:
-                self.need(ft.bitlen, a)
-                self.line('bit += %d;' % ft.bitlen)
+                self.advance(ft.bitlen)
             return add(a, ft.bitlen)
         lv = acc + cname(f.name)
         if ft.category == 'primitive':
             self.scalar(ft, lv, a)
             return add(a, ft.bitlen)
         if ft.category == 'compound':
-            return self.nested(ft, '&' + lv, a, tao, self.reps.get(idx) == 'view')
-        return self.array(ft, lv, a, tao, self.reps.get(idx, 'plain'))
-
-    def nested(self, ft, ptr, a, tao, as_view):
-        kind = 'v' if (self.kind == 'v' and as_view) else ('e' if self.enc else 'd')
-        w = self.fp.worker(kind, ft, 'message', a, tao)
-        targ = ', tao' if self.fp.eff_tao(ft, 'message', tao) is None else ''
-        if self.enc:
-            self.line('bit = %s(%s, b, bit%s);' % (w, ptr, targ))
-            if self.fp.can_fail_encode(ft, 'message'):
-                self.line('if (bit < 0) return bit;')
+            self.call(ft, '&' + lv, a, tao, self.reps.get(idx) == 'view')
+        elif ft.mode == 'static':
+            self.elements(ft, lv, a, tao, self.reps.get(idx, 'plain'), str(ft.max_size))
         else:
-            self.line('bit = %s(b, nbits, bit, %s%s);' % (w, ptr, targ))
-            if self.fp.can_fail_decode(ft, 'message'):
-                self.line('if (bit < 0) return bit;')
+            self.dynamic(ft, lv, a, tao, self.reps.get(idx, 'plain'))
         a_out = add(a, both(lambda x: residue(ft, x), tao))
-        self.avail = (8 - a_out) % 8 if (not self.enc and a_out is not None) else 0
-        return a_out
+        return a_out if fixed_bits(ft) is not None else self.settle(a_out)
 
-    def array(self, ft, lv, a, tao, rep):
-        if ft.mode == 'static':
-            self.avail = 0
-            self.elements(ft, lv, a, tao, rep, str(ft.max_size), elided=False)
-            a_out = add(a, both(lambda x: residue(ft, x), tao))
-            self.avail = (8 - a_out) % 8 if (not self.enc and a_out is not None) else 0
-            return a_out
+    def call(self, t, ptr, a, tao, as_view):
+        """Encode or decode a nested structure with its worker."""
+        kind = 'v' if (self.kind == 'v' and as_view) else ('e' if self.enc else 'd')
+        size = self.fp.fixed_size(kind, t, 'message')
+        if size == 0:
+            return
+        w = self.fp.worker(kind, t, 'message', a, tao)
+        if size is not None:            # whole: the caller has checked the length, and nothing can fail
+            args = ['&' + at(0)] + ([] if a is not None else ['bit & 7'])
+            args = [ptr] + args if self.enc else args + [ptr]
+            self.line('%s(%s);' % (w, ', '.join(args)))
+            self.advance(size)
+            return
+        args = [ptr, 'b', 'bit'] if self.enc else ['b', 'nbits', 'bit', ptr]
+        if self.fp.eff_tao(t, 'message', tao) is None:
+            args.append('tao')
+        self.line('bit = %s(%s);' % (w, ', '.join(args)))
+        if self.fp.can_fail(kind, t, 'message'):
+            self.line('if (bit < 0) return bit;')
+        self.avail = 0
+
+    def dynamic(self, ft, lv, a, tao, rep):
+        """A dynamic array: its length field, unless TAO leaves that out, then its items."""
         n = self.var('n')
         self.open('{')
-        eligible = ft.tao_eligible()
         if self.enc:
             self.line('const uint32_t %s = (uint32_t)%s.len;' % (n, lv))
             if ft.max_size < (1 << storage_bits(ft.length_bits())) - 1:
                 self.line('if (%s > %dU) return DC_ERR_ARRAY_LENGTH;' % (n, ft.max_size))
-        saved_avail = self.avail
-        if eligible and tao is None:
-            self.open('if (tao) {')
-            self.avail = saved_avail
-            self.dynamic_body(ft, lv, a, True, rep, n, True)
-            self.close('} else {')
-            self.depth += 1
-            self.avail = saved_avail
-            self.dynamic_body(ft, lv, a, False, rep, n, False)
-            self.close()
-        else:
-            self.dynamic_body(ft, lv, a, bool(tao) and eligible, rep, n, tao)
-        self.close()
-        a_out = add(a, both(lambda x: residue(ft, x), tao))
-        self.avail = (8 - a_out) % 8 if (not self.enc and a_out is not None) else 0
-        return a_out
-
-    def dynamic_body(self, ft, lv, a, elided, rep, n, tao):
-        """One branch of a dynamic array: length field unless elided, then the items."""
-        el = ft.element
-        lt = 'uint%d_t' % storage_bits(ft.length_bits())
-        if not elided:
-            lb = ft.length_bits()
-            if self.enc:
-                self.write_raw(n, lb, a)
+        last_tao = False                     # TAO off in items after a length field, and in elided arrays
+        if not ft.tao_eligible():            # except that an ineligible array passes TAO on to its last item
+            last_tao, tao = tao, False
+        if tao is None:
+            avail = self.avail
+            if self.enc and self.one_loop(ft):
+                self.open('if (!tao) {')
+                self.length_field(ft, n, a)
+                self.close()
+                self.items(ft, lv, self.either(ft, a), last_tao, rep, n)
+            elif self.one_loop(ft):          # the items are read alike either way: only the count differs
+                self.line('uint32_t %s;' % n)
+                self.open('if (tao) {')
+                self.count_items(ft, n, '')
+                self.close('} else {')
+                self.depth += 1
+                self.avail = avail
+                self.length_field(ft, n, a, '')
+                self.close()
+                self.items(ft, lv, self.either(ft, a), last_tao, rep, n)
             else:
-                self.need(lb, a)
-                self.line('const uint32_t %s = dc_rd_u32(b, bit, %d);' % (n, lb))
-                self.line('bit += %d;' % lb)
-                if ft.max_size < (1 << lb) - 1:
-                    self.line('if (%s > %dU) return DC_ERR_ARRAY_LENGTH;' % (n, ft.max_size))
-            a = add(a, lb)
-        elif not self.enc and el.category != 'compound':
-            self.line('const uint32_t %s = (uint32_t)(nbits - bit) / %dU;' % (n, el.bitlen))
+                self.open('if (tao) {')
+                self.dynamic_items(ft, lv, a, True, last_tao, rep, n)
+                self.close('} else {')
+                self.depth += 1
+                self.avail = avail
+                self.dynamic_items(ft, lv, a, False, last_tao, rep, n)
+                self.close()
+        else:
+            self.dynamic_items(ft, lv, a, tao, last_tao, rep, n)
+        self.close()
+
+    def one_loop(self, ft):
+        """Whether one copy of the item code serves an array both with and without its length field,
+        at no cost in speed: byte runs, items that are never byte-aligned, or a whole-byte length."""
+        el = ft.element
+        if fixed_bits(el) is None:
+            return False
+        return is_byte_int(el) or fixed_bits(el) % 8 != 0 or ft.length_bits() % 8 == 0
+
+    @staticmethod
+    def either(ft, a):
+        return a if ft.length_bits() % 8 == 0 else None
+
+    def dynamic_items(self, ft, lv, a, elided, last_tao, rep, n):
+        if elided and not self.enc:
+            if fixed_bits(ft.element) is None:
+                self.open_tao_array(ft, lv, a, rep, n)
+                return
+            self.count_items(ft, n)
+        elif not elided:
+            self.length_field(ft, n, a)
+            a = add(a, ft.length_bits())
+        self.items(ft, lv, a, last_tao, rep, n)
+
+    def length_field(self, ft, n, a, decl='const uint32_t '):
+        """Write the length `n`; or read and check it, and that so many items remain."""
+        lb = ft.length_bits()
+        if self.enc:
+            self.write_raw(n, lb, a)
+            return
+        self.ensure(lb, a)
+        self.line('%s%s = %s;' % (decl, n, self.read_raw(lb, a)))
+        self.advance(lb)
+        if ft.max_size < (1 << lb) - 1:
             self.line('if (%s > %dU) return DC_ERR_ARRAY_LENGTH;' % (n, ft.max_size))
-        self.avail = 0
-        if not self.enc and not (elided and el.category == 'compound'):
-            self.line('%s.len = (%s)%s;' % (lv, 'uint16_t' if rep == 'ptr' else lt, n))
-        if elided and not self.enc and el.category == 'compound':
-            self.open_tao_array(ft, lv, a, rep, n, lt)
-            return
-        self.elements(ft, lv, a, False if elided else tao, rep, n, elided)
-
-    # ---- skipping (the trial item of a full TAO array) --------------------------------------
-
-    def skip_part(self, part):
-        if part.union:
-            tg = self.var('t')
-            tb = part.tag_bits()
-            full_tags = len(part.fields) == (1 << tb)
-            self.open('{')
-            if tb > self.avail:
-                self.line('if (nbits - bit < %d) return DC_ERR_SHORT;' % tb)
-                self.avail = 0
-            else:
-                self.avail -= tb
-            arm_avail = self.avail
-            self.line('const uint32_t %s = dc_rd_u32(b, bit, %d);' % (tg, tb))
-            self.line('bit += %d;' % tb)
-            self.open('switch (%s) {' % tg)
-            for i, f in enumerate(part.fields):
-                self.avail = arm_avail
-                self.open('default:' if (full_tags and i == len(part.fields) - 1) else 'case %d:' % i)
-                self.skip_fields([f])
-                self.line('break;')
-                self.depth -= 1
-            if not full_tags:
-                self.line('default: return DC_ERR_UNION_TAG;')
-            self.close()
-            self.close()
-            self.avail = 0
-            return
-        self.skip_fields(part.fields)
-
-    def skip_fields(self, fields):
-        """Fixed-size runs become one bounds check; variable parts are read as far as needed."""
-        run = 0
-        for f in fields:
-            fb = fixed_bits(f.type)
-            if fb is not None:
-                run += fb
-                continue
-            self.skip_run(run)
-            run = 0
-            self.skip_variable(f.type)
-        self.skip_run(run)
-
-    def skip_run(self, n):
-        if n:
-            if n > self.avail:
-                self.line('if (nbits - bit < %d) return DC_ERR_SHORT;' % n)
-                self.avail = 0
-            else:
-                self.avail -= n
-            self.line('bit += %d;' % n)
-
-    def skip_variable(self, ft):
-        if ft.category == 'compound':
-            self.line('bit = %s(b, nbits, bit);' % self.fp.skip_worker(ft, top=False))
-            if self.fp.can_fail_decode(ft, 'message'):
-                self.line('if (bit < 0) return bit;')
-            self.avail = 0
-            return
-        el = ft.element
-        n = self.var('n')
-        self.open('{')
-        if ft.mode == 'dynamic':
-            lb = ft.length_bits()
-            if lb > self.avail:
-                self.line('if (nbits - bit < %d) return DC_ERR_SHORT;' % lb)
-                self.avail = 0
-            else:
-                self.avail -= lb
-            self.line('const uint32_t %s = dc_rd_u32(b, bit, %d);' % (n, lb))
-            self.line('bit += %d;' % lb)
-            if ft.max_size < (1 << lb) - 1:
-                self.line('if (%s > %dU) return DC_ERR_ARRAY_LENGTH;' % (n, ft.max_size))
-        else:
-            self.line('const uint32_t %s = %dU;' % (n, ft.max_size))
-        eb = fixed_bits(el)
-        self.avail = 0
-        if eb is not None and ft.max_size * eb < (1 << 31):
+        eb = fixed_bits(ft.element)
+        if eb is not None:
             self.line('if ((uint32_t)(nbits - bit) < %s * %dU) return DC_ERR_SHORT;' % (n, eb))
-            self.line('bit += (int32_t)(%s * %dU);' % (n, eb))
-        else:
-            i = self.var('i')
-            self.open('for (uint32_t %s = 0U; %s < %s; %s++) {' % (i, i, n, i))
-            if eb is not None:
-                self.skip_run(eb)
-            else:
-                self.skip_variable(el)
-            self.close()
-        self.close()
 
-    def open_tao_array(self, ft, lv, a, rep, n, lt):
-        """Decode a TAO array of structures: items until fewer than 8 bits remain; drop a partial item."""
+    def count_items(self, ft, n, decl='const uint32_t '):
+        """The number of whole fixed-size items left in the payload (TAO); part of one more is dropped."""
+        eb = fixed_bits(ft.element)
+        limit = (ft.max_size + 1) * eb
+        q = quotient(eb, limit)
+        rem = '(uint32_t)(nbits - bit)'
+        if q is None or q[0] == 1:
+            self.line('%s%s = %s %s;' % (decl, n, rem, '>> %d' % q[1] if q else '/ %dU' % eb))
+            self.line('if (%s > %dU) return DC_ERR_ARRAY_LENGTH;' % (n, ft.max_size))
+            return
+        # A range check, then a multiplication exact in that range: a Cortex-M0 has no divide.
+        self.line('if (%s >= %dU) return DC_ERR_ARRAY_LENGTH;' % (rem, limit))
+        self.line('%s%s = (%s * %dU) >> %d;      /* / %d */' % (decl, n, rem, q[0], q[1], eb))
+
+    def open_tao_array(self, ft, lv, a, rep, n):
+        """Decode a TAO array of structures of varying size: items until fewer than 8 bits remain;
+        a partial item is dropped."""
         el = ft.element
         kind = 'v' if (self.kind == 'v' and rep == 'view') else 'd'
         ea = a if residue(el, False) == 0 else None
@@ -895,66 +948,130 @@ class Emitter:
         self.line('bit = %s;' % r)
         self.line('%s++;' % n)
         self.close()
-        self.line('%s.len = (%s)%s;' % (lv, lt, n))
+        self.store_length(ft, lv, n, rep)
 
-    def elements(self, ft, lv, a, last_tao, rep, n, elided):
+    def store_length(self, ft, lv, n, rep):
+        if not self.enc:
+            lt = 'uint16_t' if rep == 'ptr' else 'uint%d_t' % storage_bits(ft.length_bits())
+            self.line('%s.len = (%s)%s;' % (lv, lt, n))
+
+    def items(self, ft, lv, a, last_tao, rep, n):
+        """The `n` items of a dynamic array.  When they are of fixed size a decoder has checked that
+        they are all there."""
+        self.store_length(ft, lv, n, rep)
+        self.elements(ft, lv, a, last_tao, rep, n)
+
+    def elements(self, ft, lv, a, last_tao, rep, n):
         """Encode or decode `n` items.  last_tao: TAO state of the last item (None: the part's run-time state)."""
         el = ft.element
         data = lv if ft.mode == 'static' else lv + '.data'
-        if el.category == 'primitive':
-            if el.bitlen == 8 and el.kind in ('uint', 'int') and a == 0:
-                if self.enc:
-                    self.line('dc_copy(&b[bit >> 3], %s, (size_t)%s);' % (data, n))
-                else:
-                    if not elided:
-                        self.line('if ((uint32_t)(nbits - bit) < (uint32_t)%s * 8U) return DC_ERR_SHORT;' % n)
-                    if rep == 'ptr':
-                        cast = '(const int8_t*)' if el.kind == 'int' else ''
-                        self.line('%s = %s&b[bit >> 3];' % (data, cast))
-                    else:
-                        self.line('dc_copy(%s, &b[bit >> 3], (size_t)%s);' % (data, n))
-                self.line('bit += (int32_t)((uint32_t)%s * 8U);' % n)
-                return
+        eb = fixed_bits(el)
+        avail, self.avail = self.avail, (0 if eb is None else self.CHECKED)
+        if el.category == 'primitive' and is_byte_int(el):
+            self.byte_items(data, a, rep, n, el)
+        else:
             i = self.var('i')
-            self.open('for (uint32_t %s = 0U; %s < (uint32_t)%s; %s++) {' % (i, i, n, i))
-            self.scalar(el, '%s[%s]' % (data, i), a if el.bitlen % 8 == 0 else None, checked=elided)
-            self.close()
-            return
-        # Structures: every item but the last has TAO off; the last gets last_tao.
-        kind = 'v' if (self.kind == 'v' and rep == 'view') else ('e' if self.enc else 'd')
-        ea = a if residue(el, False) == 0 else None
-        can_fail = self.fp.can_fail_encode(el, 'message') if self.enc else self.fp.can_fail_decode(el, 'message')
-        i = self.var('i')
-        wf = self.fp.worker(kind, el, 'message', ea, False)
-        if not self.fp.tao_dependent(el, 'message'):      # one worker serves every item
-            self.open('for (uint32_t %s = 0U; %s < (uint32_t)%s; %s++) {' % (i, i, n, i))
-            self.call(wf, '&%s[%s]' % (data, i), None, can_fail)
-            self.close()
-            return
-        wl = self.fp.worker(kind, el, 'message', ea, last_tao)
-        if ft.mode == 'static':
-            if ft.max_size > 1:
-                self.open('for (uint32_t %s = 0U; %s < %dU; %s++) {' % (i, i, ft.max_size - 1, i))
-                self.call(wf, '&%s[%s]' % (data, i), None, can_fail)
+            ea = a if eb is not None and eb % 8 == 0 or eb is None and residue(el, False) == 0 else None
+            as_view = rep == 'view'
+            same = el.category == 'primitive' or self.fp.eff_tao(el, 'message', last_tao) is False
+            if same:                         # every item is coded alike
+                self.open('for (uint32_t %s = 0U; %s < %s; %s++) {' % (i, i, n if ft.mode == 'dynamic' else n + 'U', i))
+                if el.category == 'primitive':
+                    self.scalar(el, '%s[%s]' % (data, i), ea)
+                else:
+                    self.call(el, '&%s[%s]' % (data, i), ea, False, as_view)
                 self.close()
-            if ft.max_size > 0:
-                self.call(wl, '&%s[%d]' % (data, ft.max_size - 1), 'tao' if last_tao is None else None, can_fail)
+            elif ft.mode == 'static':
+                if ft.max_size > 1:
+                    self.open('for (uint32_t %s = 0U; %s < %dU; %s++) {' % (i, i, ft.max_size - 1, i))
+                    self.call(el, '&%s[%s]' % (data, i), ea, False, as_view)
+                    self.close()
+                if ft.max_size > 0:
+                    self.call(el, '&%s[%d]' % (data, ft.max_size - 1), ea, last_tao, as_view)
+            else:
+                self.open('for (uint32_t %s = 0U; %s + 1U < %s; %s++) {' % (i, i, n, i))
+                self.call(el, '&%s[%s]' % (data, i), ea, False, as_view)
+                self.close()
+                self.open('if (%s > 0U) {' % n)
+                self.call(el, '&%s[%s - 1U]' % (data, n), ea, last_tao, as_view)
+                self.close()
+        if ft.mode == 'static' and eb is not None:
+            self.avail = avail - eb * ft.max_size
+
+    def byte_items(self, data, a, rep, n, el):
+        """A run of 8-bit integers: a copy, or in a view a pointer into the payload."""
+        if rep == 'ptr':
+            self.line('%s = %s&%s;' % (data, '(const int8_t*)' if el.kind == 'int' else '', at(0)))
+        elif a == 0:
+            args = ('&' + at(0), data) if self.enc else (data, '&' + at(0))
+            self.line('dc_copy(%s, %s, (size_t)%s);' % (args + (n,)))
+        else:
+            cast = '' if el.kind != 'int' else '(const uint8_t*)' if self.enc else '(uint8_t*)'
+            self.line('dc_%s_bytes(b, bit, %s%s, (size_t)%s);' % ('wr' if self.enc else 'rd', cast, data, n))
+        self.line('bit += (int32_t)((uint32_t)%s * 8U);' % n)
+
+    # ---- skipping (the trial item of a full TAO array) --------------------------------------
+
+    def skip_fields(self, fields):
+        """Step over fields, checking what a decoder would.  Alignment is not tracked here."""
+        i = 0
+        while i < len(fields):
+            self.ensure(self.run_bits(fields[i:], False), None)
+            run = 0
+            while i < len(fields) and fixed_bits(fields[i].type) is not None:
+                run += fixed_bits(fields[i].type)
+                i += 1
+            self.advance(run)
+            if i < len(fields):
+                self.skip_variable(fields[i].type)
+                self.avail = 0
+                i += 1
+
+    def skip_part(self, part):
+        if not part.union:
+            self.skip_fields(part.fields)
             return
-        self.open('for (uint32_t %s = 0U; %s + 1U < (uint32_t)%s; %s++) {' % (i, i, n, i))
-        self.call(wf, '&%s[%s]' % (data, i), None, can_fail)
+        tg = self.var('t')
+        tb = part.tag_bits()
+        full_tags = len(part.fields) == (1 << tb)
+        self.open('{')
+        self.ensure(tb, None)
+        self.line('const uint32_t %s = %s;' % (tg, self.read_raw(tb, None)))
+        self.advance(tb)
+        arm_avail = self.avail
+        self.open('switch (%s) {' % tg)
+        for i, f in enumerate(part.fields):
+            self.avail = arm_avail
+            self.open('default:' if (full_tags and i == len(part.fields) - 1) else 'case %d:' % i)
+            self.skip_fields([f])
+            self.line('break;')
+            self.depth -= 1
+        if not full_tags:
+            self.line('default: return DC_ERR_UNION_TAG;')
         self.close()
-        self.open('if ((uint32_t)%s > 0U) {' % n)
-        self.call(wl, '&%s[(uint32_t)%s - 1U]' % (data, n), 'tao' if last_tao is None else None, can_fail)
         self.close()
 
-    def call(self, w, ptr, targ, can_fail=True):
-        extra = ', %s' % targ if targ else ''
-        if self.enc:
-            self.line('bit = %s(%s, b, bit%s);' % (w, ptr, extra))
-        else:
-            self.line('bit = %s(b, nbits, bit, %s%s);' % (w, ptr, extra))
-        if can_fail:
+    def skip_variable(self, ft):
+        if ft.category == 'compound':
+            self.line('bit = %s(b, nbits, bit);' % self.fp.skip_worker(ft, top=False))
             self.line('if (bit < 0) return bit;')
+            return
+        el = ft.element
+        self.open('{')
+        n = '%dU' % ft.max_size
+        if ft.mode == 'dynamic':
+            n = self.var('n')
+            self.length_field(ft, n, None)
+        eb = fixed_bits(el)
+        if eb is not None:
+            self.line('bit += (int32_t)(%s * %dU);' % (n, eb))
+        else:
+            i = self.var('i')
+            self.open('for (uint32_t %s = 0U; %s < %s; %s++) {' % (i, i, n, i))
+            self.avail = 0
+            self.skip_variable(el)
+            self.close()
+        self.close()
 
     # ---- scalars -------------------------------------------------------------------------
 
@@ -988,21 +1105,13 @@ class Emitter:
         return '((%s)(%s < (%s)(%d%s) ? (%s)(%d%s) : %s > (%s)%d%s ? (%s)%d%s : (%s)%s) & %s)' % (
             ut, lv, st, lo, suf, st, lo, suf, lv, st, hi, suf, st, hi, suf, st, lv, mask)
 
-    def scalar(self, ft, lv, a, checked=False):
+    def scalar(self, ft, lv, a):
         n = ft.bitlen
         if self.enc:
             self.write_raw(self.enc_value(ft, lv), n, a)
             return
-        if not checked:
-            self.need(n, a)
-        if a == 0 and n % 8 == 0:
-            ut = 'uint64_t' if n > 32 else 'uint32_t'
-            parts = ['((%s)b[(bit >> 3) + %d] << %d)' % (ut, k, 8 * k) for k in range(n // 8)]
-            raw = '(%s)' % ' | '.join(parts)
-        else:
-            raw = ('dc_rd(b, bit, %d)' if n > 32 else 'dc_rd_u32(b, bit, %d)') % n
-        self.store(ft, lv, raw)
-        self.line('bit += %d;' % n)
+        self.store(ft, lv, self.read_raw(n, a))
+        self.advance(n)
 
     def store(self, ft, lv, raw):
         n = ft.bitlen
@@ -1024,18 +1133,38 @@ class Emitter:
             else:
                 self.line('%s = (%s)dc_sext32((uint32_t)(%s), %d);' % (lv, c_type(ft), raw, n))
 
-    def write_raw(self, value, n, a):
+    def read_raw(self, n, a):
+        """C expression for the next n bits: plain byte loads where they are whole bytes or few enough."""
         if a == 0 and n % 8 == 0:
             ut = 'uint64_t' if n > 32 else 'uint32_t'
-            v = self.var('v')
-            self.open('{')
-            self.line('const %s %s = (%s)(%s);' % (ut, v, ut, value))
-            for k in range(n // 8):
-                self.line('b[(bit >> 3) + %d] = (uint8_t)(%s >> %d);' % (k, v, 8 * k))
-            self.close()
+            return '(%s)' % ' | '.join(
+                ('(%s)%s' % (ut, at(k)) if w == 1 else '(%s)dc_ld%d(&%s)' % (ut, 8 * w, at(k)))
+                + (' << %d' % (8 * k) if k else '') for k, w in chunks(n // 8))
+        if a is not None and n <= 8:
+            nbytes = (a + n + 7) // 8
+            return self.word_field('(%s)' % self.get_word(nbytes), nbytes, a, n)
+        return ('dc_rd(b, bit, %d)' if n > 32 else 'dc_rd_u32(b, bit, %d)') % n      # no 64-bit shifts if <= 32
+
+    def write_raw(self, value, n, a):
+        if a == 0 and n % 8 == 0:
+            whole = n in (8, 16, 32)
+            v = '(%s)' % value
+            if not whole:
+                ut = 'uint64_t' if n > 32 else 'uint32_t'
+                v = self.var('v')
+                self.open('{')
+                self.line('const %s %s = (%s)(%s);' % (ut, v, ut, value))
+            for k, w in chunks(n // 8):
+                x = '(%s >> %d)' % (v, 8 * k) if k else v
+                self.line('%s = (uint8_t)%s;' % (at(k), x) if w == 1 else
+                          'dc_st%d(&%s, (uint32_t)%s);' % (8 * w, at(k), x))
+            if not whole:
+                self.close()
+        elif a is not None and n <= 8:
+            nbytes = (a + n + 7) // 8
+            self.put_word([(value, 8 * nbytes - a - n)], nbytes, a)
+        elif n > 32:
+            self.line('dc_wr(b, bit, (dc_raw_t)(%s), %d);' % (value, n))
         else:
-            if n > 32:
-                self.line('dc_wr(b, bit, (dc_raw_t)(%s), %d);' % (value, n))
-            else:      # 32-bit helper: no 64-bit shifts on 32-bit cores
-                self.line('dc_wr_u32(b, bit, (uint32_t)(%s), %d);' % (value, n))
-        self.line('bit += %d;' % n)
+            self.line('dc_wr_u32(b, bit, (uint32_t)(%s), %d);' % (value, n))
+        self.advance(n)

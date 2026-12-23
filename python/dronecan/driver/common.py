@@ -141,6 +141,30 @@ def frame_for_wire(frame, driver):
                     ts_monotonic=frame.ts_monotonic, ts_real=frame.ts_real, canfd=frame.canfd)
 
 
+def abandon(rx_queue):
+    """Called in a driver's I/O process as it stops: nobody reads the frames still queued for the
+    parent, and waiting for the queue's feeder thread to write them out would hold up the exit until
+    close() gave up and killed the process (sfwa-dronecan)."""
+    cancel = getattr(rx_queue, 'cancel_join_thread', None)
+    if cancel is not None:
+        cancel()
+
+
+def tx_wait_fd(tx_queue):
+    '''fd that becomes readable when a frame is queued for transmit.
+
+    Returns None where it cannot be used, in which case the IO loop
+    falls back to waiting on the link alone. select() on Windows only
+    accepts sockets, so the link and the queue cannot be waited on
+    together there.'''
+    if sys.platform.startswith('win'):
+        return None
+    try:
+        return tx_queue._reader.fileno()
+    except Exception:
+        return None
+
+
 def report_io_open(status, error=None):
     """Called in a driver's I/O process once its first connection is made (error None) or has
     failed (error: the reason): the parent's constructor waits for it (await_io_open)."""

@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import unittest
+import unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -293,6 +294,27 @@ print(closed, s.fileno())
         self.assertEqual((closed, len(writers())), ([1], before))
 
 
+class SystemClock(unittest.TestCase):
+    """Drivers whose receive timestamps come from the system clock (socketcan and python-can)."""
+
+    def test_a_frame_stamped_before_the_clock_was_set_back_is_not_in_the_future(self):
+        """Its sender's later frames looked older than it, and were dropped until time caught up."""
+        import time
+        from dronecan.driver import python_can, socketcan
+        from dronecan.driver.timestamp_estimator import TimestampEstimator
+        for name, cls in (('socketcan', getattr(socketcan, 'SocketCAN', None)), ('python_can', python_can.PythonCAN)):
+            if cls is None:
+                continue
+            with self.subTest(driver=name):
+                d = cls.__new__(cls)
+                d._mono_to_real_estimator = TimestampEstimator(max_rate_error=1e-4, fixed_delay=1e-6,
+                                                               max_phase_error_to_resync=0.05)
+                now = time.time()
+                usual = d._convert_real_to_monotonic(now - 0.25)
+                self.assertAlmostEqual(usual, time.monotonic() - 0.25, delta=0.1)
+                self.assertLessEqual(d._convert_real_to_monotonic(now + 3600), time.monotonic())
+
+
 class PythonCAN(unittest.TestCase):
     """dronecan.driver.python_can."""
 
@@ -442,6 +464,48 @@ class PythonCAN(unittest.TestCase):
             d.send_frame(CANFrame(0x100 + i, bytearray(b'\xc0'), True))
         d.close()
         self.assertEqual(sent, [0x100, 0x101, 0x102])
+
+    def test_python_can_waits_for_room_whatever_the_error_class(self):
+        """python-can 4 raises CanOperationError when the kernel's transmit queue is full: no OSError,
+        with the number in error_code."""
+        import errno
+        import time
+        from dronecan.driver import python_can
+        from dronecan.driver.common import CANFrame
+        if python_can.PythonCAN is None:
+            self.skipTest('python-can is not installed')
+        import can
+
+        class Full(can.CanError):
+            def __init__(self, code):
+                super().__init__('Failed to transmit')
+                self.error_code = code
+
+        for full in (Full(errno.ENOBUFS), OSError(errno.ENOBUFS, 'No buffer space available')):
+            sent, refusals = [], [3]
+
+            class Bus:
+                def send(self, m, timeout=None):
+                    if refusals[0]:
+                        refusals[0] -= 1
+                        raise full
+                    sent.append(m.arbitration_id)
+
+                def recv(self, timeout=None): return None
+                def shutdown(self): pass
+
+            with unittest.mock.patch.object(can.interface, 'Bus', lambda **kw: Bus()):
+                d = python_can.PythonCAN('can0')
+            try:
+                for i in (1, 2, 3):
+                    d.send_frame(CANFrame(i, bytearray(1), True))
+                deadline = time.monotonic() + 5
+                while len(sent) < 3 and time.monotonic() < deadline:
+                    time.sleep(0.005)
+                d.receive(0)                             # raises what the writer could not send
+            finally:
+                d.close()
+            self.assertEqual(sent, [1, 2, 3])
 
     def test_python_can_close_returns_with_a_blocked_backend(self):
         import threading

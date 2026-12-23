@@ -435,6 +435,24 @@ class Messages(unittest.TestCase):
         r.name = [0x6f, 0x6b, 0x01]                       # not printable: stays a list
         self.assertEqual(to_json_compatible_object(r)['name'], [0x6f, 0x6b, 0x01])
 
+    def test_signed_byte_arrays_print(self):
+        """An int8[] is string-like to pydronecan, and a negative element is no character."""
+        script = '''
+import os, tempfile, dronecan
+from dronecan.introspect import to_json_compatible_object
+root = os.path.join(tempfile.mkdtemp(), "acme")
+os.mkdir(root)
+with open(os.path.join(root, "20900.Trim.uavcan"), "w") as f:
+    f.write("int8[<=8] trim\\n")
+dronecan.load_dsdl(root, exclude_dist=True)
+Trim = dronecan.thirdparty.acme.Trim
+print(to_json_compatible_object(Trim(trim=[65, -5]))["trim"])
+print(dronecan.to_yaml(Trim(trim=[65, -5])).strip().splitlines()[-1])
+'''
+        env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, 'python'))
+        r = subprocess.run([sys.executable, '-c', script], env=env, capture_output=True, text=True)
+        self.assertEqual(r.stdout.splitlines(), ['[65, -5]', 'trim: [65, -5]'], r.stderr)
+
     def test_messages_unhashable(self):
         dc = self.dronecan
         a = dc.uavcan.protocol.debug.KeyValue(key='k', value=1)

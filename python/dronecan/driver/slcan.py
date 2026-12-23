@@ -19,7 +19,7 @@ import threading
 import copy
 import time
 from logging import getLogger
-from .common import DriverError, TxQueueFullError, CANFrame, AbstractDriver, RxOverflow, frame_for_wire
+from .common import DriverError, TxQueueFullError, CANFrame, AbstractDriver, RxOverflow, frame_for_wire, abandon
 from .timestamp_estimator import TimestampEstimator
 
 try:
@@ -101,64 +101,59 @@ class RetrySerial(object):
         self.timeout = 0
         self.lock = threading.RLock()
 
-    def retry(self):
-        logger.info("Reopening %s at %u" % (self.device, self.baudrate))
+    def retry(self, failed):
+        """Reopens the port after an operation on the connection `failed` raised.  The receive and
+        transmit threads both come here when the adapter goes away: the second to get the lock finds
+        a new connection and uses it, rather than closing the one the first just opened, and a
+        connection is published only once the adapter is initialised, so the other thread cannot read
+        its answers or write in between (sfwa-dronecan)."""
+        logger.info("Reopening %s at %u", self.device, self.baudrate)
         time.sleep(1)
-        self.lock.acquire()
-        try:
-            self.conn.close()
-        except Exception:
-            pass
-        try:
-            self.conn = serial.Serial(self.device, self.baudrate)
-            self.conn.timeout = self.timeout
-            _init_adapter(self.conn, self.bitrate)
-            logger.info("Reopen OK")
-        except Exception as ex:
-            logger.info("Reopen failed", ex)
-            pass
-        self.lock.release()
+        with self.lock:
+            if self.conn is not failed:
+                return
+            try:
+                failed.close()
+            except Exception:
+                pass
+            conn = None
+            try:
+                conn = serial.Serial(self.device, self.baudrate)
+                _init_adapter(conn, self.bitrate)
+                conn.timeout = self.timeout
+            except Exception as ex:
+                logger.info("Reopen failed: %s", ex)
+                if conn is not None:
+                    conn.close()
+            else:
+                self.conn = conn
+                logger.info("Reopen OK")
+
+    def _retrying(self, operation):
+        while True:
+            conn = self.conn
+            try:
+                return operation(conn)
+            except Exception:
+                self.retry(conn)
 
     def read(self, n):
-        while True:
-            try:
-                self.conn.timeout = self.timeout
-                return self.conn.read(n)
-            except Exception as ex:
-                self.retry()
-                pass
+        def operation(conn):
+            conn.timeout = self.timeout
+            return conn.read(n)
+        return self._retrying(operation)
 
     def write(self, b):
-        while True:
-            try:
-                return self.conn.write(b)
-            except Exception as ex:
-                self.retry()
-                pass
+        return self._retrying(lambda conn: conn.write(b))
 
     def flush(self):
-        while True:
-            try:
-                return self.conn.flush()
-            except Exception:
-                self.retry()
-                pass
+        return self._retrying(lambda conn: conn.flush())
 
     def fileno(self):
-        while True:
-            try:
-                return self.conn.fileno()
-            except Exception:
-                self.retry()
-                pass
+        return self._retrying(lambda conn: conn.fileno())
 
     def select_read(self, timeout):
-        while True:
-            try:
-                return select.select([self.conn.fileno()], [], [], timeout)
-            except Exception as ex:
-                self.retry()
-                pass
+        return self._retrying(lambda conn: select.select([conn.fileno()], [], [], timeout))
 
     def inWaiting(self):
         return self.conn.inWaiting()
@@ -702,6 +697,8 @@ def _io_process(device,
                                                             not rxthd.is_alive() or
                                                             not is_parent_process_alive()))
         tx_worker.run()
+        if rxthd.is_alive():
+            abandon(rx_queue)       # not after an RX failure: the queue then ends with the exception
     except Exception as ex:
         logger.error('IO process failed', exc_info=True)
         rx_queue.put(ex)
@@ -893,15 +890,14 @@ class SLCAN(AbstractDriver):
             # Blockingly reading the queue
             try:
                 if deadline is None:
-                    get_timeout = None
+                    obj = self._rx_queue.get()
                 elif deadline == 0:
-                    # TODO this is a workaround. Zero timeout causes the IPC queue to ALWAYS throw queue.Empty!
-                    get_timeout = 1e-3
+                    # Only what is ready: a wait of even 1 ms lets the next frame of a busy bus in,
+                    # and node.spin(0) then never returns (sfwa-dronecan).
+                    obj = self._rx_queue.get_nowait()
                 else:
                     # TODO this is a workaround. Zero timeout causes the IPC queue to ALWAYS throw queue.Empty!
-                    get_timeout = max(1e-3, deadline - time.monotonic())
-
-                obj = self._rx_queue.get(timeout=get_timeout)
+                    obj = self._rx_queue.get(timeout=max(1e-3, deadline - time.monotonic()))
             except queue.Empty:
                 return
 

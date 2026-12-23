@@ -195,14 +195,22 @@ class HandlerDispatcher(object):
         self._handlers.append(entry)
         return HandleRemover(lambda: self._handlers.remove(entry))
 
+    @staticmethod
+    def _same_type(a, b):
+        # By name: load_dsdl() parses the standard types again, and a handler added before it must go
+        # on seeing them (sfwa-dronecan).
+        if a is None or b is None:
+            return a is b
+        return a.full_name == b.full_name
+
     def remove_handlers(self, dronecan_type):
-        self._handlers = list(filter(lambda x: x[0] != dronecan_type, self._handlers))
+        self._handlers = [x for x in self._handlers if not self._same_type(x[0], dronecan_type)]
 
     def call_handlers(self, transfer):
         # A snapshot: a handler may remove itself (or add one) while the transfer is dispatched,
         # and that must not make the next handler miss it.
         for dronecan_type, wrapper, _ in list(self._handlers):
-            if dronecan_type is None or dronecan_type == get_dronecan_data_type(transfer.payload):
+            if dronecan_type is None or self._same_type(dronecan_type, get_dronecan_data_type(transfer.payload)):
                 try:
                     wrapper(transfer)
                 # noinspection PyBroadException
@@ -218,7 +226,7 @@ class HandlerDispatcher(object):
             return False
         dronecan_type = get_dronecan_data_type(transfer.payload)
         for t, _, sniff_response in self._handlers:
-            if t == dronecan_type and sniff_response:
+            if self._same_type(t, dronecan_type) and sniff_response:
                 return True
         return False
 
