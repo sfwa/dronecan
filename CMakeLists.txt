@@ -338,6 +338,7 @@ if(DRONECAN_BUILD_TESTS)
         services_status_and_info
         services_allocation_client
         services_allocator_server
+        services_allocator_clock_order
         services_allocator_discovery
     )
         add_test(NAME "${_case}" COMMAND test_services "${_case}")
