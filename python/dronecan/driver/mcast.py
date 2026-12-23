@@ -43,7 +43,7 @@ import select
 import dronecan.dsdl.common as common
 from logging import getLogger
 from .common import DriverError, CANFrame, AbstractDriver, RxOverflow, TxQueueFullError, frame_for_wire, \
-    report_io_open, await_io_open
+    report_io_open, await_io_open, tx_wait_fd, abandon
 
 try:
     import queue
@@ -102,6 +102,7 @@ def io_process(url, tx_queue, rx_queue, exit_queue, parent_pid, opened=None):
     connected_once = False # later connection failures are retried; the first is reported
     reconnect_failing = False
     overflow = RxOverflow('mcast')
+    tx_fd = tx_wait_fd(tx_queue)
 
     def connect():
         nonlocal port, port_out, myself
@@ -160,6 +161,7 @@ def io_process(url, tx_queue, rx_queue, exit_queue, parent_pid, opened=None):
 
     while True:
         if should_exit():
+            abandon(rx_queue)
             if port is not None:
                 port.close()
             if port_out is not None:
@@ -222,7 +224,9 @@ def io_process(url, tx_queue, rx_queue, exit_queue, parent_pid, opened=None):
             continue
 
         try:
-            select.select([port.fileno()], [], [], 0.01)
+            # The transmit queue too, so a frame queued now goes out now, not when this wait ends
+            # (as in the mavcan driver).
+            select.select([port.fileno()] if tx_fd is None else [port.fileno(), tx_fd], [], [], 0.01)
         except Exception as ex:
             need_connect = True
             pass
@@ -321,6 +325,10 @@ class mcast(AbstractDriver):
             try:
                 if timeout is None:
                     frame = self.rx_queue.get(timeout=1.0)
+                elif timeout <= 0:
+                    # Only what is ready: a wait of even 1 ms lets the next frame of a busy bus in,
+                    # and node.spin(0) then never returns (sfwa-dronecan).
+                    frame = self.rx_queue.get_nowait()
                 else:
                     frame = self.rx_queue.get(timeout=max(timeout, 0.001))
             except queue.Empty:

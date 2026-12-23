@@ -15,7 +15,7 @@ import signal
 import multiprocessing
 from logging import getLogger
 from .common import DriverError, CANFrame, AbstractDriver, RxOverflow, TxQueueFullError, frame_for_wire, \
-    report_io_open, await_io_open
+    report_io_open, await_io_open, tx_wait_fd, abandon
 from pymavlink import mavutil
 
 try:
@@ -56,20 +56,6 @@ class ControlMessage(object):
         self.command = command
         self.data = data
 
-
-def tx_wait_fd(tx_queue):
-    '''fd that becomes readable when a frame is queued for transmit.
-
-    Returns None where it cannot be used, in which case the IO loop
-    falls back to waiting on the link alone. select() on Windows only
-    accepts sockets, so the link and the queue cannot be waited on
-    together there.'''
-    if sys.platform.startswith('win'):
-        return None
-    try:
-        return tx_queue._reader.fileno()
-    except Exception:
-        return None
 
 def io_process(url, bus, target_system, baudrate, tx_queue, rx_queue, exit_queue, parent_pid, readonly_flag=None,
                opened=None):
@@ -212,17 +198,21 @@ def io_process(url, bus, target_system, baudrate, tx_queue, rx_queue, exit_queue
             return None
         return [conn.fd, tx_fd]
 
+    def stop():
+        close_quietly(conn)
+        abandon(rx_queue)
+
     while True:
         if (not exit_queue.empty() and exit_queue.get() == "QUIT") or exit_proc:
-            close_quietly(conn)
+            stop()
             return
         if not parent_process_alive(parent_pid):
             # ensure we die when parent dies
-            close_quietly(conn)
+            stop()
             return
         while not tx_queue.empty():
             if (not exit_queue.empty() and exit_queue.get() == "QUIT") or exit_proc:
-                close_quietly(conn)
+                stop()
                 return
             frame = tx_queue.get()
             if isinstance(frame, ControlMessage):
@@ -258,12 +248,12 @@ def io_process(url, bus, target_system, baudrate, tx_queue, rx_queue, exit_queue
                     if exit_proc:
                         break
             if exit_proc:                      # asked to quit while reconnecting
-                close_quietly(conn)
+                stop()
                 return
             if time.time() - last_enable > 1:
                 refresh_can_forward()
                 if exit_proc:                  # asked to quit while reconnecting
-                    close_quietly(conn)
+                    stop()
                     return
 
         wait_fds = wait_set()
@@ -286,12 +276,14 @@ def io_process(url, bus, target_system, baudrate, tx_queue, rx_queue, exit_queue
             reconnect()
             continue
         now = time.time()
+        if now - last_enable > 1:
+            # On a busy link too: the autopilot stops forwarding when it has not been asked for
+            # 5 seconds (sfwa-dronecan).
+            refresh_can_forward()
+            if exit_proc:                      # asked to quit while reconnecting
+                stop()
+                return
         if m is None:
-            if now - last_enable > 1:
-                refresh_can_forward()
-                if exit_proc:                  # asked to quit while reconnecting
-                    close_quietly(conn)
-                    return
             if now - last_loss_print_t > 5:
                 last_loss_print_t = now
                 print("MAVLink packet loss %.2f%%" % conn.packet_loss())
@@ -395,6 +387,10 @@ class MAVCAN(AbstractDriver):
             try:
                 if timeout is None:
                     frame = self.rx_queue.get(timeout=1.0)
+                elif timeout <= 0:
+                    # Only what is ready: a wait of even 1 ms lets the next frame of a busy bus in,
+                    # and node.spin(0) then never returns (sfwa-dronecan).
+                    frame = self.rx_queue.get_nowait()
                 else:
                     frame = self.rx_queue.get(timeout=max(timeout, 0.001))
             except queue.Empty:
