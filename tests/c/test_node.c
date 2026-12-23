@@ -357,6 +357,7 @@ static void node_tx_queue_and_framing(void)
 
     /* Peek/pop interface 0, invalid iface >= interfaces, empty pop, interface 1, and deadline expiry. */
     DC_CHECK(dc_tx_peek(&a, 2U, now) == NULL); /* out-of-range iface (not DC_IFACE_ALL) */
+    DC_CHECK(dc_tx_peek(&a, 8U, now) == NULL); /* past the interface mask's 8 bits */
     dc_tx_pop(&a, 2U);
     for (unsigned i = 0U; i < 5U; i++) {
         DC_CHECK(dc_tx_peek(&a, 0U, now) != NULL);

@@ -24,6 +24,10 @@
 #define ST_PREV 0x08U         /* prev_ts holds a previous transfer's start */
 #define ST_CLASSIC 0x10U      /* a frame of the current transfer was classic */
 #define NONE 0xFFFFU
+#define TAIL_START 0x80U      /* tail byte (4.1): start and end of transfer, toggle, transfer ID */
+#define TAIL_END 0x40U
+#define TAIL_TOGGLE 0x20U
+#define TAIL_TID 0x1FU
 #define INTERVAL_DEFAULT_US 1000000U   /* libuavcan's defaults: 1 s, clamped to 1 ms .. 10 s */
 #define INTERVAL_MIN_US 1000U
 #define INTERVAL_MAX_US 10000000U
@@ -64,40 +68,27 @@ static uint16_t pool_block_size(const dc_node_config_t* c)
 #endif
 }
 
-typedef struct {
-    size_t pools;
-    size_t sessions;
-    size_t buffers;
-    size_t blocks;
-    size_t buckets;
-    size_t delivery;
-    size_t tids;
-    size_t pending;
-    size_t total;
-} layout_t;
+/* The arena's sections, in order. */
+enum {
+    AT_POOLS = 0,
+    AT_SESSIONS,
+    AT_BUFFERS,
+    AT_BLOCKS,
+#if DC_FEATURE_DYNAMIC
+    AT_BUCKETS,
+    AT_DELIVERY,
+#endif
+    AT_TIDS,
+    AT_PENDING,
+    AT_COUNT
+};
 
-/* Place n bytes, rounded up to 8, at *at; false when the total would exceed limit (limit >= 8). */
-static bool reserve(size_t* at, size_t n, size_t limit)
+/* Fill in each section's offset and return the arena's total size: SIZE_MAX when the configuration
+ * cannot fit the address space (on a 32-bit target 258 subscriptions of 255 senders with 64 KB
+ * buffers need more than 4 GiB, and unchecked sums would wrap to a small arena that the buffers
+ * then overrun).  `limit` is SIZE_MAX, except in tests of that check. */
+static size_t plan(const dc_node_config_t* c, size_t at[AT_COUNT], size_t limit)
 {
-    if (n > (limit - 7U)) {
-        return false;
-    }
-    const size_t aligned = align8(n);
-    if (aligned > (limit - *at)) {
-        return false;
-    }
-    *at += aligned;
-    return true;
-}
-
-/* The arena layout; total is SIZE_MAX when the configuration cannot fit the address space (on a
- * 32-bit target 258 subscriptions of 255 senders with 64 KB buffers need more than 4 GiB, and
- * unchecked sums would wrap to a small arena that the buffers then overrun). */
-static layout_t plan_with_limit(const dc_node_config_t* c, size_t limit)
-{
-    layout_t l;
-    dc_zero(&l, sizeof l);
-    size_t at = 0;
     size_t sessions = 0;
     size_t buffers = 0;
     const bool dyn = DYN(c);
@@ -107,49 +98,52 @@ static layout_t plan_with_limit(const dc_node_config_t* c, size_t limit)
         const size_t b = k * (size_t)buffer_size(c->subscriptions[i].max_payload);   /* below 2^24 */
         sessions += k;                                                        /* below 2^24 */
         if (b > (limit - buffers)) {
-            l.total = SIZE_MAX;
-            return l;
+            return SIZE_MAX;
         }
         buffers += b;
     }
-    const size_t sizes[8] = {
+    const size_t sizes[AT_COUNT] = {
         sizeof(dc_pool_t) * subs,
         sizeof(dc_session_t) * sessions,
         buffers,
         (size_t)pool_block_size(c) * ((size_t)c->tx_capacity + (dyn ? (size_t)c->dynamic_blocks : 0U)),
+#if DC_FEATURE_DYNAMIC
         dyn ? (sizeof(uint16_t) * DC_DYNAMIC_BUCKETS) : 0U,
         dyn ? (size_t)c->dynamic_buffer_size : 0U,
+#endif
         sizeof(dc_tid_slot_t) * c->tid_slots,
         sizeof(dc_pending_t) * c->pending_requests,
     };
-    size_t offsets[8];
-    for (unsigned i = 0U; i < 8U; i++) {
-        offsets[i] = at;
-        if (!reserve(&at, sizes[i], limit)) {
-            l.total = SIZE_MAX;
-            return l;
+    size_t total = 0;
+    for (unsigned i = 0U; i < (unsigned)AT_COUNT; i++) {
+        at[i] = total;
+        if (sizes[i] > (limit - 7U)) {
+            return SIZE_MAX;
         }
+        const size_t aligned = align8(sizes[i]);
+        if (aligned > (limit - total)) {
+            return SIZE_MAX;
+        }
+        total += aligned;
     }
-    l.pools = offsets[0];
-    l.sessions = offsets[1];
-    l.buffers = offsets[2];
-    l.blocks = offsets[3];
-    l.buckets = offsets[4];
-    l.delivery = offsets[5];
-    l.tids = offsets[6];
-    l.pending = offsets[7];
-    l.total = at;
-    return l;
+    return total;
 }
 
 #ifndef DC_ENABLE_TEST_HOOKS
 #define DC_ENABLE_TEST_HOOKS 0
 #endif
 
-static layout_t plan(const dc_node_config_t* c) { return plan_with_limit(c, SIZE_MAX); }
+static size_t arena_size_with_limit(const dc_node_config_t* c, size_t limit)
+{
+    size_t at[AT_COUNT];
+    return plan(c, at, limit);
+}
 
 /* @implements REQ-XPORT-HLR-001, REQ-XPORT-LLR-001, CON-CORE-001 */
-size_t dc_node_arena_size(const dc_node_config_t* config) { return (config != NULL) ? plan(config).total : 0U; }
+size_t dc_node_arena_size(const dc_node_config_t* config)
+{
+    return (config != NULL) ? arena_size_with_limit(config, SIZE_MAX) : 0U;
+}
 
 /* ---- Block pool ------------------------------------------------------------------------ */
 
@@ -160,7 +154,15 @@ size_t dc_node_arena_size(const dc_node_config_t* config) { return (config != NU
 #else
 #define ALIGNED8(p) (p)
 #endif
-static uint8_t* block(const dc_node_t* n, uint16_t i) { return ALIGNED8(&n->blocks[(size_t)i * n->block_size]); }
+static uint8_t* block(const dc_node_t* n, uint16_t i)
+{
+#if DC_FEATURE_DYNAMIC
+    const size_t size = n->block_size;
+#else
+    const size_t size = DC_ALIGN8(sizeof(dc_tx_entry_t));     /* known here: usually a shift */
+#endif
+    return ALIGNED8(&n->blocks[(size_t)i * size]);
+}
 static dc_tx_entry_t* tx_entry(const dc_node_t* n, uint16_t i) { return (dc_tx_entry_t*)(void*)block(n, i); }
 #if DC_FEATURE_DYNAMIC
 static dc_session_t* dyn_session(const dc_node_t* n, uint16_t i) { return (dc_session_t*)(void*)block(n, i); }
@@ -175,20 +177,33 @@ static uint16_t block_next(const dc_node_t* n, uint16_t i)
 
 static void block_set_next(dc_node_t* n, uint16_t i, uint16_t v) { dc_copy(block(n, i), &v, sizeof v); }
 
-static uint16_t block_alloc(dc_node_t* n)
+/* Unlink the first free block (there is one); blocks_taken() then counts what was unlinked. */
+static uint16_t block_unlink(dc_node_t* n)
 {
     const uint16_t i = n->free_head;
-    if (i == NONE) {
-        return NONE;
-    }
     n->free_head = block_next(n, i);
-    n->free_count--;
+    return i;
+}
+
+static void blocks_taken(dc_node_t* n, uint32_t count)
+{
+    n->free_count = (uint16_t)(n->free_count - count);
     const uint16_t used = (uint16_t)(n->block_count - n->free_count);
     if (used > n->peak_used) {
         n->peak_used = used;
     }
-    return i;
 }
+
+#if DC_FEATURE_DYNAMIC
+static uint16_t block_alloc(dc_node_t* n)
+{
+    if (n->free_head == NONE) {
+        return NONE;
+    }
+    blocks_taken(n, 1U);
+    return block_unlink(n);
+}
+#endif
 
 static void block_free(dc_node_t* n, uint16_t i)
 {
@@ -231,23 +246,24 @@ static int node_init_with_limit(dc_node_t* n, const dc_node_config_t* c, void* a
         }
     }
 #endif
-    const layout_t l = plan_with_limit(c, limit);
-    if ((l.total == SIZE_MAX) || (l.total > arena_size)) {
+    size_t at[AT_COUNT];
+    const size_t total = plan(c, at, limit);
+    if ((total == SIZE_MAX) || (total > arena_size)) {
         return DC_ERR_ARENA;
     }
     uint8_t* a = (uint8_t*)arena;
     dc_zero(n, sizeof *n);
-    if (l.total != 0U) {
-        dc_zero(a, l.total);
+    if (total != 0U) {
+        dc_zero(a, total);
     }
     n->cfg = *c;
     if (n->cfg.interfaces == 0U) {
         n->cfg.interfaces = 1U;
     }
     n->node_id = c->node_id;
-    n->pools = (dc_pool_t*)(void*)region(a, l.pools);
-    dc_session_t* sess = (dc_session_t*)(void*)region(a, l.sessions);
-    uint8_t* buf = region(a, l.buffers);
+    n->pools = (dc_pool_t*)(void*)region(a, at[AT_POOLS]);
+    dc_session_t* sess = (dc_session_t*)(void*)region(a, at[AT_SESSIONS]);
+    uint8_t* buf = region(a, at[AT_BUFFERS]);
     size_t sess_idx = 0;
     size_t buf_off = 0;
     for (uint16_t i = 0; i < c->subscription_count; i++) {
@@ -259,7 +275,7 @@ static int node_init_with_limit(dc_node_t* n, const dc_node_config_t* c, void* a
         sess_idx += p->count;
         buf_off += (size_t)p->count * p->buffer_size;
     }
-    n->blocks = region(a, l.blocks);
+    n->blocks = region(a, at[AT_BLOCKS]);
     n->block_size = pool_block_size(c);
     n->block_count = (uint16_t)(c->tx_capacity + (dyn ? c->dynamic_blocks : 0U));
     n->free_head = NONE;
@@ -269,15 +285,17 @@ static int node_init_with_limit(dc_node_t* n, const dc_node_config_t* c, void* a
         block_free(n, blk);
     }
     n->peak_used = 0;
+#if DC_FEATURE_DYNAMIC
     if (dyn) {
-        n->buckets = (uint16_t*)(void*)region(a, l.buckets);
+        n->buckets = (uint16_t*)(void*)region(a, at[AT_BUCKETS]);
         for (unsigned i = 0; i < DC_DYNAMIC_BUCKETS; i++) {
             n->buckets[i] = NONE;
         }
-        n->delivery = region(a, l.delivery);
+        n->delivery = region(a, at[AT_DELIVERY]);
     }
-    n->tids = (dc_tid_slot_t*)(void*)region(a, l.tids);
-    n->pending = (dc_pending_t*)(void*)region(a, l.pending);
+#endif
+    n->tids = (dc_tid_slot_t*)(void*)region(a, at[AT_TIDS]);
+    n->pending = (dc_pending_t*)(void*)region(a, at[AT_PENDING]);
     n->tx_head = NONE;
     return DC_OK;
 }
@@ -293,7 +311,7 @@ size_t dc_test_node_arena_size_limit(const dc_node_config_t* config, size_t limi
 int dc_test_node_init_limit(dc_node_t* n, const dc_node_config_t* c, void* arena, size_t arena_size, size_t limit);
 size_t dc_test_node_arena_size_limit(const dc_node_config_t* config, size_t limit)
 {
-    return plan_with_limit(config, limit).total;
+    return arena_size_with_limit(config, limit);
 }
 int dc_test_node_init_limit(dc_node_t* n, const dc_node_config_t* c, void* arena, size_t arena_size, size_t limit)
 {
@@ -327,7 +345,8 @@ static uint8_t tid_distance(uint8_t from, uint8_t to) { return (uint8_t)((to - f
 #if DC_FEATURE_DYNAMIC
 static unsigned bucket_of(uint32_t key)
 {
-    return (unsigned)((key ^ (key >> 7) ^ (key >> 13) ^ (key >> 24)) & (DC_DYNAMIC_BUCKETS - 1U));
+    const uint32_t h = key ^ (key >> 8) ^ (key >> 16);
+    return (unsigned)((h ^ (h >> 4)) & (DC_DYNAMIC_BUCKETS - 1U));
 }
 
 static void free_chain(dc_node_t* n, dc_session_t* s)
@@ -340,6 +359,7 @@ static void free_chain(dc_node_t* n, dc_session_t* s)
     }
     s->head = NONE;
     s->tail = NONE;
+    s->room = 0;
 }
 
 #else
@@ -358,18 +378,19 @@ static void init_session(dc_session_t* s, uint32_t key)
 {
     dc_zero(s, sizeof *s);
     s->key = key;
+#if DC_FEATURE_DYNAMIC
     s->head = NONE;
     s->tail = NONE;
     s->next = NONE;
+#endif
     s->interval_us = INTERVAL_DEFAULT_US;
 }
 
-/* Idle for longer than `timeout` at `now`.  A frame stamped before `since` (delayed, or from
- * another interface's clock) says nothing about idleness: without the first test the unsigned
- * subtraction wraps and an active session or descriptor looks idle. */
-static bool idle_past(uint64_t now, uint64_t since, uint64_t timeout)
+/* The reassembly buffer of a static session: the one with its index in the pool. */
+static uint8_t* static_buffer(const dc_pool_t* p, const dc_session_t* s)
 {
-    return (now >= since) && ((now - since) > timeout);
+    const ptrdiff_t slot = s - p->sessions;
+    return &p->buffers[(size_t)slot * p->buffer_size];
 }
 
 static dc_session_t* static_session(dc_pool_t* p, uint32_t key, uint64_t now, bool create)
@@ -380,7 +401,7 @@ static dc_session_t* static_session(dc_pool_t* p, uint32_t key, uint64_t now, bo
         if (s->key == key) {
             return s;
         }
-        if ((spare == NULL) && ((s->key == 0U) || idle_past(now, s->ts_us, DC_TID_TIMEOUT_US))) {
+        if ((spare == NULL) && ((s->key == 0U) || dc_idle_past(now, s->ts_us, DC_TID_TIMEOUT_US))) {
             spare = s;
         }
     }
@@ -422,7 +443,7 @@ static unsigned reap_dynamic(dc_node_t* n, uint64_t now, bool one)
         while (*link != NONE) {
             const uint16_t i = *link;
             dc_session_t* s = dyn_session(n, i);
-            if (idle_past(now, s->ts_us, DC_TID_TIMEOUT_US)) {
+            if (dc_idle_past(now, s->ts_us, DC_TID_TIMEOUT_US)) {
                 *link = s->next;
                 free_chain(n, s);
                 block_free(n, i);
@@ -494,29 +515,28 @@ static void next_transfer(dc_node_t* n, bool dynamic, dc_session_t* s)
     end_reassembly(n, dynamic, s);
 }
 
-/* Append received bytes to the session's reassembly: DC_OK, DC_RX_NO_MEMORY or DC_RX_TOO_LONG. */
-static int append(dc_node_t* n, dc_pool_t* p, dc_session_t* s, const uint8_t* data, uint16_t len)
+/* Append received bytes, and their CRC, to a static session's reassembly: DC_OK or DC_RX_TOO_LONG. */
+static int append_static(const dc_pool_t* p, dc_session_t* s, const uint8_t* data, uint16_t len)
 {
-    if (p != NULL) {                                    /* static: one contiguous buffer */
-        if (((uint32_t)s->length + len) > p->buffer_size) {
-            return DC_RX_TOO_LONG;
-        }
-        const ptrdiff_t slot = s - p->sessions;
-        const size_t off = ((size_t)slot * p->buffer_size) + s->length;
-        dc_copy(&p->buffers[off], data, len);
-        s->length = (uint16_t)(s->length + len);
-        return DC_OK;
+    if (((uint32_t)s->length + len) > p->buffer_size) {
+        return DC_RX_TOO_LONG;
     }
+    uint8_t* buffer = static_buffer(p, s);
+    s->crc = dc_crc16_copy(s->crc, &buffer[s->length], data, len);
+    s->length = (uint16_t)(s->length + len);
+    return DC_OK;
+}
+
 #if DC_FEATURE_DYNAMIC
+/* The same for a dynamic session's chain of blocks; also DC_RX_NO_MEMORY. */
+static int append_dynamic(dc_node_t* n, dc_session_t* s, const uint8_t* data, uint16_t len)
+{
     if (((uint32_t)s->length + len) > n->cfg.dynamic_buffer_size) {
         return DC_RX_TOO_LONG;
     }
-    const uint16_t cap = (uint16_t)(n->block_size - 2U);
-    uint16_t src_off = 0U;
-    uint16_t left = len;
-    while (left > 0U) {
-        const uint16_t off = (uint16_t)(s->length % cap);
-        if (off == 0U) {                                 /* the tail block is full, or there is none */
+    uint16_t at = 0U;
+    while (at < len) {
+        if (s->room == 0U) {                             /* the tail block is full, or there is none */
             const uint16_t i = block_alloc(n);
             if (i == NONE) {
                 return DC_RX_NO_MEMORY;
@@ -528,23 +548,19 @@ static int append(dc_node_t* n, dc_pool_t* p, dc_session_t* s, const uint8_t* da
                 block_set_next(n, s->tail, i);
             }
             s->tail = i;
+            s->room = (uint16_t)(n->block_size - 2U);
         }
-        const uint16_t rem = (uint16_t)(cap - off);
-        const uint16_t chunk = (left < rem) ? left : rem;
+        const uint16_t left = (uint16_t)(len - at);
+        const uint16_t chunk = (left < s->room) ? left : s->room;
         uint8_t* blk = block(n, s->tail);
-        dc_copy(&blk[2U + off], &data[src_off], chunk);
-        src_off = (uint16_t)(src_off + chunk);
-        left = (uint16_t)(left - chunk);
-        s->length = (uint16_t)(s->length + chunk);
+        s->crc = dc_crc16_copy(s->crc, &blk[(uint32_t)n->block_size - s->room], &data[at], chunk);
+        s->room = (uint16_t)(s->room - chunk);
+        at = (uint16_t)(at + chunk);
     }
+    s->length = (uint16_t)(s->length + len);
     return DC_OK;
-#else
-    (void)n;
-    return DC_RX_NO_MEMORY;
-#endif
 }
 
-#if DC_FEATURE_DYNAMIC
 static const uint8_t* gather(dc_node_t* n, const dc_session_t* s)
 {
     const uint16_t cap = (uint16_t)(n->block_size - 2U);
@@ -559,84 +575,20 @@ static const uint8_t* gather(dc_node_t* n, const dc_session_t* s)
     }
     return n->delivery;
 }
-#else
-static const uint8_t* gather(dc_node_t* n, const dc_session_t* s) { (void)s; return n->delivery; }
 #endif
 
 /* ---- Reception ------------------------------------------------------------------------- */
 
-static dc_handler_t match_pending(dc_node_t* n, const dc_transfer_t* t, void** user)
+/* The waiting request that a response with these fields answers, or NULL. */
+static dc_pending_t* find_pending(const dc_node_t* n, uint8_t server, uint16_t dtid, uint8_t tid)
 {
     for (uint8_t i = 0; i < n->cfg.pending_requests; i++) {
         dc_pending_t* q = &n->pending[i];
-        if ((q->used != 0U) && (q->server == t->source) && (q->data_type_id == t->data_type_id) &&
-            (q->transfer_id == t->transfer_id)) {
-            q->used = 0;
-            *user = q->user;
-            return q->handler;
+        if ((q->used != 0U) && (q->server == server) && (q->data_type_id == dtid) && (q->transfer_id == tid)) {
+            return q;
         }
     }
-    n->stats.responses_unmatched++;
     return NULL;
-}
-
-typedef struct {        /* what a frame's ID and tail byte say, decoded once */
-    uint32_t id;
-    uint16_t dtid;
-    uint8_t transfer;
-    uint8_t source;
-    uint8_t destination;
-    uint8_t tid;
-    uint8_t iface;
-    bool fd;
-} rx_meta_t;
-
-/* Whether a response answers a request still waiting (without matching it yet). */
-static bool pending_wants(const dc_node_t* n, const rx_meta_t* m)
-{
-    for (uint8_t i = 0; i < n->cfg.pending_requests; i++) {
-        const dc_pending_t* q = &n->pending[i];
-        if ((q->used != 0U) && (q->server == m->source) && (q->data_type_id == m->dtid) &&
-            (q->transfer_id == m->tid)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-/* The transfer descriptor is built here, only when something is delivered. */
-static int deliver(dc_node_t* n, const rx_meta_t* m, const uint8_t* payload, uint16_t length, bool canfd,
-                   bool mixed, uint64_t ts, dc_handler_t h, void* user)
-{
-    dc_transfer_t t;
-    t.payload = payload;
-    t.length = length;
-    t.data_type_id = m->dtid;
-    t.transfer = m->transfer;
-    t.source = m->source;
-    t.transfer_id = m->tid;
-    t.priority = (uint8_t)((m->id >> 24) & 0x1FU);
-    t.destination = m->destination;
-    t.iface = m->iface;
-    t.canfd = canfd;
-    t.mixed_formats = mixed;
-    t.timed_out = false;
-    t.timestamp_us = ts;
-    n->stats.rx_transfers++;
-    dc_handler_t fn = h;
-    void* ctx = user;
-    if ((t.transfer == DC_TRANSFER_RESPONSE) && (n->node_id != 0U) && (t.destination == n->node_id)) {
-        void* pu = NULL;
-        const dc_handler_t ph = match_pending(n, &t, &pu);
-        if (ph != NULL) {
-            fn = ph;
-            ctx = pu;
-        }
-    }
-    if (fn != NULL) {
-        fn(n, &t, ctx);
-    }
-    return DC_RX_DELIVERED;
 }
 
 static int rx_error(dc_node_t* n, int code)
@@ -645,167 +597,49 @@ static int rx_error(dc_node_t* n, int code)
     return code;
 }
 
-/* @implements REQ-XPORT-HLR-003, REQ-XPORT-LLR-007, REQ-XPORT-LLR-008, REQ-XPORT-LLR-009, REQ-XPORT-LLR-010 */
-int dc_rx_frame(dc_node_t* n, const dc_frame_t* f, uint64_t now)
+/* Whether a start frame begins a new transfer, dropping any in progress (the session is neither new
+ * nor timed out).  Chapter 4.1's rule, as written: on the same interface any start frame but a
+ * repeat of the previous transfer ID restarts the session, so a sender that restarts its counter is
+ * followed at once.  CAN keeps one interface's frames in order; a link that reorders them (UDP
+ * multicast) can therefore have a late, older transfer delivered. */
+static bool start_restarts(const dc_session_t* s, uint8_t iface, uint8_t tid, uint32_t since)
 {
-    n->stats.rx_frames++;
-    if ((f->len == 0U) || (f->len > DC_FRAME_MAX) || ((f->id & (~0x1FFFFFFFUL)) != 0U)) {
-        return rx_error(n, DC_RX_BAD_FRAME);
-    }
-#if DC_FRAME_FD
-    /* A length no CAN FD DLC gives (9..11, 13..15, ...) never came off a bus: drivers that carry
-     * frames over UDP or MAVLink could pass one, and its padding would not be the wire's. */
-    if (fd_round(f->len) != f->len) {
-        return rx_error(n, DC_RX_BAD_FRAME);
-    }
-    /* No classic frame carries more than 8 bytes: one marked classic is malformed, and taking it
-     * as CAN FD would decode it under the TAO rule its caller said it does not have. */
-    if ((f->len > 8U) && ((f->flags & DC_FRAME_FLAG_FD) == 0U)) {
-        return rx_error(n, DC_RX_BAD_FRAME);
-    }
-#endif
-    /* An interface the node does not have: recorded in a session, it would make the transfer's
-     * real continuation look like another interface's. */
-    if (f->iface >= n->cfg.interfaces) {
-        return rx_error(n, DC_RX_BAD_FRAME);
-    }
-    rx_meta_t m;
-    m.id = f->id;
-    m.source = (uint8_t)(m.id & 0x7FU);
-    m.destination = 0;
-    m.iface = f->iface;
-    bool foreign = false;            /* a service transfer for another node, seen promiscuously */
-    if ((m.id & 0x80U) != 0U) {
-        m.destination = (uint8_t)((m.id >> 8) & 0x7FU);
-        if ((n->node_id == 0U) || (m.destination != n->node_id)) {
-            const bool dyn = DYN(&n->cfg);
-            if ((!n->cfg.promiscuous) || (!dyn)) {
-                return DC_RX_WRONG_ADDRESS;
-            }
-            /* Node 0 is no service endpoint: no call produced a frame addressed to it. */
-            if (m.destination == 0U) {
-                return rx_error(n, DC_RX_BAD_FRAME);
-            }
-            foreign = true;
-        }
-        if (m.source == 0U) {
-            return rx_error(n, DC_RX_BAD_FRAME);
-        }
-        m.transfer = ((m.id & 0x8000U) != 0U) ? DC_TRANSFER_REQUEST : DC_TRANSFER_RESPONSE;
-        m.dtid = (uint16_t)((m.id >> 16) & 0xFFU);
-    } else {
-        m.transfer = DC_TRANSFER_MESSAGE;
-        m.dtid = (uint16_t)((m.id >> 8) & ((m.source != 0U) ? 0xFFFFU : 0x3U));
-    }
-    const uint8_t tail = f->data[f->len - 1U];
-    m.tid = tail & 0x1FU;
-    const bool sot = (tail & 0x80U) != 0U;
-    const bool eot = (tail & 0x40U) != 0U;
-    const uint8_t toggle = (uint8_t)((tail >> 5) & 1U);
-    m.fd = (f->flags & DC_FRAME_FLAG_FD) != 0U;
-    /* A build without a frame format has codecs fixed to the other one's TAO rule: a frame in the
-     * missing format would be decoded (and answered) with the wrong one. */
-#if !DC_FRAME_FD
-    if (m.fd) {
-        return rx_error(n, DC_RX_BAD_FRAME);
-    }
-#endif
-#if !DC_FRAME_CLASSIC
-    if (!m.fd) {
-        return rx_error(n, DC_RX_BAD_FRAME);
-    }
-#endif
+    const bool not_previous = tid_distance(tid, s->tid) > 1U;
+    const bool non_wrapped = tid_distance(s->tid, tid) < 16U;
+    return ((iface == s->iface) && not_previous) || ((since > s->interval_us) && non_wrapped);
+}
 
-    /* Subscription, or the accept hook. */
-    dc_pool_t* p = NULL;
-    dc_handler_t h = NULL;
-    void* user = NULL;
-    uint16_t seed = 0;
-    for (uint16_t i = 0; i < (foreign ? 0U : n->cfg.subscription_count); i++) {
-        const dc_subscription_t* sub = &n->cfg.subscriptions[i];
-        if ((sub->transfer == m.transfer) && (sub->data_type_id == m.dtid)) {
-            p = &n->pools[i];
-            h = sub->handler;
-            user = sub->user;
-            seed = sub->crc_seed;
-            break;
-        }
-    }
-    /* Services carry the destination too (their IDs are 8 bits), so promiscuous sessions for
-     * different servers stay apart. */
-    const uint32_t key = ((uint32_t)m.transfer << 24) | ((uint32_t)m.destination << 16) | ((uint32_t)m.dtid << 8) |
-                         m.source;
+/* The 4.1 state machine: take one frame into its session (p NULL: a dynamic one).  Returns DC_RX_DELIVERED
+ * when it completes a transfer; a multi-frame one's reassembly is then in `t`. */
+/* @implements REQ-XPORT-HLR-003, REQ-XPORT-LLR-008, REQ-XPORT-LLR-009, REQ-XPORT-LLR-010 */
+static int session_frame(dc_node_t* n, const dc_pool_t* p, dc_session_t* s, const dc_frame_t* f, uint16_t seed,
+                         uint64_t now, dc_transfer_t* t)
+{
     const bool dynamic = p == NULL;
-    dc_session_t* s = NULL;
-    if (dynamic) {
-        if (!DYN(&n->cfg)) {
-            return DC_RX_NOT_WANTED;
-        }
-        h = n->cfg.accept_handler;
-        user = n->cfg.accept_user;
-        if ((!sot) && (m.source != 0U)) {
-            s = dynamic_session(n, key, now, false);
-            if (s == NULL) {
-                return DC_RX_NOT_WANTED;
-            }
-            seed = s->seed;
-        } else if (!n->cfg.accept(n, m.transfer, m.dtid, m.source, &seed)) {
-            return DC_RX_NOT_WANTED;
-        } else {
-            /* accepted by dynamic hook */
-        }
-    }
+    const uint8_t tail = f->data[f->len - 1U];
+    const uint8_t tid = tail & TAIL_TID;
+    const bool sot = (tail & TAIL_START) != 0U;
+    const bool eot = (tail & TAIL_END) != 0U;
+    const uint8_t toggle = (uint8_t)((tail >> 5) & 1U);
 
-    if (m.source == 0U) {     /* anonymous: single frame only, no state (4.1) */
-        if ((!sot) || (!eot) || (toggle != 0U)) {
-            return rx_error(n, DC_RX_BAD_FRAME);
-        }
-        return deliver(n, &m, f->data, (uint16_t)(f->len - 1U), m.fd, false, now, h, user);
-    }
-
-    if (s == NULL) {
-        s = dynamic ? dynamic_session(n, key, now, sot) : static_session(p, key, now, sot);
-        if ((s == NULL) && (!dynamic) && sot && (m.transfer == DC_TRANSFER_RESPONSE) && pending_wants(n, &m)) {
-            s = finished_session(p, key);
-        }
-        if (s == NULL) {
-            if (!sot) {
-                return DC_RX_MISSED_START;
-            }
-            n->stats.rx_no_memory++;
-            return DC_RX_NO_MEMORY;
-        }
-    }
-    s->seed = seed;
-
-    /* 4.1 state machine. */
-    if (((s->state & ST_INIT) != 0U) && (now < s->ts_us)) {
+    const bool known = (s->state & ST_INIT) != 0U;
+    if (known && (now < s->ts_us)) {
         return rx_error(n, DC_RX_BAD_FRAME);
     }
-    const bool not_init = (s->state & ST_INIT) == 0U;
     const uint64_t since = now - s->ts_us;
-    const bool timed_out = since > DC_TID_TIMEOUT_US;
-    const bool same_iface = m.iface == s->iface;
-    const bool non_wrapped = tid_distance(s->tid, m.tid) < 16U;
-    const bool not_previous = tid_distance(m.tid, s->tid) > 1U;
-    const bool switch_allowed = since > s->interval_us;
-    /* Chapter 4.1's rule, as written: on the same interface any start frame but a repeat of the
-     * previous transfer ID restarts the session, so a sender that restarts its counter is followed
-     * at once.  CAN keeps one interface's frames in order; a link that reorders them (UDP
-     * multicast) can therefore have a late, older transfer delivered. */
-    if (not_init || timed_out || (same_iface && sot && not_previous) || (switch_allowed && sot && non_wrapped)) {
+    if ((!known) || (since > DC_TID_TIMEOUT_US) || (sot && start_restarts(s, f->iface, tid, (uint32_t)since))) {
         end_reassembly(n, dynamic, s);
         s->state = (uint8_t)(ST_INIT | (s->state & ST_PREV));
-        s->iface = m.iface;
-        s->tid = m.tid;
+        s->iface = f->iface;
+        s->tid = tid;
         s->toggle = 0;
         s->length = 0;
         if (!sot) {
-            s->tid = (uint8_t)((m.tid + 1U) & 31U);
+            s->tid = (uint8_t)((tid + 1U) & 31U);
             return rx_error(n, DC_RX_MISSED_START);
         }
     }
-    if (m.iface != s->iface) {
+    if (f->iface != s->iface) {
         return DC_RX_OTHER_IFACE;
     }
     if (sot && (!eot) && (f->len < 3U)) {
@@ -817,45 +651,47 @@ int dc_rx_frame(dc_node_t* n, const dc_frame_t* f, uint64_t now)
     if ((toggle != s->toggle) || (sot && (toggle != 0U))) {
         return rx_error(n, DC_RX_WRONG_TOGGLE);
     }
-    if (m.tid != s->tid) {
+    if (tid != s->tid) {
         return rx_error(n, DC_RX_UNEXPECTED_TID);
     }
     if ((!sot) && ((s->state & ST_ACTIVE) == 0U)) {
         return rx_error(n, DC_RX_MISSED_START);
     }
 
+    const uint8_t* chunk = f->data;
+    uint16_t len = (uint16_t)(f->len - 1U);
     if (sot) {
         s->ts_us = now;
-    }
-    if (sot && eot) {
-        update_timings(s);
-        next_transfer(n, dynamic, s);
-        return deliver(n, &m, f->data, (uint16_t)(f->len - 1U), m.fd, false, now, h, user);
-    }
-    const uint8_t* chunk = sot ? &f->data[2] : f->data;
-    const uint16_t len = (uint16_t)(f->len - (sot ? 3U : 1U));
-    if (sot) {
+        if (eot) {
+            update_timings(s);
+            next_transfer(n, dynamic, s);
+            return DC_RX_DELIVERED;
+        }
         end_reassembly(n, dynamic, s);      /* a restart drops everything received so far */
         s->expected_crc = (uint16_t)(f->data[0] | ((uint16_t)f->data[1] << 8U));
         s->crc = seed;
         s->length = 0;
-        s->toggle = 0;
         s->state |= ST_ACTIVE;
+        chunk = &f->data[2];
+        len = (uint16_t)(len - 2U);
     }
-    const int r = append(n, dynamic ? NULL : p, s, chunk, len);
+#if DC_FEATURE_DYNAMIC
+    const int r = dynamic ? append_dynamic(n, s, chunk, len) : append_static(p, s, chunk, len);
+#else
+    const int r = append_static(p, s, chunk, len);
+#endif
     if (r != DC_OK) {
+        next_transfer(n, dynamic, s);
         if (r == DC_RX_NO_MEMORY) {
             n->stats.rx_no_memory++;
-        } else {
-            n->stats.rx_too_long++;
+            return r;
         }
-        next_transfer(n, dynamic, s);
-        return (r == DC_RX_NO_MEMORY) ? r : rx_error(n, r);
+        n->stats.rx_too_long++;
+        return rx_error(n, r);
     }
-    s->crc = dc_crc16(s->crc, chunk, len);
     s->toggle ^= 1U;
 #if DC_FRAME_FD
-    s->state |= m.fd ? ST_FD : ST_CLASSIC;
+    s->state |= ((f->flags & DC_FRAME_FLAG_FD) != 0U) ? ST_FD : ST_CLASSIC;
 #endif
     if (!eot) {
         return DC_RX_ACCEPTED;
@@ -863,37 +699,186 @@ int dc_rx_frame(dc_node_t* n, const dc_frame_t* f, uint64_t now)
 
     update_timings(s);
     const bool crc_ok = s->crc == s->expected_crc;
-#if DC_FRAME_FD
-    const bool canfd = (s->state & ST_FD) != 0U;
-    const bool mixed = canfd && ((s->state & ST_CLASSIC) != 0U);
-#else
-    const bool canfd = false;
-    const bool mixed = false;
-#endif
-    const uint16_t length = s->length;
-    const uint64_t ts = s->ts_us;
-    const uint8_t* payload = NULL;
     if (crc_ok) {
-        if (dynamic) {
-            payload = gather(n, s);
-        } else {
-            const ptrdiff_t slot = s - p->sessions;
-            const size_t off = (size_t)slot * p->buffer_size;
-            payload = &p->buffers[off];
-        }
+#if DC_FEATURE_DYNAMIC
+        t->payload = dynamic ? gather(n, s) : static_buffer(p, s);
+#else
+        t->payload = static_buffer(p, s);
+#endif
+        t->length = s->length;
+        t->timestamp_us = s->ts_us;
+#if DC_FRAME_FD
+        t->canfd = (s->state & ST_FD) != 0U;
+        t->mixed_formats = t->canfd && ((s->state & ST_CLASSIC) != 0U);
+#else
+        t->canfd = false;
+        t->mixed_formats = false;
+#endif
     }
     /* A dynamic transfer's blocks go back to the pool before the callback, which may send. */
     next_transfer(n, dynamic, s);
-    if (!crc_ok) {
-        return rx_error(n, DC_RX_BAD_CRC);
+    return crc_ok ? DC_RX_DELIVERED : rx_error(n, DC_RX_BAD_CRC);
+}
+
+/* @implements REQ-XPORT-HLR-003, REQ-XPORT-LLR-007 */
+int dc_rx_frame(dc_node_t* n, const dc_frame_t* f, uint64_t now)
+{
+    n->stats.rx_frames++;
+    const uint32_t id = f->id;
+    const bool fd = (f->flags & DC_FRAME_FLAG_FD) != 0U;
+    /* An interface the node does not have, recorded in a session, would make the transfer's real
+     * continuation look like another interface's. */
+    if ((f->len == 0U) || (f->len > DC_FRAME_MAX) || (id > 0x1FFFFFFFU) || (f->iface >= n->cfg.interfaces)) {
+        return rx_error(n, DC_RX_BAD_FRAME);
     }
-    return deliver(n, &m, payload, length, canfd, mixed, ts, h, user);
+#if DC_FRAME_FD
+    /* No classic frame carries more than 8 bytes: one marked classic is malformed, and taking it
+     * as CAN FD would decode it under the TAO rule its caller said it does not have.  A length no
+     * CAN FD DLC gives (9..11, 13..15, ...) never came off a bus: drivers that carry frames over UDP
+     * or MAVLink could pass one, and its padding would not be the wire's. */
+    if ((f->len > 8U) && ((!fd) || (fd_round(f->len) != f->len))) {
+        return rx_error(n, DC_RX_BAD_FRAME);
+    }
+#endif
+    const uint8_t source = (uint8_t)(id & 0x7FU);
+    uint8_t destination = 0U;
+    uint8_t transfer = DC_TRANSFER_MESSAGE;
+    uint16_t dtid = (uint16_t)((id >> 8) & ((source != 0U) ? 0xFFFFU : 0x3U));
+    uint16_t subs = n->cfg.subscription_count;
+    bool own_response = false;
+    if ((id & 0x80U) != 0U) {
+        destination = (uint8_t)((id >> 8) & 0x7FU);
+        transfer = ((id & 0x8000U) != 0U) ? DC_TRANSFER_REQUEST : DC_TRANSFER_RESPONSE;
+        dtid = (uint16_t)((id >> 16) & 0xFFU);
+        own_response = transfer == DC_TRANSFER_RESPONSE;
+        if ((n->node_id == 0U) || (destination != n->node_id)) {
+            const bool dyn = DYN(&n->cfg);
+            if ((!n->cfg.promiscuous) || (!dyn)) {
+                return DC_RX_WRONG_ADDRESS;
+            }
+            /* Node 0 is no service endpoint: no call produced a frame addressed to it. */
+            if (destination == 0U) {
+                return rx_error(n, DC_RX_BAD_FRAME);
+            }
+            subs = 0U;               /* seen promiscuously: for the accept hook only */
+            own_response = false;
+        }
+        if (source == 0U) {
+            return rx_error(n, DC_RX_BAD_FRAME);
+        }
+    }
+    /* A build without a frame format has codecs fixed to the other one's TAO rule: a frame in the
+     * missing format would be decoded (and answered) with the wrong one. */
+#if !DC_FRAME_FD
+    if (fd) {
+        return rx_error(n, DC_RX_BAD_FRAME);
+    }
+#endif
+#if !DC_FRAME_CLASSIC
+    if (!fd) {
+        return rx_error(n, DC_RX_BAD_FRAME);
+    }
+#endif
+    const uint8_t tail = f->data[f->len - 1U];
+    const bool sot = (tail & TAIL_START) != 0U;
+
+    /* Subscription, or the accept hook.  Most frames on a bus are for neither: keep this short. */
+    const dc_subscription_t* sub = n->cfg.subscriptions;
+    uint16_t i = 0U;
+    while ((i < subs) && ((sub[i].data_type_id != dtid) || (sub[i].transfer != transfer))) {
+        i++;
+    }
+    const bool dynamic = i >= subs;
+    /* All of the ID but the priority names the stream: the kind, type, sender and (services)
+     * destination, so promiscuous sessions for different servers stay apart.  Never 0: a message
+     * with a session has a sender, and a service's bit 7 is set. */
+    const uint32_t key = id & 0x00FFFFFFU;
+    dc_pool_t* p = NULL;
+    dc_session_t* s = NULL;
+    uint16_t seed = 0;
+    if (!dynamic) {
+        p = &n->pools[i];
+        seed = sub[i].crc_seed;
+    } else if (!DYN(&n->cfg)) {
+        return DC_RX_NOT_WANTED;
+    } else if ((!sot) && (source != 0U)) {
+        s = dynamic_session(n, key, now, false);
+        if (s == NULL) {
+            return DC_RX_NOT_WANTED;
+        }
+    } else if (!n->cfg.accept(n, transfer, dtid, source, &seed)) {
+        return DC_RX_NOT_WANTED;
+    } else {
+        /* accepted by dynamic hook */
+    }
+
+    dc_transfer_t t;
+    t.payload = NULL;
+    t.transfer_id = tail & TAIL_TID;
+    if (source == 0U) {       /* anonymous: single frame only, no state (4.1) */
+        if ((tail & (TAIL_START | TAIL_END | TAIL_TOGGLE)) != (TAIL_START | TAIL_END)) {
+            return rx_error(n, DC_RX_BAD_FRAME);
+        }
+    } else {
+        if (s == NULL) {
+            s = dynamic ? dynamic_session(n, key, now, sot) : static_session(p, key, now, sot);
+            /* With every session of the subscription in use, a reply to a request still waiting takes
+             * over a finished one. */
+            if ((s == NULL) && (!dynamic) && sot && own_response &&
+                (find_pending(n, source, dtid, t.transfer_id) != NULL)) {
+                s = finished_session(p, key);
+            }
+            if (s == NULL) {
+                if (!sot) {
+                    return DC_RX_MISSED_START;
+                }
+                n->stats.rx_no_memory++;
+                return DC_RX_NO_MEMORY;
+            }
+        }
+        const int r = session_frame(n, p, s, f, seed, now, &t);
+        if (r != DC_RX_DELIVERED) {
+            return r;
+        }
+    }
+
+    if (t.payload == NULL) {  /* a single-frame transfer: its payload is the frame's */
+        t.payload = f->data;
+        t.length = (uint16_t)(f->len - 1U);
+        t.canfd = fd;
+        t.mixed_formats = false;
+        t.timestamp_us = now;
+    }
+    t.data_type_id = dtid;
+    t.transfer = transfer;
+    t.source = source;
+    t.priority = (uint8_t)(id >> 24);
+    t.destination = destination;
+    t.iface = f->iface;
+    t.timed_out = false;
+    n->stats.rx_transfers++;
+    dc_handler_t h = dynamic ? n->cfg.accept_handler : sub[i].handler;
+    void* user = dynamic ? n->cfg.accept_user : sub[i].user;
+    if (own_response) {       /* to a request still waiting, if there is one: its handler comes first */
+        dc_pending_t* q = find_pending(n, source, dtid, t.transfer_id);
+        if (q == NULL) {
+            n->stats.responses_unmatched++;
+        } else {
+            q->used = 0;
+            if (q->handler != NULL) {
+                h = q->handler;
+                user = q->user;
+            }
+        }
+    }
+    if (h != NULL) {
+        h(n, &t, user);
+    }
+    return DC_RX_DELIVERED;
 }
 
 /* ---- Transmission ---------------------------------------------------------------------- */
 
-
-static void tx_changed(dc_node_t* n) { n->tx_seq++; }
 
 /* Where a frame with this ID goes: after every queued frame with an ID no greater. */
 static uint16_t* tx_insert_point(dc_node_t* n, uint32_t id)
@@ -911,7 +896,7 @@ static void tx_release(dc_node_t* n, uint16_t* link)
     *link = tx_entry(n, e)->next;
     block_free(n, e);
     n->tx_used--;
-    tx_changed(n);
+    n->tx_seq++;
 }
 
 /* The node's choice when the build has both formats, else the build's only one (its codecs encode
@@ -995,86 +980,89 @@ int32_t dc_send(dc_node_t* n, const dc_tx_t* x, uint64_t now)
     const uint64_t deadline = (x->deadline_us != 0U)
                                   ? x->deadline_us
                                   : ((now <= (UINT64_MAX - DC_TX_TIMEOUT_US)) ? (now + DC_TX_TIMEOUT_US) : UINT64_MAX);
-    const uint8_t tid = x->transfer_id & 0x1FU;
 
     /* The frames carry a stream: CRC (multi-frame only), payload, last-frame CAN FD padding. */
     const bool multi = x->length > cap;
-    const uint32_t stream = (uint32_t)x->length + (multi ? 2U : 0U);
-    uint32_t last = stream;
+    uint32_t last = (uint32_t)x->length + (multi ? 2U : 0U);
     uint32_t frames = 1;
     while (last > cap) {          /* no division: Cortex-M0 */
         last -= cap;
         frames++;
     }
-#if DC_FRAME_FD
-    const uint32_t pad = fd ? (((uint32_t)fd_round((uint8_t)(last + 1U)) - 1U) - last) : 0U;
-#endif
     if (frames > n->free_count) {
         n->stats.tx_full++;
         return DC_ERR_FULL;
     }
-    uint16_t crc = 0;
-    if (multi) {
-        crc = dc_crc16(x->crc_seed, x->payload, x->length);
 #if DC_FRAME_FD
-        for (uint32_t k = 0; k < pad; k++) {
-            const uint8_t zero = 0;
-            crc = dc_crc16(crc, &zero, 1);
-        }
+    const uint32_t pad = fd ? (((uint32_t)fd_round((uint8_t)(last + 1U)) - 1U) - last) : 0U;
 #endif
-    }
     /* One walk finds the place; the transfer's frames then follow each other in order. */
     uint16_t* link = tx_insert_point(n, id);
-    const uint8_t* const src = x->payload;
-    uint32_t src_off = 0U;
-    uint32_t left = x->length;                   /* payload bytes still to place */
-    uint8_t toggle = 0;
-    for (uint32_t k = 0; k < frames; k++) {
-        const uint16_t e = block_alloc(n);
+    uint8_t* const first = tx_entry(n, n->free_head)->frame.data;   /* the CRC goes here, once known */
+    uint32_t at = multi ? (uint32_t)2U : (uint32_t)0U;               /* data bytes in this frame so far */
+    uint16_t crc = x->crc_seed;
+    uint32_t sent = 0U;                          /* payload bytes placed */
+    uint8_t tail = (uint8_t)(0x80U | (x->transfer_id & 0x1FU));
+    for (uint32_t k = frames; k > 0U; k--) {
+        const uint16_t e = block_unlink(n);
         dc_tx_entry_t* te = tx_entry(n, e);
         dc_frame_t* f = &te->frame;
-        uint8_t at = 0;
-        if (multi && (k == 0U)) {                /* the CRC leads the first frame */
-            f->data[0] = (uint8_t)crc;
-            f->data[1] = (uint8_t)(crc >> 8);
-            at = 2;
-        }
-        const uint8_t room8 = (uint8_t)(cap - at);
-        const uint32_t room = room8;
+        const uint32_t left = (uint32_t)x->length - sent;
+        const uint32_t room = (uint32_t)cap - at;
         const uint32_t take = (left < room) ? left : room;
-        if (take != 0U) {                        /* an empty transfer may pass payload == NULL */
-            dc_copy(&f->data[at], &src[src_off], take);
-            src_off += take;
-            left -= take;
-            at = (uint8_t)(at + take);
+        if (multi) {
+            crc = dc_crc16_copy(crc, &f->data[at], &x->payload[sent], take);
+        } else if (take != 0U) {                 /* an empty transfer may pass payload == NULL */
+            dc_copy(f->data, x->payload, take);
+        } else {
+            /* nothing to copy */
         }
+        sent += take;
+        at += take;
+        if (k == 1U) {
 #if DC_FRAME_FD
-        if (((k + 1U) == frames) && fd) {        /* CAN FD: pad the last frame to a valid length */
-            const uint8_t padded = (uint8_t)(fd_round((uint8_t)(at + 1U)) - 1U);
-            const uint8_t pad_len = (uint8_t)(padded - at);
-            dc_zero(&f->data[at], pad_len);
-            at = padded;
-        }
+            dc_zero(&f->data[at], pad);          /* CAN FD: pad the last frame to a valid length */
+            crc = dc_crc16(crc, &f->data[at], pad);
+            at += pad;
 #endif
-        f->data[at] = (uint8_t)(((k == 0U) ? 0x80U : 0U) | (((k + 1U) == frames) ? 0x40U : 0U) |
-                                ((uint32_t)toggle << 5) | tid);
-        f->len = (uint8_t)(at + 1U);
+            tail |= 0x40U;
+        }
+        f->data[at] = tail;
+        tail = (uint8_t)((tail & 0x7FU) ^ 0x20U);
         f->id = id;
+        f->len = (uint8_t)(at + 1U);
         f->iface = mask;
         f->flags = flags;
         f->deadline_us = deadline;
         te->next = *link;
         *link = e;
         link = &te->next;
-        n->tx_used++;
-        toggle ^= 1U;
+        at = 0U;
     }
+    if (multi) {
+        first[0] = (uint8_t)crc;
+        first[1] = (uint8_t)(crc >> 8);
+    }
+    blocks_taken(n, frames);
+    n->tx_used = (uint16_t)(n->tx_used + frames);
     n->stats.tx_frames += frames;
-    tx_changed(n);
+    n->tx_seq++;
     return (int32_t)frames;
 }
 
-static uint16_t* tx_find(dc_node_t* n, uint8_t iface, uint64_t now)
+/* The mask bits that name an interface index: all of them for DC_IFACE_ALL, none for an index no
+ * mask can hold. */
+static uint8_t iface_bits(uint8_t iface)
+{
+    if (iface == DC_IFACE_ALL) {
+        return 0xFFU;
+    }
+    const uint32_t bit = (iface < 8U) ? ((uint32_t)1U << iface) : (uint32_t)0U;
+    return (uint8_t)bit;
+}
+
+/* The first queued frame for any of these interfaces, dropping expired frames on the way. */
+static uint16_t* tx_find(dc_node_t* n, uint8_t bits, uint64_t now)
 {
     uint16_t* link = &n->tx_head;
     while (*link != NONE) {
@@ -1084,7 +1072,7 @@ static uint16_t* tx_find(dc_node_t* n, uint8_t iface, uint64_t now)
             tx_release(n, link);
             continue;
         }
-        if ((iface == DC_IFACE_ALL) || ((iface < 8U) && ((e->frame.iface & (1U << iface)) != 0U))) {
+        if ((e->frame.iface & bits) != 0U) {
             return link;
         }
         link = &e->next;
@@ -1095,86 +1083,84 @@ static uint16_t* tx_find(dc_node_t* n, uint8_t iface, uint64_t now)
 /* @implements REQ-XPORT-HLR-002, REQ-XPORT-LLR-005 */
 const dc_frame_t* dc_tx_peek(dc_node_t* n, uint8_t iface, uint64_t now)
 {
-    uint16_t* link = tx_find(n, iface, now);
+    const uint16_t* link = tx_find(n, iface_bits(iface), now);
     return (link != NULL) ? &tx_entry(n, *link)->frame : NULL;
 }
 
 void dc_tx_pop(dc_node_t* n, uint8_t iface)
 {
-    uint16_t* link = tx_find(n, iface, 0);
+    const uint8_t bits = iface_bits(iface);
+    uint16_t* link = tx_find(n, bits, 0);
     if (link == NULL) {
         return;
     }
     dc_frame_t* f = &tx_entry(n, *link)->frame;
-    if (iface != DC_IFACE_ALL) {
-        f->iface &= (uint8_t)~(1U << iface);
-    }
-    if ((iface == DC_IFACE_ALL) || (f->iface == 0U)) {
+    f->iface &= (uint8_t)~bits;
+    if (f->iface == 0U) {
         tx_release(n, link);
     }
 }
 
 /* ---- Transfer IDs, publish, request, respond ------------------------------------------- */
 
-/* The descriptor for `key`, installed (or refreshed) at `now`; *undo keeps the slot as it was,
- * for the caller to put back if the send then fails: a transfer that never left must neither
- * take a slot from another stream nor make a new one look busy. */
-static dc_tid_slot_t* next_tid(dc_node_t* n, uint32_t key, uint64_t now, dc_tid_slot_t* undo)
+/* The slot for an outgoing stream: its own, a free one, or the least recently used one if that has
+ * been idle for the transfer ID timeout; NULL if none.  Evicting a stream restarts its transfer ID at
+ * 0, which receivers accept only after that long (4.1), so a busier one is never evicted and the
+ * caller gets DC_ERR_FULL (size tid_slots for the streams the node sends).  The slot changes only
+ * once something is sent (tid_sent): a transfer that never left must neither take a slot from
+ * another stream nor make a new one look busy. */
+static dc_tid_slot_t* tid_slot(dc_node_t* n, uint32_t key, uint64_t now)
 {
     dc_tid_slot_t* pick = NULL;
     for (uint8_t i = 0; i < n->cfg.tid_slots; i++) {
         dc_tid_slot_t* s = &n->tids[i];
         if (s->key == key) {
-            *undo = *s;
-            s->used_us = now;
             return s;
         }
-        /* Prefer a free slot, then the least recently used one. */
         if ((pick == NULL) || ((pick->key != 0U) && ((s->key == 0U) || (s->used_us < pick->used_us)))) {
             pick = s;
         }
     }
-    if (pick == NULL) {
+    if ((pick != NULL) && (pick->key != 0U) &&
+        ((now < pick->used_us) || ((now - pick->used_us) < DC_TID_TIMEOUT_US))) {
         return NULL;
     }
-    /* Evicting a descriptor restarts its transfer ID at 0, which receivers accept only once it
-     * has been idle for the transfer ID timeout (4.1): a busier one is never evicted, and the
-     * caller gets DC_ERR_FULL (size tid_slots for the streams the node sends). */
-    if ((pick->key != 0U) && ((now < pick->used_us) || ((now - pick->used_us) < DC_TID_TIMEOUT_US))) {
-        return NULL;
-    }
-    *undo = *pick;
-    pick->key = key;
-    pick->tid = 0;
-    pick->used_us = now;
     return pick;
+}
+
+/* The transfer ID a stream sends next. */
+static uint8_t tid_next(const dc_tid_slot_t* s, uint32_t key) { return (s->key == key) ? s->tid : 0U; }
+
+static void tid_sent(dc_tid_slot_t* s, uint32_t key, uint8_t tid, uint64_t now)
+{
+    s->key = key;
+    s->tid = (uint8_t)((tid + 1U) & 31U);
+    s->used_us = now;
 }
 
 /* @implements REQ-XPORT-HLR-002, REQ-XPORT-LLR-006 */
 int32_t dc_publish(dc_node_t* n, uint16_t dtid, uint16_t seed, uint8_t priority, const uint8_t* payload,
                    uint16_t length, uint64_t now)
 {
-    dc_tid_slot_t undo;
-    dc_tid_slot_t* slot = next_tid(n, ((uint32_t)DC_TRANSFER_MESSAGE << 24) | ((uint32_t)dtid << 8) | 0x80U, now,
-                                   &undo);
+    const uint32_t key = ((uint32_t)DC_TRANSFER_MESSAGE << 24) | ((uint32_t)dtid << 8) | 0x80U;
+    dc_tid_slot_t* slot = tid_slot(n, key, now);
     if (slot == NULL) {
         return DC_ERR_FULL;
     }
-    dc_tx_t x;
-    dc_zero(&x, sizeof x);
-    x.transfer = DC_TRANSFER_MESSAGE;
-    x.data_type_id = dtid;
-    x.crc_seed = seed;
-    x.priority = priority;
-    x.transfer_id = slot->tid;
-    x.fd = dc_node_sends_fd(n);
-    x.payload = payload;
-    x.length = length;
+    const uint8_t tid = tid_next(slot, key);
+    const dc_tx_t x = {
+        .transfer = DC_TRANSFER_MESSAGE,
+        .data_type_id = dtid,
+        .crc_seed = seed,
+        .priority = priority,
+        .transfer_id = tid,
+        .fd = dc_node_sends_fd(n),
+        .payload = payload,
+        .length = length,
+    };
     const int32_t r = dc_send(n, &x, now);
     if (r > 0) {
-        slot->tid = (uint8_t)((slot->tid + 1U) & 31U);
-    } else {
-        *slot = undo;
+        tid_sent(slot, key, tid, now);
     }
     return r;
 }
@@ -1189,51 +1175,42 @@ int32_t dc_request(dc_node_t* n, uint8_t server, uint16_t dtid, uint16_t seed, u
             q = &n->pending[i];
         }
     }
-    if (q == NULL) {
-        return DC_ERR_FULL;
-    }
-    dc_tid_slot_t undo;
-    dc_tid_slot_t* slot = next_tid(n, ((uint32_t)DC_TRANSFER_REQUEST << 24) | ((uint32_t)dtid << 8) | server, now,
-                                   &undo);
-    if (slot == NULL) {
+    const uint32_t key = ((uint32_t)DC_TRANSFER_REQUEST << 24) | ((uint32_t)dtid << 8) | server;
+    dc_tid_slot_t* slot = tid_slot(n, key, now);
+    if ((q == NULL) || (slot == NULL)) {
         return DC_ERR_FULL;
     }
     /* 32 transfer IDs per (service, server): once they wrap, a request still waiting on this ID
      * would share its response with the new one, so the new one is refused until it completes. */
-    for (uint8_t i = 0; i < n->cfg.pending_requests; i++) {
-        const dc_pending_t* p = &n->pending[i];
-        if ((p->used != 0U) && (p->server == server) && (p->data_type_id == dtid) && (p->transfer_id == slot->tid)) {
-            *slot = undo;
-            return DC_ERR_FULL;
-        }
+    const uint8_t tid = tid_next(slot, key);
+    if (find_pending(n, server, dtid, tid) != NULL) {
+        return DC_ERR_FULL;
     }
-    dc_tx_t x;
-    dc_zero(&x, sizeof x);
-    x.transfer = DC_TRANSFER_REQUEST;
-    x.data_type_id = dtid;
-    x.crc_seed = seed;
-    x.destination = server;
-    x.priority = priority;
-    x.transfer_id = slot->tid;
-    x.fd = dc_node_sends_fd(n);
-    x.payload = payload;
-    x.length = length;
+    const dc_tx_t x = {
+        .transfer = DC_TRANSFER_REQUEST,
+        .data_type_id = dtid,
+        .crc_seed = seed,
+        .destination = server,
+        .priority = priority,
+        .transfer_id = tid,
+        .fd = dc_node_sends_fd(n),
+        .payload = payload,
+        .length = length,
+    };
     const int32_t r = dc_send(n, &x, now);
     if (r < 0) {
-        *slot = undo;
         return r;
     }
+    tid_sent(slot, key, tid, now);
     q->used = 1;
     q->server = server;
     q->data_type_id = dtid;
-    q->transfer_id = slot->tid;
+    q->transfer_id = tid;
     q->priority = priority;
     q->handler = handler;
     q->user = user;
     q->deadline_us = now + DC_REQUEST_TIMEOUT_US;
-    const int32_t sent = slot->tid;
-    slot->tid = (uint8_t)((slot->tid + 1U) & 31U);
-    return sent;
+    return tid;
 }
 
 /* @implements REQ-XPORT-HLR-004, REQ-XPORT-LLR-013 */
@@ -1243,17 +1220,17 @@ int32_t dc_respond(dc_node_t* n, const dc_transfer_t* req, uint16_t seed, const 
     if ((req == NULL) || (req->transfer != DC_TRANSFER_REQUEST)) {
         return DC_ERR_ARGUMENT;
     }
-    dc_tx_t x;
-    dc_zero(&x, sizeof x);
-    x.transfer = DC_TRANSFER_RESPONSE;
-    x.data_type_id = req->data_type_id;
-    x.crc_seed = seed;
-    x.destination = req->source;
-    x.priority = req->priority;
-    x.transfer_id = req->transfer_id;
-    x.fd = req->canfd;
-    x.payload = payload;
-    x.length = length;
+    const dc_tx_t x = {
+        .transfer = DC_TRANSFER_RESPONSE,
+        .data_type_id = req->data_type_id,
+        .crc_seed = seed,
+        .destination = req->source,
+        .priority = req->priority,
+        .transfer_id = req->transfer_id,
+        .fd = req->canfd,
+        .payload = payload,
+        .length = length,
+    };
     return dc_send(n, &x, now);
 }
 
@@ -1264,16 +1241,16 @@ void dc_node_tick(dc_node_t* n, uint64_t now)
         if ((q->used != 0U) && (now > q->deadline_us)) {
             q->used = 0;
             n->stats.request_timeouts++;
-            dc_transfer_t t;
-            dc_zero(&t, sizeof t);
-            t.transfer = DC_TRANSFER_RESPONSE;
-            t.data_type_id = q->data_type_id;
-            t.source = q->server;
-            t.destination = n->node_id;
-            t.transfer_id = q->transfer_id;
-            t.priority = q->priority;
-            t.timed_out = true;
-            t.timestamp_us = now;
+            const dc_transfer_t t = {
+                .data_type_id = q->data_type_id,
+                .transfer = DC_TRANSFER_RESPONSE,
+                .source = q->server,
+                .transfer_id = q->transfer_id,
+                .priority = q->priority,
+                .destination = n->node_id,
+                .timed_out = true,
+                .timestamp_us = now,
+            };
             if (q->handler != NULL) {
                 q->handler(n, &t, q->user);
             }
@@ -1285,7 +1262,7 @@ void dc_node_tick(dc_node_t* n, uint64_t now)
         (void)reap_dynamic(n, now, false);
     }
 #endif
-    (void)tx_find(n, 0xFEU, now);     /* matches no interface: only drops expired frames */
+    (void)tx_find(n, 0U, now);        /* matches no interface: only drops expired frames */
 }
 
 #endif /* !DC_PROFILE_BOOTLOADER */

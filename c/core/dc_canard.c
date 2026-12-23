@@ -55,26 +55,26 @@ static void shim_deliver(dc_node_t* node, const dc_transfer_t* t, void* user)
 {
     (void)user;
     CanardInstance* ins = (CanardInstance*)(void*)node;
-    CanardRxTransfer rx;
-    dc_zero(&rx, sizeof rx);
-    rx.timestamp_usec = t->timestamp_us;
-    rx.payload_head = t->payload;
-    rx.payload_len = t->length;
-    rx.data_type_id = t->data_type_id;
-    rx.transfer_type = t->transfer;
-    rx.transfer_id = t->transfer_id;
-    rx.priority = t->priority;
-    rx.source_node_id = t->source;
+    CanardRxTransfer rx = {
+        .timestamp_usec = t->timestamp_us,
+        .payload_head = t->payload,
+        .payload_len = t->length,
+        .data_type_id = t->data_type_id,
+        .transfer_type = t->transfer,
+        .transfer_id = t->transfer_id,
+        .priority = t->priority,
+        .source_node_id = t->source,
 #if CANARD_ENABLE_TAO_OPTION
 #if DC_FRAME_FD
-    rx.tao = !t->canfd && !ins->tao_disabled;
+        .tao = !t->canfd && !ins->tao_disabled,
 #else
-    rx.tao = !ins->tao_disabled;
+        .tao = !ins->tao_disabled,
 #endif
 #endif
 #if CANARD_ENABLE_CANFD
-    rx.canfd = t->canfd;
+        .canfd = t->canfd,
 #endif
+    };
     if (ins->on_reception != NULL) {
         ins->on_reception(ins, &rx);
     }
@@ -165,30 +165,30 @@ static int16_t shim_send(CanardInstance* ins, uint8_t destination, const CanardT
     if ((t->inout_transfer_id == NULL) || ((t->payload == NULL) && (t->payload_len > 0U)) || (t->priority > 31U)) {
         return -CANARD_ERROR_INVALID_ARGUMENT;
     }
-    dc_tx_t x;
-    dc_zero(&x, sizeof x);
-    x.transfer = (uint8_t)t->transfer_type;
-    x.data_type_id = t->data_type_id;
-    x.crc_seed = seed_of(ins, t->data_type_signature);
-    x.destination = destination;
-    x.priority = t->priority;
-    x.transfer_id = *t->inout_transfer_id;
-    x.payload = t->payload;
-    x.length = t->payload_len;
+    const dc_tx_t x = {
+        .transfer = (uint8_t)t->transfer_type,
+        .data_type_id = t->data_type_id,
+        .crc_seed = seed_of(ins, t->data_type_signature),
+        .destination = destination,
+        .priority = t->priority,
+        .transfer_id = *t->inout_transfer_id,
 #if CANARD_ENABLE_CANFD
-    x.fd = t->canfd;
-#endif
-    /* libcanard's sends carry no time, so the core's default (relative to the time passed to
-     * dc_send) would be an absolute 1 s here: a frame without a deadline never expires, as in
-     * libcanard without CANARD_ENABLE_DEADLINE, and reports deadline 0 as before. */
-#if CANARD_ENABLE_DEADLINE
-    x.deadline_us = (t->deadline_usec != 0U) ? t->deadline_usec : DC_DEADLINE_NEVER;
-#else
-    x.deadline_us = DC_DEADLINE_NEVER;
+        .fd = t->canfd,
 #endif
 #if CANARD_MULTI_IFACE
-    x.iface_mask = t->iface_mask;
+        .iface_mask = t->iface_mask,
 #endif
+        /* libcanard's sends carry no time, so the core's default (relative to the time passed to
+         * dc_send) would be an absolute 1 s here: a frame without a deadline never expires, as in
+         * libcanard without CANARD_ENABLE_DEADLINE, and reports deadline 0 as before. */
+#if CANARD_ENABLE_DEADLINE
+        .deadline_us = (t->deadline_usec != 0U) ? t->deadline_usec : DC_DEADLINE_NEVER,
+#else
+        .deadline_us = DC_DEADLINE_NEVER,
+#endif
+        .payload = t->payload,
+        .length = t->payload_len,
+    };
     const int32_t r = dc_send(&ins->node, &x, 0);
     if (r < 0) {
         return send_error(r);
@@ -359,8 +359,11 @@ int16_t canardHandleRxFrame(CanardInstance* ins, const CanardCANFrame* frame, ui
         /* classic frame of valid length */
     }
 #endif
-    f.deadline_us = 0;
+#if CANARD_ENABLE_CANFD
     dc_copy(f.data, frame->data, frame->data_len);
+#else
+    dc_copy(f.data, frame->data, sizeof(frame->data));   /* 8: a constant length the compiler copies inline */
+#endif
     switch (dc_rx_frame(&ins->node, &f, timestamp_usec)) {
     case DC_RX_DELIVERED:
     case DC_RX_ACCEPTED:
@@ -444,21 +447,20 @@ void canardEncodeScalar(void* destination, uint32_t bit_offset, uint8_t bit_leng
     } else {
         dc_copy(&v, value, 8);
     }
-    /* Chapter 3 layout, merged bit by bit so neighbouring fields are kept. */
-    uint8_t* b = (uint8_t*)destination;
-    uint32_t pos = bit_offset;
+    /* Chapter 3 layout, a value byte at a time through a 16-bit window over two buffer bytes;
+     * only the field's own bits change, so neighbouring fields are kept. */
+    uint8_t* p = &((uint8_t*)destination)[bit_offset >> 3];
+    const unsigned off = (unsigned)(bit_offset & 7U);
     unsigned left = bit_length;
     while (left > 0U) {
-        const unsigned chunk = (left >= 8U) ? 8U : left;
-        const uint32_t byte = (uint32_t)(v & 0xFFU);
-        for (unsigned k = 0; k < chunk; k++) {
-            const uint8_t mask = (uint8_t)(0x80U >> (pos & 7U));
-            if (((byte >> ((chunk - 1U) - k)) & 1U) != 0U) {
-                b[pos >> 3] = (uint8_t)(b[pos >> 3] | mask);
-            } else {
-                b[pos >> 3] = (uint8_t)(b[pos >> 3] & (uint8_t)(~mask));
-            }
-            pos++;
+        const unsigned chunk = (left < 8U) ? left : 8U;
+        const unsigned shift = 16U - chunk - off;
+        const uint32_t mask = (((uint32_t)1U << chunk) - 1U) << shift;
+        const uint32_t bits = ((uint32_t)v << shift) & mask;
+        *p = (uint8_t)(((uint32_t)*p & ~(mask >> 8)) | (bits >> 8));
+        p++;
+        if ((off + chunk) > 8U) {
+            *p = (uint8_t)(((uint32_t)*p & ~mask) | bits);
         }
         v >>= 8;
         left -= chunk;

@@ -1105,6 +1105,11 @@ static void interp_robustness_errors(void)
     arr.unaligned_u8.len = 2U;
     DC_CHECK(dc_encode(&s, 2U, DC_PART_MESSAGE, &arr, wire, 5U, true) == DC_ERR_BUFFER);
     DC_CHECK(dc_decode(&s, 2U, DC_PART_MESSAGE, wire, 5U, &arr, true) == DC_ERR_SHORT);
+    /* The same in an array of wider items, coded one at a time. */
+    arr.tao_u16.len = 2U;
+    const int32_t arr_len = dc_encode(&s, 2U, DC_PART_MESSAGE, &arr, wire, sizeof wire, true);
+    DC_CHECK(arr_len > 4);
+    DC_CHECK(dc_encode(&s, 2U, DC_PART_MESSAGE, &arr, wire, (size_t)arr_len - 1U, true) == DC_ERR_BUFFER);
 
 #if DC_FEATURE_VALUES
     /* Value-list robustness errors:

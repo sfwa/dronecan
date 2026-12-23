@@ -35,37 +35,12 @@
 
 #include <string.h>
 
-uint16_t dc_rd16(const uint8_t* p) { return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8)); }
-uint32_t dc_rd32(const uint8_t* p)
-{
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-uint64_t dc_rd64(const uint8_t* p) { return (uint64_t)dc_rd32(p) | ((uint64_t)dc_rd32(&p[4]) << 32); }
+static uint64_t rd64(const uint8_t* p) { return (uint64_t)dc_rd32(p) | ((uint64_t)dc_rd32(&p[4]) << 32); }
 
 const uint8_t* dc_type_entry(const dc_schema_t* s, uint16_t type)
 {
     const uint32_t off = dc_rd32(&s->blob[DC_HDR_TYPES]) + ((uint32_t)type * DC_TYPE_SIZE);
     return &s->blob[off];
-}
-
-/* Descriptor number of field `index`. */
-static uint32_t desc_of(const uint8_t* b, uint32_t index)
-{
-    const uint8_t* f = &b[dc_rd32(&b[DC_HDR_FIELDS])];
-#if DC_SCHEMA_INDEX_BYTES == 1
-    return f[index];
-#elif DC_SCHEMA_INDEX_BYTES == 2
-    return dc_rd16(&f[2U * index]);
-#else
-    return ((dc_rd16(&b[DC_HDR_FLAGS]) & DC_FLAG_WIDE_INDEX) != 0U) ? dc_rd16(&f[2U * index]) : f[index];
-#endif
-}
-
-const uint8_t* dc_field_entry(const dc_schema_t* s, uint32_t index)
-{
-    const uint8_t* b = s->blob;
-    const uint32_t off = dc_rd32(&b[DC_HDR_DESCS]) + (desc_of(b, index) * DC_FIELD_SIZE);
-    return &b[off];
 }
 
 static uint64_t crc64we(const uint8_t* data, size_t len)
@@ -178,7 +153,7 @@ int dc_schema_check(const uint8_t* blob, size_t size)
     if ((dc_rd16(&blob[DC_HDR_VERSION]) != DC_FORMAT_VERSION) || (dc_rd32(&blob[DC_HDR_TOTAL]) != size)) {
         return DC_ERR_SCHEMA;
     }
-    if (dc_rd64(&blob[DC_HDR_HASH]) != crc64we(&blob[DC_HDR_SIZE], size - DC_HDR_SIZE)) {
+    if (rd64(&blob[DC_HDR_HASH]) != crc64we(&blob[DC_HDR_SIZE], size - DC_HDR_SIZE)) {
         return DC_ERR_SCHEMA;
     }
     const uint16_t types = dc_rd16(&blob[DC_HDR_TYPE_COUNT]);
@@ -192,7 +167,8 @@ int dc_schema_check(const uint8_t* blob, size_t size)
     const uint32_t strings_size = dc_rd32(&blob[DC_HDR_STRINGS_SIZE]);
     const uint32_t flags = (uint32_t)dc_rd16(&blob[DC_HDR_FLAGS]);
     const bool has_meta = (flags & DC_FLAG_METADATA) != 0U;
-    const uint32_t width = ((flags & DC_FLAG_WIDE_INDEX) != 0U) ? (uint32_t)2U : (uint32_t)1U;
+    const bool wide = (flags & DC_FLAG_WIDE_INDEX) != 0U;
+    const uint32_t width = wide ? (uint32_t)2U : (uint32_t)1U;
     const uint32_t off_descs = dc_rd32(&blob[DC_HDR_DESCS]);
     const uint32_t desc_count = dc_rd32(&blob[DC_HDR_DESC_COUNT]);
     const uint32_t known_flags = DC_FLAG_METADATA | DC_FLAG_WIDE_INDEX;
@@ -232,7 +208,7 @@ int dc_schema_check(const uint8_t* blob, size_t size)
         return DC_ERR_SCHEMA;
     }
     for (uint32_t i = 0U; i < field_count; i++) {
-        if (desc_of(blob, i) >= desc_count) {
+        if (dc_index_at(&blob[off_fields], i, wide) >= desc_count) {
             return DC_ERR_SCHEMA;
         }
         if (has_meta && !name_ok(dc_rd32(&blob[off_meta + ((uint32_t)types * DC_TYPE_META_SIZE) + (i * DC_FIELD_META_SIZE)]),
@@ -274,7 +250,7 @@ int dc_schema_check(const uint8_t* blob, size_t size)
             /* Nesting must strictly reduce depth, which rules out cycles and bounds the stack. */
             const uint32_t end = first + count;
             for (uint32_t i = first; i < end; i++) {
-                const uint8_t* f = &blob[off_descs + (desc_of(blob, i) * DC_FIELD_SIZE)];
+                const uint8_t* f = &blob[off_descs + (dc_index_at(&blob[off_fields], i, wide) * DC_FIELD_SIZE)];
                 if (f[0] != DC_CODE_STRUCT) {
                     continue;
                 }
@@ -354,7 +330,7 @@ static const uint8_t* type_meta(const dc_schema_t* s, uint16_t type)
 uint64_t dc_type_signature(const dc_schema_t* s, uint16_t type)
 {
     const uint8_t* m = type_meta(s, type);
-    return (m == NULL) ? 0ULL : dc_rd64(m);
+    return (m == NULL) ? 0ULL : rd64(m);
 }
 
 uint16_t dc_type_crc_seed(const dc_schema_t* s, uint16_t type) { return dc_rd16(&dc_type_entry(s, type)[DC_T_SEED]); }

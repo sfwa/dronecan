@@ -100,6 +100,24 @@ static void bits_crc16_and_inlines(void)
     static const uint8_t ns_sig[8] = {0xF1U, 0xC6U, 0xA7U, 0xC1U, 0xD0U, 0x68U, 0x08U, 0x0FU};
     DC_CHECK(dc_crc16(0xFFFFU, ns_sig, 8U) == 0xBE5FU);
 
+    /* CRC of a run as it is copied. */
+    uint8_t copied[9] = {0};
+    DC_CHECK(dc_crc16_copy(0xFFFFU, copied, check_str, sizeof check_str) == 0x29B1U);
+    DC_CHECK(memcmp(copied, check_str, sizeof copied) == 0);
+
+    /* Little-endian loads and stores at every alignment touch their own bytes only. */
+    for (unsigned at = 1U; at <= 4U; at++) {
+        uint8_t raw[10];
+        memset(raw, 0xEE, sizeof raw);
+        dc_st16(&raw[at], 0xAB1234U);
+        DC_CHECK(raw[at] == 0x34U && raw[at + 1U] == 0x12U && raw[at - 1U] == 0xEEU && raw[at + 2U] == 0xEEU);
+        DC_CHECK(dc_ld16(&raw[at]) == 0x1234U);
+        dc_st32(&raw[at], 0x89ABCDEFU);
+        DC_CHECK(raw[at] == 0xEFU && raw[at + 1U] == 0xCDU && raw[at + 2U] == 0xABU && raw[at + 3U] == 0x89U);
+        DC_CHECK(raw[at - 1U] == 0xEEU && raw[at + 4U] == 0xEEU);
+        DC_CHECK(dc_ld32(&raw[at]) == 0x89ABCDEFU && dc_ld16(&raw[at + 1U]) == 0xABCDU);
+    }
+
     /* Inline sign extension helpers dc_sext32 and dc_sext64. */
     DC_CHECK(dc_sext32(0U, 1U) == 0);
     DC_CHECK(dc_sext32(1U, 1U) == -1);

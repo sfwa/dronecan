@@ -57,10 +57,24 @@
 #define DC_FF_DYNAMIC 0x04U
 #define DC_FF_TAO_ELIGIBLE 0x08U
 
-uint16_t dc_rd16(const uint8_t* p);
-uint32_t dc_rd32(const uint8_t* p);
-uint64_t dc_rd64(const uint8_t* p);
+/* The blob's tables are read from flash at any alignment. */
+static inline uint16_t dc_rd16(const uint8_t* p) { return (uint16_t)dc_ld16(p); }
+static inline uint32_t dc_rd32(const uint8_t* p) { return dc_ld32(p); }
 const uint8_t* dc_type_entry(const dc_schema_t* s, uint16_t type);
-const uint8_t* dc_field_entry(const dc_schema_t* s, uint32_t index);
+
+/* The `i`-th descriptor number in a table of them.  `wide` (from the blob's flags) matters only when
+ * the width is not fixed at build time. */
+static inline uint32_t dc_index_at(const uint8_t* table, uint32_t i, bool wide)
+{
+#if DC_SCHEMA_INDEX_BYTES == 1
+    (void)wide;
+    return table[i];
+#elif DC_SCHEMA_INDEX_BYTES == 2
+    (void)wide;
+    return dc_rd16(&table[2U * i]);
+#else
+    return wide ? dc_rd16(&table[2U * i]) : table[i];
+#endif
+}
 
 #endif

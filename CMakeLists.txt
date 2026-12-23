@@ -182,6 +182,7 @@ option(DRONECAN_FRAME_CLASSIC "Enable classic 8-byte CAN 2.0B frame support" ON)
 option(DRONECAN_FRAME_FD "Enable CAN FD 64-byte frame support" ON)
 option(DRONECAN_FEATURE_VALUES "Enable schema interpreter value-list tier (uses double)" ON)
 set(DRONECAN_SCHEMA_INDEX_BYTES "1" CACHE STRING "Schema field descriptor index width in bytes (0, 1, or 2)")
+set(DRONECAN_UNALIGNED_LE "" CACHE STRING "Unaligned little-endian word access: 1, 0, or empty to detect it from the target")
 option(DRONECAN_CANARD_MULTI_IFACE "Enable libcanard shim multi-interface bitmask support" ON)
 option(DRONECAN_CANARD_DEADLINE "Enable libcanard shim TX deadline support" ON)
 option(DRONECAN_CANARD_TAO_OPTION "Enable libcanard shim explicit TAO flag support" ON)
@@ -268,6 +269,11 @@ target_compile_definitions(dronecan_bootloader PUBLIC
     DC_FEATURE_CANARD_SHIM=0
 )
 dc_apply_warnings(dronecan_bootloader)
+
+if(NOT DRONECAN_UNALIGNED_LE STREQUAL "")
+    target_compile_definitions(dronecan_core PUBLIC DC_UNALIGNED_LE=${DRONECAN_UNALIGNED_LE})
+    target_compile_definitions(dronecan_bootloader PUBLIC DC_UNALIGNED_LE=${DRONECAN_UNALIGNED_LE})
+endif()
 
 if(DRONECAN_BUILD_TESTS)
     enable_testing()

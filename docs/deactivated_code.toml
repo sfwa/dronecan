@@ -142,7 +142,7 @@ verification = "Active (=1) in dronecan_core and verified at 100% MC/DC; disable
 id = "DEACT-018"
 kind = "compile_option"
 symbol = "DC_SCHEMA_INDEX_BYTES"
-files = ["c/core/dc_schema.c", "c/core/dronecan_core.h"]
+files = ["c/core/dc_internal.h", "c/core/dc_interp.c", "c/core/dc_schema.c", "c/core/dronecan_core.h"]
 rationale = "Selects schema field descriptor index width: 1 (u8), 2 (u16), or 0 (runtime selection from blob header flags)."
 verification = "Width 1 verified at 100% MC/DC in 'default' and width 2 verified at 100% MC/DC in 'classic-wide'."
 
@@ -305,3 +305,27 @@ symbol = "DC_STANDALONE_SERVICES"
 files = ["c/core/dc_services.c"]
 rationale = "Includes standalone standard-protocol DSDL type definitions (dc_services_types.h) when compiling c/core/dc_services.c outside cgen.py amalgamation; unset in amalgamated builds where dronecan.h supplies the generated types."
 verification = "Enabled (=1) in standalone CMake, MISRA, coverage, embedded, and QEMU target-test builds; unset in all amalgamated cgen.py tests."
+
+[[entry]]
+id = "DEACT-039"
+kind = "compile_option"
+symbol = "DC_UNALIGNED_LE"
+files = ["c/core/dronecan_core.h"]
+rationale = "Selects how dc_ld16/dc_ld32/dc_st16/dc_st32 access a byte-aligned little-endian field: a whole word at any address (1), or a byte at a time (0). By default it follows the compiler's target macros, so -mno-unaligned-access selects byte access."
+verification = "Byte access (=0) verified at 100% region/line/branch/MC/DC in 'default' and on the Cortex-M7 QEMU target with CCR.UNALIGN_TRP set; whole-word access (=1) verified at 100% in 'classic-wide' and used in the embedded cross-compile."
+
+[[entry]]
+id = "DEACT-040"
+kind = "platform_guard"
+symbol = "__ARM_FEATURE_UNALIGNED"
+files = ["c/core/dronecan_core.h"]
+rationale = "Defined by Arm compilers when the target may access unaligned words; selects the default of DC_UNALIGNED_LE."
+verification = "As DEACT-039."
+
+[[entry]]
+id = "DEACT-041"
+kind = "platform_guard"
+symbol = "__ARM_BIG_ENDIAN"
+files = ["c/core/dronecan_core.h"]
+rationale = "Defined by Arm compilers for a big-endian target, where a whole-word access would swap bytes: DC_UNALIGNED_LE defaults to 0 there."
+verification = "By inspection: no big-endian target is supported by the test matrix, and byte access (=0) is verified as in DEACT-039."

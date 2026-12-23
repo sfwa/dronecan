@@ -35,7 +35,7 @@ typedef struct {
     uint16_t next;      /* PART: next field to visit */
     uint16_t end;       /* PART: one past the last field to visit */
     uint16_t max;       /* ARRAY: maximum number of items */
-    uint32_t first;     /* PART: first field entry */
+    uint32_t first;     /* PART: number of the first field */
     const dc_field_layout_t* lay;   /* PART: layout of the first field (struct tier) */
     uint8_t* base;      /* PART: the struct. ARRAY: the first element. */
     uint8_t* len_ptr;   /* ARRAY: struct tier len field for open arrays */
@@ -51,6 +51,9 @@ typedef struct ctx ctx_t;
 
 struct ctx {
     const dc_schema_t* s;
+    const uint8_t* index;     /* the blob's field table: a descriptor number per field */
+    const uint8_t* descs;     /* its descriptor table */
+    bool wide;                /* 2-byte descriptor numbers, where the build does not fix the width */
     bool encode;
     bool values;
 #if DC_FEATURE_VALUES
@@ -69,8 +72,14 @@ struct ctx {
     size_t vpos;
     unsigned sp;
     bool probing;       /* decoding without storing (an open TAO array's trial element) */
-    frame_t stack[DC_MAX_DEPTH];
+    frame_t stack[DC_MAX_DEPTH];      /* last: each frame is filled in when pushed, so not cleared */
 };
+
+static void ctx_init(ctx_t* c, const dc_schema_t* s)
+{
+    dc_zero(c, offsetof(ctx_t, stack));
+    c->s = s;
+}
 
 /* ---- Bit I/O ------------------------------------------------------------------------------- */
 
@@ -514,10 +523,23 @@ static int push_part(ctx_t* c, uint16_t type, unsigned part, bool tao, uint8_t* 
 #endif
 }
 
+/* Whole items of `bits` that fit in `left` bits, or more than `max` if so many do, which `lbits` bits can
+ * hold.  Restoring division, a bit of the quotient at a time: a Cortex-M0 has no divide. */
+static uint32_t items_in(size_t left, uint32_t bits, uint32_t lbits)
+{
+    uint32_t n = 0U;
+    for (uint32_t step = (uint32_t)1U << lbits; step > 0U; step >>= 1) {
+        if (((n + step) * bits) <= left) {
+            n += step;
+        }
+    }
+    return n;
+}
+
 /* @implements REQ-CODEC-HLR-002, REQ-CODEC-LLR-007, REQ-CODEC-LLR-008, REQ-CODEC-LLR-009 */
 static int do_field(ctx_t* c, frame_t* fr, uint16_t fi)
 {
-    const uint8_t* f = dc_field_entry(c->s, fr->first + fi);
+    const uint8_t* f = &c->descs[dc_index_at(c->index, fr->first + fi, c->wide) * DC_FIELD_SIZE];
     const uint8_t code = f[0];
     const uint8_t bits = f[1];
     const uint8_t flags = f[2];
@@ -592,11 +614,10 @@ static int do_field(ctx_t* c, frame_t* fr, uint16_t fi)
                 count = (uint32_t)n;
             } else {
                 /* TAO array of scalars: whole items only; a partial last item is dropped. */
-                const size_t n = (c->in_bits - c->bit) / bits;
-                if (n > max) {
+                count = items_in(c->in_bits - c->bit, bits, lbits);
+                if (count > max) {
                     return DC_ERR_ARRAY_LENGTH;
                 }
-                count = (uint32_t)n;
             }
             if (c->probing) {
                 /* trial element: do not store array length */
@@ -619,22 +640,22 @@ static int do_field(ctx_t* c, frame_t* fr, uint16_t fi)
     }
 
     if (code != DC_CODE_STRUCT) {
-        /* Struct tier, 8-bit integers stored a byte each at a byte boundary (strings, byte
-         * blobs): copy the run whole.  Only UINT/INT have bits == 8 (BOOL is 1, FLOAT is 16/32/64);
-         * 8-bit storage holds the field's range, so no cast applies. */
-        if ((data != NULL) && (bits == 8U) && (stride == 1U) && ((c->bit & 7U) == 0U)) {
+        /* Struct tier, 8-bit integers stored a byte each (strings, byte blobs): copy the run whole.
+         * Only UINT/INT have bits == 8 (BOOL is 1, FLOAT is 16/32/64); 8-bit storage holds the
+         * field's range, so no cast applies. */
+        if ((data != NULL) && (bits == 8U) && (stride == 1U)) {
             const size_t n = (size_t)count * 8U;
             if (c->encode) {
                 if (n > (c->cap_bits - c->bit)) {
                     return DC_ERR_BUFFER;
                 }
-                dc_copy(&c->out[c->bit >> 3], data, count);
+                dc_wr_bytes(c->out, (int32_t)c->bit, data, count);
             } else {
                 if (n > (c->in_bits - c->bit)) {
                     return DC_ERR_SHORT;
                 }
                 if (!c->probing) {
-                    dc_copy(data, &c->in[c->bit >> 3], count);
+                    dc_rd_bytes(c->in, (int32_t)c->bit, data, count);
                 }
             }
             c->bit += n;
@@ -767,6 +788,12 @@ static int32_t run(ctx_t* c, uint16_t type, dc_part_t part, bool tao, uint8_t* b
     if ((!c->values) && (c->s->fields == NULL)) {
         return DC_ERR_NO_LAYOUT;
     }
+    const uint8_t* blob = c->s->blob;
+    c->index = &blob[dc_rd32(&blob[DC_HDR_FIELDS])];
+    c->descs = &blob[dc_rd32(&blob[DC_HDR_DESCS])];
+#if DC_SCHEMA_INDEX_BYTES == 0
+    c->wide = (dc_rd16(&blob[DC_HDR_FLAGS]) & DC_FLAG_WIDE_INDEX) != 0U;
+#endif
     int r = push_part(c, type, (unsigned)part, tao, base);
     if (r == DC_ERR_SHORT) {
         r = recover_short(c);
@@ -809,11 +836,10 @@ int32_t dc_encode(const dc_schema_t* s, uint16_t type, dc_part_t part, const voi
                   uint8_t* out, size_t capacity, bool tao)
 {
     ctx_t c;
-    dc_zero(&c, sizeof c);
+    ctx_init(&c, s);
     if ((msg == NULL) || ((out == NULL) && (capacity != 0U))) {
         return DC_ERR_ARGUMENT;
     }
-    c.s = s;
     c.encode = true;
     c.out = out;
     c.cap_bits = to_bits(capacity);
@@ -826,11 +852,10 @@ int32_t dc_decode(const dc_schema_t* s, uint16_t type, dc_part_t part, const uin
                   void* msg, bool tao)
 {
     ctx_t c;
-    dc_zero(&c, sizeof c);
+    ctx_init(&c, s);
     if ((msg == NULL) || ((in == NULL) && (length != 0U))) {
         return DC_ERR_ARGUMENT;
     }
-    c.s = s;
     c.in = in;
     c.in_bits = to_bits(length);
     return run(&c, type, part, tao, (uint8_t*)msg);
@@ -845,11 +870,10 @@ int32_t dc_encode_values_bits(const dc_schema_t* s, uint16_t type, dc_part_t par
                               uint8_t* out, size_t capacity, bool tao, size_t* bits)
 {
     ctx_t c;
-    dc_zero(&c, sizeof c);
+    ctx_init(&c, s);
     if (((values == NULL) && (count != 0U)) || ((out == NULL) && (capacity != 0U))) {
         return DC_ERR_ARGUMENT;
     }
-    c.s = s;
     c.encode = true;
     c.values = true;
     c.venc = enc_scalar_value;
@@ -878,11 +902,10 @@ int32_t dc_decode_values_bits(const dc_schema_t* s, uint16_t type, dc_part_t par
                               dc_value_t* values, size_t capacity, size_t* out_count, bool tao, size_t* bits)
 {
     ctx_t c;
-    dc_zero(&c, sizeof c);
+    ctx_init(&c, s);
     if (((in == NULL) && (length != 0U)) || ((values == NULL) && (capacity != 0U))) {
         return DC_ERR_ARGUMENT;
     }
-    c.s = s;
     c.values = true;
     c.vdec = dec_scalar_value;
     c.in = in;

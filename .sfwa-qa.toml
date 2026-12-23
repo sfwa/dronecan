@@ -43,12 +43,13 @@ cmake_args = [
 
 [[coverage.configs]]
 name = "classic-wide"
-description = "Classic CAN only, 2-byte schema indices, minimal libcanard shim, plus bootloader profile"
+description = "Classic CAN only, 2-byte schema indices, whole-word unaligned access, minimal libcanard shim, plus bootloader profile"
 cmake_args = [
   "-DDRONECAN_FRAME_CLASSIC=ON",
   "-DDRONECAN_FRAME_FD=OFF",
   "-DDRONECAN_FEATURE_VALUES=ON",
   "-DDRONECAN_SCHEMA_INDEX_BYTES=2",
+  "-DDRONECAN_UNALIGNED_LE=1",
   "-DDRONECAN_CANARD_MULTI_IFACE=OFF",
   "-DDRONECAN_CANARD_DEADLINE=OFF",
   "-DDRONECAN_CANARD_TAO_OPTION=OFF",
@@ -141,8 +142,6 @@ dc_decode_uavcan_protocol_dynamic_node_id_Allocation = 128
 [resources.indirect_call_targets]
 shim_accept = ["canard_should_accept_cb"]
 shim_deliver = ["canard_on_reception_cb"]
-deliver = ["dc_handler_fn"]
-"deliver.isra" = ["dc_handler_fn"]
 dc_rx_frame = ["dc_accept_fn", "dc_handler_fn"]
 dc_node_tick = ["dc_handler_fn"]
 alloc_store_entry = ["dc_allocator_change_cb"]

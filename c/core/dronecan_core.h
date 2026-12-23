@@ -104,6 +104,9 @@ typedef uint32_t dc_raw_t;
  * chapter 3 scalar layout.  Writing clears each byte it enters, so output needs no clearing. */
 void dc_wr_u32(uint8_t* buffer, int32_t bit, uint32_t value, unsigned n);      /* n 1..32 */
 uint32_t dc_rd_u32(const uint8_t* buffer, int32_t bit, unsigned n);
+/* The same for a run of n bytes (8-bit integer arrays), which need not be byte-aligned. */
+void dc_wr_bytes(uint8_t* buffer, int32_t bit, const uint8_t* src, size_t n);
+void dc_rd_bytes(const uint8_t* buffer, int32_t bit, uint8_t* dst, size_t n);
 #if DC_FEATURE_WIDE
 void dc_wr(uint8_t* buffer, int32_t bit, dc_raw_t value, unsigned n);
 dc_raw_t dc_rd(const uint8_t* buffer, int32_t bit, unsigned n);
@@ -136,6 +139,64 @@ static inline __attribute__((always_inline)) void dc_zero(void* dst, size_t n)
 static inline void dc_copy(void* dst, const void* src, size_t n) { (void)memcpy(dst, src, n); }
 static inline void dc_zero(void* dst, size_t n) { (void)memset(dst, 0, n); }
 #endif
+
+/* Little-endian loads and stores at any address, for byte-aligned fields.  A target that can access
+ * unaligned words does each in one instruction (Cortex-M3 and up).  -mno-unaligned-access turns that
+ * off, as a program that sets CCR.UNALIGN_TRP must; so does DC_UNALIGNED_LE=0. */
+#ifndef DC_UNALIGNED_LE
+#if defined(__ARM_FEATURE_UNALIGNED) && !defined(__ARM_BIG_ENDIAN)
+#define DC_UNALIGNED_LE 1
+#else
+#define DC_UNALIGNED_LE 0
+#endif
+#endif
+/* @implements REQ-CORE-HLR-001, REQ-CORE-LLR-001, REQ-CORE-LLR-002 */
+#if DC_UNALIGNED_LE
+static inline uint32_t dc_ld16(const uint8_t* p)
+{
+    uint16_t v;
+    dc_copy(&v, p, sizeof(v));
+    return v;
+}
+static inline uint32_t dc_ld32(const uint8_t* p)
+{
+    uint32_t v;
+    dc_copy(&v, p, sizeof(v));
+    return v;
+}
+static inline void dc_st16(uint8_t* p, uint32_t value)
+{
+    const uint16_t v = (uint16_t)value;
+    dc_copy(p, &v, sizeof(v));
+}
+static inline void dc_st32(uint8_t* p, uint32_t value) { dc_copy(p, &value, sizeof(value)); }
+#else
+static inline uint32_t dc_ld16(const uint8_t* p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8); }
+static inline uint32_t dc_ld32(const uint8_t* p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+static inline void dc_st16(uint8_t* p, uint32_t value)
+{
+    p[0] = (uint8_t)value;
+    p[1] = (uint8_t)(value >> 8);
+}
+static inline void dc_st32(uint8_t* p, uint32_t value)
+{
+    p[0] = (uint8_t)value;
+    p[1] = (uint8_t)(value >> 8);
+    p[2] = (uint8_t)(value >> 16);
+    p[3] = (uint8_t)(value >> 24);
+}
+#endif
+
+/* More than `timeout` from `since` to `now`.  A frame's timestamp can be before `since` (delayed, or from
+ * another interface's clock) or after a tick's `now` (it came while the loop drained the receive
+ * queue): without the first test the unsigned subtraction wraps and what is active looks idle. */
+static inline bool dc_idle_past(uint64_t now, uint64_t since, uint64_t timeout)
+{
+    return (now >= since) && ((now - since) > timeout);
+}
 
 /* @implements REQ-CORE-HLR-001, REQ-CORE-LLR-004, CON-CORE-001, CON-CORE-002 */
 static inline int32_t dc_sext32(uint32_t v, unsigned n)
@@ -185,6 +246,8 @@ float dc_half_to_float(uint16_t half);
 
 /* Transfer CRC (CRC-16-CCITT-FALSE), resumable: start from a type's CRC seed. */
 uint16_t dc_crc16(uint16_t crc, const uint8_t* data, size_t n);
+/* dc_crc16 of `src` while copying it to `dst` (no overlap): one pass over the bytes, not two. */
+uint16_t dc_crc16_copy(uint16_t crc, uint8_t* dst, const uint8_t* src, size_t n);
 
 #if DC_FEATURE_INTERPRETER
 typedef enum { DC_KIND_MESSAGE = 0, DC_KIND_SERVICE = 1 } dc_kind_t;
@@ -502,15 +565,17 @@ typedef struct {
 typedef struct {
     uint64_t ts_us;                  /* first frame of the current transfer */
     uint32_t prev_ts;                /* low 32 bits of the previous transfer's ts_us */
-    uint32_t key;                    /* transfer << 24 | data type ID << 8 | source; 0: free */
+    uint32_t key;                    /* the CAN ID without its priority; 0: free */
     uint32_t interval_us;            /* transfer interval estimate: the iface switch delay */
     uint16_t crc;
     uint16_t expected_crc;
     uint16_t length;
-    uint16_t seed;
+#if DC_FEATURE_DYNAMIC
     uint16_t head;                   /* dynamic sessions: reassembly chain, hash bucket chain */
     uint16_t tail;
     uint16_t next;
+    uint16_t room;                   /* bytes left in the reassembly chain's last block */
+#endif
     uint8_t tid;
     uint8_t toggle;
     uint8_t iface;
